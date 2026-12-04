@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'">
+  <title>Firmware release 11 · Install MTG Tracker</title>
+  <link rel="stylesheet" href="./ui-7f77398efd3851a5/style.css">
+  <script type="module" src="./ui-7f77398efd3851a5/install.js"></script>
+</head>
+<body>
+<header><div class="wrap bar">
+  <span class="brand"><svg width="32" height="34" viewBox="0 0 32 34" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7">
+    <path d="m8 5-6 2 6 23 4-1M12 2h17v26H12z"/><path fill="currentColor" d="m20.5 8 4 7-4 7-4-7z"/></svg>MTG Tracker</span>
+  <a href="#help">Installation help</a>
+</div></header>
+<main class="wrap">
+  <h1>Install MTG Tracker</h1>
+  <p class="intro">Set up a new board with a USB-C data cable and desktop Chrome or Edge. Your tracker won’t need a Wi-Fi network.</p>
+  <p id="notice" >Factory installation has not been verified on hardware. It erases the entire board. Use only a new board whose data you can discard.</p>
+  <div class="layout">
+    <section class="board">
+      <div class="screens" aria-label="Example screens after installation" role="group">
+        <a href="./ui-7f77398efd3851a5/tracker.png"><img src="./ui-7f77398efd3851a5/tracker.png" width="480" height="480" alt="Enlarge the tracker showing Name, Abilities and Power / Toughness">Tracker</a>
+        <a href="./ui-7f77398efd3851a5/d8.png"><img src="./ui-7f77398efd3851a5/d8.png" width="480" height="480" alt="Enlarge the eight-sided die showing a roll of eight">d8</a>
+      </div>
+      <div class="copy">
+        <h2>Check your board</h2>
+        <p>Match the full name on your order or box and check the manufacturer’s photos.</p>
+        <strong>Waveshare<br>ESP32-S3-Touch-AMOLED-2.16</strong>
+        <p>Look for a 2.16-inch rounded square touchscreen, USB-C and 16 MB of flash. Other ESP32-S3 boards can look similar.</p>
+        <a href="https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-2.16#onboard-resources" target="_blank" rel="noopener">Compare Waveshare’s board photos</a>
+        <details id="battery"><summary>Buying the board and battery</summary>
+          <p>USB powers the board during installation. For portable play, <a href="https://www.waveshare.com/esp32-s3-touch-amoled-2.16.htm">order from Waveshare</a> with the battery included, or buy the board alone and supply your own battery.</p>
+          <p>The board takes a <b>3.7 V rechargeable lithium battery with a two-pin MX1.25 plug</b>. Many batteries use another plug. Check the fit and the positive and negative pin positions. If the plug differs, ask the supplier for a matching pack or have a qualified technician replace the connector.</p>
+          <p>We’re waiting for Waveshare to confirm the included battery model and the largest dimensions that fit the case. The included option is the simplest choice for now.</p>
+        </details>
+      </div>
+    </section>
+    <section class="setup" aria-labelledby="setup-title">
+      <h2 id="setup-title">First installation</h2>
+      <div class="warning">
+        <strong>This erases everything on the board.</strong>
+        A new board running the Waveshare demo is fine. Installing removes the demo, games, settings and all other flash data. There is no backup or undo.
+      </div>
+      <p>Already using a tracker? <a href="#owners">Use wireless updates or migration instead.</a></p>
+      <ol>
+        <li>Connect only the new board to your computer.</li>
+        <li>Choose its USB port and select <b>Connect</b>. You’ll confirm the erase separately.</li>
+        <li>Keep USB connected until verification finishes. Then restart with BOOT released.</li>
+      </ol>
+      <p id="release">Firmware release 11</p>
+      <button id="choose" disabled>Choose USB port</button>
+      <div id="confirm" hidden>
+        <h3>Erase this board and install?</h3>
+        <p>Connecting may restart it. The chip check cannot identify the Waveshare model or tell if you have saved data.</p>
+        <label><input id="agree" type="checkbox" autocomplete="off"> <span>I checked the exact model and selected its port. This is a new board and I can lose everything on it.</span></label>
+        <div class="actions"><button id="install" disabled>Erase and install</button><button id="cancel">Cancel</button></div>
+      </div>
+      <progress hidden aria-label="Installation progress" max="100"></progress>
+      <p role="status" aria-atomic="true" tabindex="-1" id="status">Checking installer availability…</p>
+      <noscript>Enable JavaScript and reload to use this installer.</noscript>
+    </section>
+  </div>
+  <section id="help">
+    <h2>Installation help</h2>
+    <details><summary>I cancelled or can’t find my port</summary>
+      <p>Cancelling the chooser is safe. Try again when ready. If you’re unsure which port to pick, cancel, unplug the board and compare the list before and after reconnecting. Look for the port that appears. It may say Espressif, USB JTAG/serial or COM.</p>
+      <p>Try a known data cable directly in another USB socket. Charging alone doesn’t prove the cable carries data. Close other tabs, serial monitors and apps using the port. Allow serial access in your browser and operating system. Use a desktop browser with Web Serial on the secure installer page.</p>
+    </details>
+    <details><summary>The board won’t connect, or installation stopped</summary>
+      <p>If writing started, the board may be partly erased. Retry only on the same disposable new board. If you might need existing data, stop and use the recovery guide below.</p>
+      <p>With installation stopped, fully power off. Hold <b>BOOT</b> while powering on again, then release it and choose the port again. Its name may change. See <a href="https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-2.16/FAQ">Waveshare’s instructions for this model</a>.</p>
+    </details>
+    <details><summary>How do I restart after verification?</summary>
+      <p>Fully power off, then power on with <b>BOOT released</b>. If USB is the only power source, unplug it and reconnect. A battery can keep the board on. Use the board’s power control if needed. Look for the tracker screen and try the touch controls. A blank screen after forced download mode may mean it still needs a full power cycle.</p>
+    </details>
+    <details id="owners"><summary>I already have a tracker</summary>
+      <p>Keep your saved data. On a provisioned tracker, join the same confirmed group as a tracker with a newer signed release. Check Settings for progress and finish your game before restarting. No router is required.</p>
+      <p>For an older layout, a failed migration or a group with no updated tracker, follow the <a href="../../recovery/">backup, migration and recovery guide</a>. Stop if you’re unsure which layout you have.</p>
+    </details>
+  </section>
+</main>
+<footer class="wrap"><a href="https://github.com/mistaboom/mtg-tracker">MTG Tracker on GitHub</a> <a href="./NOTICES.txt">Software credits</a><p>MTG Tracker is free, unofficial fan content under the Wizards Fan Content Policy. Wizards of the Coast does not sponsor, approve or endorse it. Some game terms and names belong to Wizards of the Coast. © Wizards of the Coast LLC.</p></footer>
+</body>
+</html>

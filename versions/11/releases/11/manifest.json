@@ -1,0 +1,49 @@
+{
+  "name": "MTG Tracker",
+  "version": "11",
+  "fixture": false,
+  "flash_settings": {
+    "flash_mode": "dio",
+    "flash_size": "16MB",
+    "flash_freq": "80m"
+  },
+  "new_install_prompt_erase": false,
+  "new_install_improv_wait_time": 0,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "parts": [
+        {
+          "path": "bootloader.bin",
+          "offset": 0,
+          "size": 22352,
+          "sha256": "3afa38fb0fc5e4a01888d4ef9fce90706c562dbc81fd63aa4e74ccc91097ee66"
+        },
+        {
+          "path": "partition-table.bin",
+          "offset": 32768,
+          "size": 3072,
+          "sha256": "1d90be02084a9f382bbeb0703da5aef362018240c401c7f6b00de12cf88cce28"
+        },
+        {
+          "path": "tracker.bin",
+          "offset": 65536,
+          "size": 1974992,
+          "sha256": "c905c44e6fc97296167ce611cba56d16adfe131a660bf99dc429cfe7e1e280ce"
+        },
+        {
+          "path": "ota_data_initial.bin",
+          "offset": 16384000,
+          "size": 8192,
+          "sha256": "7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f"
+        },
+        {
+          "path": "tracker.manifest",
+          "offset": 16392192,
+          "size": 144,
+          "sha256": "df6ff48a1515ceb526dd97c7a8c97c3ebd0bbab01313e56518b630f1eec93a59"
+        }
+      ]
+    }
+  ]
+}
