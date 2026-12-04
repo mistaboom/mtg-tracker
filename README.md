@@ -44,6 +44,16 @@ Trackers with online updates check [firmware releases](https://github.com/mistab
 * [Build and test the browser installer](docs/browser-installer.md)
 * [Project license](LICENSE)
 
+### Publishing as the project owner
+
+Push reviewed changes to `main` and check the [tests](https://github.com/mistaboom/mtg-tracker/actions). Pushes alone never publish firmware. After the first board connectivity check and initial stable release, open [Publish firmware](https://github.com/mistaboom/mtg-tracker-private/actions/workflows/release.yml) while signed in as the owner and choose **Run workflow** with the defaults. Or run this from any computer signed into the GitHub CLI.
+
+```sh
+gh workflow run release.yml -R mistaboom/mtg-tracker-private --ref main -f channel=publish
+```
+
+GitHub assigns the version, builds, signs and checks the downloads. Wait for the workflow to finish. Repeating the command for the same revision resumes its release. The release controls are private. Players only need the installer or the tracker's wireless update.
+
 ## Credits and distribution notices
 
 This project adapts a [Waveshare example](WAVESHARE.md). The offline vocabulary draws on [Scryfall](https://scryfall.com/). See the [distribution notices and licenses](https://mistaboom.github.io/mtg-tracker/NOTICES.txt) for the firmware, fonts and browser installer.
