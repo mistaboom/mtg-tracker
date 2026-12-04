@@ -1,31 +1,14 @@
 # MTG Tracker
 
-Track counters, creature stats and abilities on a standalone Waveshare touchscreen. Nearby trackers can share signed firmware updates without a Wi-Fi network.
+Track counters, creature stats and abilities on a standalone Waveshare touchscreen. Nearby trackers can share signed firmware updates without a router.
 
 <img src="installer/tracker.png" width="220" alt="Tracker screen with Name, Abilities and Power / Toughness"> <img src="installer/d8.png" width="220" alt="The d8 screen showing a roll of eight">
 
-## Install on a new board
-
-[Install MTG Tracker](https://mistaboom.github.io/mtg-tracker/install/)
-
-**Factory installation still needs a real board test.** The installer page shows what is available. Use a build marked **Validation** only if you are testing on a disposable new board.
-
-**The installer erases everything**, including the vendor demo, saved games and settings. Already playing on this tracker? Use [wireless updates or migration](#already-using-a-tracker).
-
-1. Match the full model **Waveshare ESP32-S3-Touch-AMOLED-2.16** with your order and [Waveshare’s board photos](https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-2.16#onboard-resources). The browser cannot identify the exact board.
-2. Connect the new board with a USB-C **data** cable. Open the installer in desktop Chrome or Edge. No GitHub account or manual firmware download is needed.
-3. Choose the board’s port. Confirm the erase only if you can discard everything on it. Leave it connected until all five files verify.
-4. Fully power off and restart with BOOT released. Check the display and touch controls. A battery can keep the board powered after you unplug USB.
-
-## Play with or without Wi-Fi
-
-Play starts offline. Hold KEY3 for **Settings → Wi-Fi → Find network** if you want to use a visible 2.4 GHz network. Pick the intended channel and access point when names repeat. Enter the password on the tracker. **Change password** starts a fresh entry. **Turn off Wi-Fi** skips router connections on this tracker and keeps group play available.
-
-Use **Settings → Groups → Create** to start a table. On another tracker, choose **Join** and select that table. On a trusted member, open **Groups → Join**, check the request and enter the new tracker's eight-digit code to approve it. Approve only devices that may receive the group's network details and invite others. Once a trusted tracker gets an IP address, it shares its selected network privately. **Forget** removes this tracker's group access and restores any network it entered independently.
-
-See [private sharing and older groups](docs/wifi-pairing.md) and [radio behavior and hardware verification](docs/wifi-radio.md).
+**Already playing on a tracker?** Go straight to [normal updates and recovery](#already-using-a-tracker). The browser installer wipes the board.
 
 ## Buying the board and battery
+
+Check the full model **Waveshare ESP32-S3-Touch-AMOLED-2.16** against your order and [the board photos](https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-2.16#onboard-resources). Look for the 2.16-inch rounded square touchscreen and 16 MB flash. A similar name or a matching USB port cannot identify the model.
 
 USB powers the board during installation. For portable play, [order directly from Waveshare](https://www.waveshare.com/esp32-s3-touch-amoled-2.16.htm) with the battery included, or buy the board alone and supply a compatible battery separately.
 
@@ -33,9 +16,39 @@ USB powers the board during installation. For portable play, [order directly fro
 
 The exact supplied battery and maximum case dimensions are unconfirmed. Ask Waveshare before ordering a separate pack.
 
+## Install on a new board
+
+**Factory installation erases everything**, including the Waveshare demo, games, group membership and settings. There is no undo. This path still needs a complete test on a physical new board. If the page says **Validation**, use it only for testing on a board you can erase.
+
+1. Use an internet-connected computer with **desktop Chrome or Edge**. The installer needs Web Serial. If the page says it is unavailable, switch browsers or check serial permissions. You need no account or separate firmware download.
+2. Connect just the new board with a **USB-C data cable**. A charge-only cable can light the screen without carrying data. Open [Install MTG Tracker](https://mistaboom.github.io/mtg-tracker/install/) and follow the version link if one appears.
+3. Choose the USB port and click **Connect**. If unsure, cancel. Compare the list with the new board unplugged and plugged in. Its entry may say Espressif, USB JTAG/serial or COM. You can still cancel at the separate erase prompt.
+4. Check the model and the erase warning before ticking the box and choosing **Erase and install**. Leave the cable connected until the page confirms all five parts verified.
+5. For the first boot, fully turn the board off and back on with **BOOT released**. Reconnect USB if that is its only power source. A battery can keep it on. Look for the tracker screen, try the touch controls and open Settings. You can play immediately without joining a network.
+
+### If the new board will not start
+
+Close other tabs or apps using the port and try a known data cable directly in another USB socket. If writing stopped, the board may be partly erased. Retry only on that expendable board. For forced download, [Waveshare’s instructions](https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-2.16/FAQ) say to power off completely, hold **BOOT** while powering on, then release it. Choose the port again. Its name may change. After verification, fully restart with BOOT released.
+
+## Play with or without Wi-Fi
+
+Hold the programmable side button **KEY3** for about a second to open **Settings**. Pressing that button briefly while on the tracker screen opens a reset prompt. Choose **Done** to return from Settings.
+
+* **Play offline.** Counters and dice work without a router. Choose **Wi-Fi → Turn off Wi-Fi** to skip router connections and keep nearby group play. Choose **Resume Wi-Fi** to reconnect.
+* **Go online.** Choose **Wi-Fi → Find network**, select your visible 2.4 GHz network, enter its password on the tracker and tap **Connect**. Use a personal network without a web sign-in. Check the channel and access point if names repeat. Wait for an IP address and channel. If the password was wrong, use **Change password**.
+* **Play together.** In **Groups**, choose **Create**. On another tracker, choose **Join** and select the table. Open **Groups → Join** on a trusted member and enter the new tracker's eight-digit code to approve it. Trusted members can receive the selected network and password after a connection succeeds and can invite others. **Forget** leaves the group and restores any independently saved network.
+
+See [private sharing and older groups](docs/wifi-pairing.md) and [radio behavior](docs/wifi-radio.md).
+
 ## Already using a tracker?
 
-Trackers with online updates check [firmware releases](https://github.com/mistaboom/mtg-tracker/releases) for a newer signed stable version when connected. No GitHub account is needed. You can also receive an update offline from a member of your group. Check Settings for progress. Finish any counter handoff, then choose **Restart now** after the game or **Next power-on** to keep playing. Once the new version boots successfully, your tracker can share it with the group. For legacy devices, recovery or seeding a group, use the [backup and migration guide](docs/firmware-releases.md).
+**Normal updates do not use the browser installer.** An update-capable tracker checks for a newer signed [stable release](https://github.com/mistaboom/mtg-tracker/releases) when online and idle. Checks can be hours apart. A nearby group member already running the update can also pass it on without internet. You can keep playing.
+
+1. Check **Settings** for download progress. Leave power connected while updating. No prompt may simply mean there is no newer stable version.
+2. Finish counter handoffs and save your game. A restart can lose unsaved play. Choose **Restart now** when ready, or **Next power-on** to keep playing until you turn the tracker off and back on.
+3. Check your settings and touch controls after restart. The tracker checks the new version before sharing it with others.
+
+**If an update fails**, keep the previous working version and reconnect for a later check. The tracker can return to the previous version if the new one fails its startup checks. If it keeps failing, cannot boot or predates wireless updates, stop and ask the maintainer for help with a private backup and [protected migration or recovery](docs/firmware-releases.md). Never retry with the factory installer on a board with data to keep.
 
 ## Development
 
