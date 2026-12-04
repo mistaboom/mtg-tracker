@@ -245,6 +245,7 @@ bool group_radio_scan(void)
     scan_start = lv_tick_get();
     radio_status.scanning = true;
     radio_status.scan_error = false;
+    radio_status.unnamed_count = radio_status.unsupported_count = radio_status.outside_count = 0;
     ++radio_status.generation;
     return true;
 }

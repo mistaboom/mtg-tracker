@@ -641,23 +641,63 @@ static void scan(lv_event_t *event)
     show_page(NETWORKS);
 }
 
+static void empty_scan(const wifi_status_t *s, int top)
+{
+    const bool filtered = s->unsupported_count || s->outside_count;
+    const char *summary = s->scan_error ? "Scan failed. Try again" :
+                          filtered ? "No networks to list" :
+                          s->unnamed_count ? "Only hidden networks found" : "No networks detected";
+    ui.detail = text_box(ui.screen, summary, LEFT, top, WIDTH, MTG_SPACE_LG, MTG_HEADING, 24);
+    top += MTG_SPACE_LG;
+    const int button_y = footer_y() - MTG_SPACE_SM - ROW_H;
+    const int hint_h = ROW_H;
+    const int hint_y = button_y - MTG_SPACE_XS - hint_h;
+    if (!s->scan_error && filtered) {
+        // These are scan records, so two radios with the same name can
+        // contribute twice. Show each reason present, without naming an AP.
+        const struct { const char *label; unsigned count; } reasons[] = {
+            {"Unsupported security", s->unsupported_count},
+            {"Unsupported channel", s->outside_count},
+            {"Hidden names", s->unnamed_count},
+        };
+        int height = ROW_H / 2 + MTG_SPACE_XS;
+        int rows = !!s->unsupported_count + !!s->outside_count + !!s->unnamed_count;
+        int y = top + (hint_y - top - rows * height) / 2;
+        for (unsigned i = 0; i < sizeof(reasons) / sizeof(reasons[0]); ++i) {
+            if (!reasons[i].count) continue;
+            char text[48];
+            snprintf(text, sizeof(text), "%s (%u)", reasons[i].label, reasons[i].count);
+            text_box(ui.screen, text, LEFT, y, WIDTH, height, MTG_CAPTION, 24);
+            y += height;
+        }
+    } else if (!s->scan_error) {
+        const char *hint = s->unnamed_count ? "Match capitals and spaces" : "Move closer and scan again";
+        text_box(ui.screen, hint, LEFT, top, WIDTH, hint_y - top, MTG_CAPTION, 24);
+    }
+    text_box(ui.screen, "For hidden WPA2 Personal,\nenter the exact name.",
+             LEFT, hint_y, WIDTH, hint_h, MTG_CAPTION, 24);
+    mtg_action(ui.screen, "Hidden network", LEFT, button_y, WIDTH, ROW_H, MTG_ACTION_PRIMARY, hidden_network, 0);
+}
+
 static void networks(void)
 {
     const wifi_status_t *s = device_wifi_status();
     heading("2.4 GHz networks");
-    const char *status = s->scanning ? "Searching..." : s->scan_error ? "Scan failed. Try again" :
-                         !s->count ? "No supported networks found" : "Choose a network";
-    ui.detail = text_box(ui.screen, status, LEFT, MTG_SPACE_SM + ROW_H, WIDTH, MTG_SPACE_LG, MTG_CAPTION, 24);
-    lv_obj_t *list = scrolling_list(MTG_SPACE_SM + ROW_H + MTG_SPACE_LG);
-    if (!s->scanning && (!s->count || s->scan_error))
-        menu_button(list, "Hidden network", 0, hidden_network, 0);
-    for (unsigned i = 0; !s->scanning && !s->scan_error && i < s->count; ++i) {
-        const wifi_network_t *ap = &s->aps[i];
-        char ssid[33], detail[48];
-        display_ssid(ssid, ap);
-        snprintf(detail, sizeof(detail), "Channel %u   %02X%02X%02X   %s", ap->channel,
-                 ap->bssid[3], ap->bssid[4], ap->bssid[5], ap->open ? "Open" : "Password");
-        value_row(list, ssid, detail, 0, i * ROW_STEP, WIDTH - MTG_SPACE_XS, ROW_H, false, select_network, i);
+    int top = MTG_SPACE_SM + ROW_H;
+    if (!s->scanning && (s->scan_error || !s->count)) {
+        empty_scan(s, top);
+    } else {
+        ui.detail = text_box(ui.screen, s->scanning ? "Searching..." : "Choose a network",
+                             LEFT, top, WIDTH, MTG_SPACE_LG, MTG_CAPTION, 24);
+        lv_obj_t *list = scrolling_list(top + MTG_SPACE_LG);
+        for (unsigned i = 0; !s->scanning && i < s->count; ++i) {
+            const wifi_network_t *ap = &s->aps[i];
+            char ssid[33], detail[48];
+            display_ssid(ssid, ap);
+            snprintf(detail, sizeof(detail), "Channel %u   %02X%02X%02X   %s", ap->channel,
+                     ap->bssid[3], ap->bssid[4], ap->bssid[5], ap->open ? "Open" : "Password");
+            value_row(list, ssid, detail, 0, i * ROW_STEP, WIDTH - MTG_SPACE_XS, ROW_H, false, select_network, i);
+        }
     }
     lv_obj_t *back = mtg_action(ui.screen, "Back", LEFT, footer_y(), MTG_PAIR_WIDTH, FOOTER_H,
                                 MTG_ACTION_PLAIN, go, WIFI);

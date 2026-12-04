@@ -10,7 +10,7 @@ Use an already provisioned test tracker with permission for the checks you inten
 
 ## If the list is empty
 
-Check that a nearby access point is broadcasting on **2.4 GHz**. Try **Scan again** while counter transfers are idle. A hidden network does not appear as a selectable blank row. If a known visible network is missing, compare with another nearby device on the same band. An empty list alone cannot distinguish reception problems from a filter or driver problem.
+Check that a nearby access point is broadcasting on **2.4 GHz**. Try **Scan again** while counter transfers are idle. A hidden network does not appear as a selectable blank row. If a known visible network is missing, compare with another nearby device on the same band. The empty screen distinguishes a failed scan, no detected networks, hidden names and entries excluded by security or channel. Counts refer to radios, so several may belong to one network. Enterprise networks can appear in the unsupported security count even when they have strong signals.
 
 For an authorized diagnostic, the current adapter logs aggregate counts under `groups`. Compare the scan event count with the retrieved total. Zero for both means the driver returned no records. A nonzero total with zero shown means the picker skipped records with no name, a channel outside the configured range or unsupported security. The counters stop when the picker fills. A failed read, interrupted scan or startup error displays a scan failure. The adapter omits names, addresses and passwords from these messages. Review and redact any other output before sharing it.
 

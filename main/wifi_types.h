@@ -23,6 +23,8 @@ typedef struct {
     uint8_t channel;
     bool scanning, scan_error;
     unsigned count;
+    // Exclusions before the picker filled, counted once per AP in this order.
+    unsigned unnamed_count, outside_count, unsupported_count;
     wifi_network_t aps[MTG_AP_MAX];
     uint32_t generation;
 } wifi_status_t;

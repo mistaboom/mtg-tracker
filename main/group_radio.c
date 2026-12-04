@@ -353,6 +353,7 @@ bool group_radio_scan(void)
     status.scanning = true;
     status.scan_error = false;
     status.count = 0;
+    status.unnamed_count = status.outside_count = status.unsupported_count = 0;
     ++status.generation;
     return true;
 }
@@ -383,12 +384,11 @@ static bool read_scan(unsigned reported)
         free(records);
         return false;
     }
-    unsigned unnamed = 0, outside = 0, unsupported = 0;
     for (unsigned i = 0; i < count && status.count < MTG_AP_MAX; ++i) {
         const wifi_ap_record_t *ap = &records[i];
-        if (!ap->ssid[0]) { ++unnamed; continue; }
-        if (ap->primary < first_channel || ap->primary > last_channel) { ++outside; continue; }
-        if (ap->authmode != WIFI_AUTH_OPEN && !personal(ap->authmode)) { ++unsupported; continue; }
+        if (!ap->ssid[0]) { ++status.unnamed_count; continue; }
+        if (ap->primary < first_channel || ap->primary > last_channel) { ++status.outside_count; continue; }
+        if (ap->authmode != WIFI_AUTH_OPEN && !personal(ap->authmode)) { ++status.unsupported_count; continue; }
         wifi_network_t *net = &status.aps[status.count++];
         *net = (wifi_network_t){.channel = ap->primary, .open = ap->authmode == WIFI_AUTH_OPEN};
         memcpy(net->ssid, ap->ssid, sizeof(net->ssid)-1);
@@ -396,13 +396,13 @@ static bool read_scan(unsigned reported)
     }
     free(records);
     ESP_LOGI(TAG, "scan event=%u total=%u shown=%u skipped unnamed=%u channel=%u security=%u",
-             reported, (unsigned)count, status.count, unnamed, outside, unsupported);
+             reported, (unsigned)count, status.count, status.unnamed_count,
+             status.outside_count, status.unsupported_count);
     return true;
 }
 
 static void finish_scan(int result)
 {
-    status.count = 0;
     bool success = result > 0 && read_scan((unsigned)(result - 1));
     // Bulk retrieval frees the list. Also clear after cancellation, failure
     // or an empty scan, where no bulk call necessarily ran.

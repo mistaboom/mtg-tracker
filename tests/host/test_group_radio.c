@@ -208,7 +208,9 @@ static void station_lifecycle(void)
 static void run_scan(unsigned count, unsigned reported, bool error)
 {
     tracker_group_t g = {.device = 4};
-    assert(group_radio_scan() && group_radio_service(&g, 0, NULL, false));
+    assert(group_radio_scan());
+    assert(!status.count && !status.unnamed_count && !status.outside_count && !status.unsupported_count);
+    assert(group_radio_service(&g, 0, NULL, false));
     assert(scan_in_progress);
     found = count;
     scan_in_progress = false;
@@ -216,7 +218,8 @@ static void run_scan(unsigned count, unsigned reported, bool error)
                        &(wifi_event_sta_scan_done_t){.number=reported});
     assert(group_radio_service(&g, 3000, NULL, false));
     assert(!found && !status.scanning && status.scan_error == error);
-    if (error) assert(!status.count);
+    if (error)
+        assert(!status.count && !status.unnamed_count && !status.outside_count && !status.unsupported_count);
     assert(group_radio_service(&g, 3100, NULL, false));
 }
 
@@ -234,9 +237,16 @@ static void scan_results(void)
     available[0] = (wifi_ap_record_t){.ssid="Legacy", .primary=1, .authmode=WIFI_AUTH_WEP};
     available[1] = (wifi_ap_record_t){.ssid="Outside", .primary=14};
     available[MTG_AP_MAX] = (wifi_ap_record_t){.ssid="Lobby", .primary=3, .bssid={2}};
+    run_scan(MTG_AP_MAX, MTG_AP_MAX, false);
+    assert(!status.count && status.unnamed_count == MTG_AP_MAX-2);
+    assert(status.outside_count == 1 && status.unsupported_count == 1);
+    run_scan(0, 1, true); // Failed retry must discard all previous exclusions.
     run_scan(MTG_AP_MAX+1, MTG_AP_MAX+1, false);
     assert(status.count == 1 && status.aps[0].open && !status.aps[0].hidden);
     assert(!strcmp(status.aps[0].ssid, "Lobby"));
+    assert(status.unnamed_count == MTG_AP_MAX-2 && status.outside_count == 1 && status.unsupported_count == 1);
+    run_scan(0, 0, false);
+    assert(!status.count && !status.unnamed_count && !status.outside_count && !status.unsupported_count);
 }
 
 static void hidden_station(void)
