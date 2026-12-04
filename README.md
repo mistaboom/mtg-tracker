@@ -34,6 +34,10 @@ Close other tabs or apps using the port and try a known data cable directly in a
 
 Hold the programmable side button **KEY3** for about a second to open **Settings**. Pressing that button briefly while on the tracker screen opens a reset prompt. Choose **Done** to return from Settings.
 
+On firmware with the scrollable Settings menu, swipe up to reach **Wi-Fi**. Open **Font** to preview the lettering and digits, choose a [typeface](assets/fonts/README.md) and tap **Save**. Metamorphous is the default. Each tracker remembers its own font, even in a group.
+
+To change an existing counter or ability, tap its name. Tap the upper half to increase the number or the lower half to decrease it. Hold to repeat. Save a quantity of zero to remove the entry.
+
 * **Play offline.** Counters and dice work without a router. Choose **Wi-Fi → Turn off Wi-Fi** to skip router connections and keep nearby group play. Choose **Resume Wi-Fi** to reconnect.
 * **Choose a visible network.** Open **Wi-Fi → Find network**. Pick a 2.4 GHz network. If names repeat, check the channel and access point. Enter the password on the tracker and tap **Connect**.
 * **Join a hidden network.** Open **Wi-Fi → Hidden network** even if the scan is empty. Type the exact name, including capitals and spaces. Tap **Next**, enter the password and tap **Connect**. Use 2.4 GHz WPA2 Personal. The name can contain up to 32 printable English keyboard characters. The older validation build 8 lacks this option. If the button is missing, see [normal updates](#already-using-a-tracker).

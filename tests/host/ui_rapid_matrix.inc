@@ -6,11 +6,12 @@ typedef struct {
 } rapid_action_t;
 
 static const rapid_action_t rapid_actions[] = {
-    {.panel_index = ABILITIES + 1}, {.button = "Absorb"}, {.button = "+"},
-    {.button = "Add"}, {.button = "Absorb 2"}, {.button = "Edit number"},
-    {.button = "-"}, {.button = "Cancel"}, {.button = "Edit number"}, {.button = "-"},
-    {.button = "Save"}, {.button = "Absorb 1"}, {.button = "Back"},
-    {.button = "Absorb 1"}, {.button = "Remove ability"},
+    {.panel_index = ABILITIES + 1}, {.button = "Absorb"}, {.x = 240, .y = 140},
+    {.button = "Add"}, {.button = "Absorb 2"}, {.x = 240, .y = 290}, {.button = "Cancel"},
+    {.button = "Absorb 2"}, {.x = 240, .y = 290}, {.button = "Save"},
+    {.button = "Absorb 1"}, {.x = 240, .y = 290}, {.button = "Save"},
+    {.panel_index = ABILITIES + 1}, {.button = "F"}, {.button = "L"}, {.button = "Y"},
+    {.button = "Flying"}, {.button = "Flying"}, {.x = 240, .y = 290}, {.button = "Save"},
     {.panel_index = QUANTITY + 1}, {.button = "More"}, {.button = "G"},
     {.button = "Erase"}, {.button = "Cancel"},
     {.panel_index = STATS + 1}, {.x = 140, .y = 140}, {.button = "Save"},
@@ -41,9 +42,8 @@ static void rapid_tap(lv_point_t point)
     lv_indev_read(touch);
 }
 
-static void drag_between_buttons(const char *start, const char *finish)
+static void drag_on_release(lv_point_t from, lv_point_t to)
 {
-    lv_point_t from = center(button(start)), to = center(button(finish));
     // The lift is the first report carrying the endpoint on a busy display.
     finger = from;
     touching = true;
@@ -51,6 +51,11 @@ static void drag_between_buttons(const char *start, const char *finish)
     finger = to;
     touching = false;
     lv_indev_read(touch);
+}
+
+static void drag_between_buttons(const char *start, const char *finish)
+{
+    drag_on_release(center(button(start)), center(button(finish)));
 }
 
 static void test_crossed_buttons(void)
@@ -70,16 +75,19 @@ static void test_crossed_buttons(void)
 
     press_edit(ABILITIES);
     press("Absorb");
-    drag_between_buttons("+", "-");
+    assert(!button("+") && !button("-"));
+    drag_on_release((lv_point_t){240, 140}, (lv_point_t){240, 290});
     assert(label_on(play_screen, "1"));
     drag_between_buttons("Add", "Cancel");
     assert(button("Add") && !tracker.active.used);
     press("Add");
     assert(button("Absorb 1") && tracker.active.used == 1);
     press("Absorb 1");
-    drag_between_buttons("Remove ability", "Back");
-    assert(button("Remove ability") && tracker.active.used == 1);
-    press("Back");
+    tap(240, 290);
+    assert(label_on(play_screen, "Save to remove"));
+    drag_between_buttons("Save", "Cancel");
+    assert(button("Save") && tracker.active.used == 1);
+    press("Cancel");
 
     press_side(1150);
     drag_between_buttons("Brightness", "Theme");

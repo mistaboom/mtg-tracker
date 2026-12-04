@@ -1,13 +1,12 @@
 #pragma once
 #include "tracker_state.h"
 #include "ui_theme.h"
-#include <limits.h>
 
 #define PLAY_MARKER_SEPARATOR ", "
 #define PLAY_MARKER_MULTIPLIER " ×"
 enum {
-    // An unsigned decimal value needs at most one digit per three bits plus one.
-    PLAY_MARKER_AMOUNT_DIGITS = sizeof(((tracker_marker_t *)0)->amount) * CHAR_BIT / 3 + 1,
+    // A shared row can total more than one 16-bit backing entry.
+    PLAY_MARKER_AMOUNT_DIGITS = sizeof("4294967295") - 1,
     PLAY_MARKER_LABEL_SIZE = TRACKER_NAME_SIZE + sizeof(PLAY_MARKER_MULTIPLIER) - 1 + PLAY_MARKER_AMOUNT_DIGITS,
     PLAY_MARKER_SUMMARY_SIZE = TRACKER_MARKERS * (PLAY_MARKER_LABEL_SIZE - 1)
                              + (TRACKER_MARKERS - 1) * (sizeof(PLAY_MARKER_SEPARATOR) - 1) + 1
@@ -24,10 +23,3 @@ void play_counter_row(lv_obj_t *list, unsigned index, int width, const char *nam
 bool play_marker_list_fit(lv_obj_t *list, unsigned count);
 lv_obj_t *play_marker_list(lv_obj_t *parent, const tracker_record_t *record, int x, int y,
                       int width, int height, lv_event_cb_t choose);
-
-// Draw on a cleared view. Each edit commits the model and calls done.
-void play_keyword_menu(lv_obj_t *parent, tracker_state_t *state, unsigned index,
-                       bool allows_counter, void (*done)(void));
-
-// Refresh the live marker menu after a credit. Leave number drafts untouched.
-void play_keyword_refresh(lv_obj_t *parent);

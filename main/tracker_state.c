@@ -127,8 +127,8 @@ bool tracker_valid(const tracker_record_t *record)
     for (unsigned i = 0; i < record->used; ++i) {
         const tracker_marker_t *marker = &record->markers[i];
         if (!tracker_valid_name(marker->name) || tracker_is_stat_modifier(marker->name) ||
-            marker->kind > MARK_NUMBERED_ABILITY || (marker->kind == MARK_COUNTER && !marker->amount) ||
-            (marker->kind == MARK_ABILITY && marker->amount != 1)) return false;
+            marker->kind > MARK_NUMBERED_ABILITY ||
+            (marker->kind != MARK_NUMBERED_ABILITY && !marker->amount)) return false;
     }
     return true;
 }
@@ -150,7 +150,6 @@ static bool add_marker(tracker_record_t *record, const char *name, uint8_t kind,
     int existing = kind == MARK_NUMBERED_ABILITY ? -1 : tracker_find_marker(record, name, kind);
     if (existing >= 0) {
         tracker_marker_t *marker = &record->markers[existing];
-        if (kind == MARK_ABILITY) return true;
         if (value > UINT16_MAX - marker->amount) return false;
         marker->amount += value;
         return true;
@@ -178,10 +177,59 @@ bool tracker_add_numbered_ability(tracker_record_t *record, const char *name, ui
     return add_marker(record, name, MARK_NUMBERED_ABILITY, value);
 }
 
-bool tracker_set_ability_number(tracker_record_t *record, unsigned index, uint16_t value)
+uint32_t tracker_marker_value(const tracker_record_t *record, unsigned index)
 {
-    if (index >= record->used || record->markers[index].kind != MARK_NUMBERED_ABILITY) return false;
-    record->markers[index].amount = value;
+    if (index >= record->used) return 0;
+    const tracker_marker_t *selected = &record->markers[index];
+    if (selected->kind == MARK_NUMBERED_ABILITY) return selected->amount;
+    uint32_t total = 0;
+    for (unsigned i = 0; i < record->used; ++i) {
+        const tracker_marker_t *m = &record->markers[i];
+        if (m->kind != MARK_NUMBERED_ABILITY && !strcmp(m->name, selected->name)) total += m->amount;
+    }
+    return total;
+}
+
+bool tracker_set_marker_value(tracker_record_t *record, unsigned index, uint32_t value)
+{
+    if (index >= record->used) return false;
+    tracker_marker_t *selected = &record->markers[index];
+    if (selected->kind == MARK_NUMBERED_ABILITY) {
+        if (value > UINT16_MAX) return false;
+        if (value) selected->amount = (uint16_t)value;
+        else tracker_remove_marker(record, index);
+        return true;
+    }
+
+    uint32_t current = tracker_marker_value(record, index);
+    if (value == current) return true;
+    if (value > current) {
+        // Grow an existing slot, keeping plain abilities plain even at capacity.
+        int counter = tracker_find_marker(record, selected->name, MARK_COUNTER);
+        tracker_marker_t *target = counter >= 0 ? &record->markers[counter] : selected;
+        uint32_t extra = value - current;
+        if (extra > (uint32_t)UINT16_MAX - target->amount) return false;
+        target->amount += extra;
+        return true;
+    }
+
+    // Match transfer priority. Removing a slot can move or erase the selected name.
+    char name[TRACKER_NAME_SIZE];
+    strcpy(name, selected->name);
+    uint32_t remove = current - value;
+    for (unsigned pass = 0; pass < 2 && remove; ++pass) {
+        uint8_t kind = pass == 0 ? MARK_COUNTER : MARK_ABILITY;
+        for (unsigned i = record->used; i-- && remove;) {
+            tracker_marker_t *m = &record->markers[i];
+            if (m->kind != kind || strcmp(m->name, name)) continue;
+            if (remove < m->amount) {
+                m->amount -= remove;
+                return true;
+            }
+            remove -= m->amount;
+            tracker_remove_marker(record, i);
+        }
+    }
     return true;
 }
 

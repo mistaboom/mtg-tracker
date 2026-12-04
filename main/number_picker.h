@@ -18,7 +18,7 @@ typedef struct {
     int32_t minimum, maximum, initial;
     number_picker_result_cb_t on_result;
     void *context;
-    bool tap_adjust; // Use upper/lower count taps and holds in place of step buttons.
+    bool remove_at_zero; // Show the removal hint only for an existing marker.
 } number_picker_config_t;
 
 // Replace a page's contents with a draft integer editor. The result callback
@@ -27,12 +27,19 @@ typedef struct {
 // Returns false if the controls cannot fit. On failure the previous contents stay in place.
 bool number_picker_open(lv_obj_t *parent, const number_picker_config_t *config);
 
-// Change a live picker's bound after an inventory update. Keep the draft
-// unless it now exceeds the bound. Pass the same parent as number_picker_open.
-void number_picker_set_maximum(lv_obj_t *parent, int32_t maximum);
+// Apply an incoming inventory change without losing the player's draft.
+// Pass zero for delta when only the available upper bound changed.
+void number_picker_update(lv_obj_t *parent, int32_t maximum, int32_t delta);
+void number_picker_refit(lv_obj_t *parent);
+
+typedef struct {
+    mtg_label_box_t title, number;
+} number_editor_t;
+
+void number_editor_refit(const number_editor_t *editor);
 
 // Build the same touch editor for a compound value. Attach its gesture to
-// the returned surface and populate number. The footer sends a picker result
+// the returned surface and populate editor->number. The footer sends a picker result
 // as event user data. The parent must be empty and have its layout resolved.
 lv_obj_t *number_editor_create(lv_obj_t *parent, const char *title, const char *confirm_label,
-                               lv_event_cb_t done, mtg_label_box_t *number);
+                               lv_event_cb_t done, number_editor_t *editor);

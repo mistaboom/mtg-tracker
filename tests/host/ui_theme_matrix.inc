@@ -110,7 +110,7 @@ static void test_theme_matrix(void)
     }
     ui.plain = mtg_text_button(page, "Cancel", 160, 60, MTG_ACTION_PLAIN);
     ui.primary = mtg_text_button(page, "Save", 160, 60, MTG_ACTION_PRIMARY);
-    ui.accent = mtg_text_button(page, "Back", 160, 60, MTG_ACTION_ACCENT_TEXT);
+    ui.accent = mtg_text_button(page, "Goblin", 160, 60, MTG_ACTION_ACCENT_TEXT);
     ui.ability = mtg_text_button(page, "Flying", 160, 60, MTG_ACTION_ABILITY);
     ui.edit = mtg_edit_button_create(page);
     check_theme_controls(&ui, "identical white inks");

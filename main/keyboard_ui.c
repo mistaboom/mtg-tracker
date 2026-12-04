@@ -11,12 +11,14 @@ static unsigned review_actions;
 static entry_action_t apply_entry;
 static void (*cancel_search)(void);
 static matches_t matches;
-static lv_obj_t *suggestions[MATCH_PAGE];
+static lv_obj_t *suggestions[MATCH_PAGE], *edit_key;
+static mtg_label_box_t error_message;
 
-static int keyboard_footer_y(void)
-{
-    return mtg_footer_y(lv_display_get_vertical_resolution(lv_obj_get_display(screen)), MTG_MIN_TOUCH);
-}
+enum {
+    MORE_WIDTH = 100,
+    SUGGESTIONS_HEIGHT = MATCH_PAGE * (MTG_MIN_TOUCH + MTG_KEY_GAP) - MTG_KEY_GAP,
+    SUGGESTIONS_TOP = MTG_KEY_TOP - MTG_KEY_GAP - SUGGESTIONS_HEIGHT,
+};
 
 static void cancel(lv_event_t *e) { (void)e; cancel_search(); }
 
@@ -37,9 +39,9 @@ static void return_to_search(lv_event_t *e)
 void keyboard_show_error(const char *message)
 {
     lv_obj_clean(screen);
-    mtg_title(screen, message, MTG_FONT_BODY, 40, 180, MTG_COUNT_WIDTH);
-    mtg_action(screen, "Back", 132, keyboard_footer_y(), 216, MTG_MIN_TOUCH,
-               MTG_ACTION_ACCENT_TEXT, return_to_search, 0);
+    error_message = mtg_dialog_message(screen, message);
+    lv_obj_null_on_delete(&error_message.label);
+    mtg_footer_action(screen, "Back", MTG_SLOT_FULL, MTG_ACTION_PLAIN, return_to_search, 0);
     lv_obj_update_layout(screen);
 }
 
@@ -72,13 +74,21 @@ static void choose(lv_event_t *e)
 
 static void draw_suggestions(void)
 {
-    int width = matches.total > MATCH_PAGE ? 292 : MTG_COUNT_WIDTH;
+    int width = MTG_COUNT_WIDTH - (matches.total > MATCH_PAGE ? MORE_WIDTH + MTG_SPACE_XS : 0);
     for (size_t i = 0; i < MATCH_PAGE; ++i) {
+        int y = SUGGESTIONS_TOP + i * (MTG_MIN_TOUCH + MTG_KEY_GAP);
         suggestions[i] = matches.page[i]
-            ? mtg_action(screen, matches.page[i]->name, 40, 67 + 51 * i, width, 48,
+            ? mtg_action(screen, matches.page[i]->name, MTG_SPACE_LG, y, width, MTG_MIN_TOUCH,
                          MTG_ACTION_ACCENT_TEXT, choose, i)
             : NULL;
     }
+}
+
+// Without a prefix, the same action only resets suggestion pagination.
+static void update_empty_search(void)
+{
+    lv_label_set_text(lv_obj_get_child(edit_key, 0), search.offset ? "First page" : "Erase");
+    lv_obj_set_state(edit_key, LV_STATE_DISABLED, !search.offset);
 }
 
 static void next_page(lv_event_t *e)
@@ -91,6 +101,7 @@ static void next_page(lv_event_t *e)
         if (suggestions[i]) lv_obj_delete(suggestions[i]);
     }
     draw_suggestions();
+    if (!*search.typed) update_empty_search();
     lv_obj_update_layout(screen);
 }
 
@@ -127,19 +138,28 @@ static void draw_keys(int footer_y)
         }
         visible[r] = kept[r];
     }
-    keyboard_key_grid(screen, MTG_KEY_TOP, footer_y - MTG_SPACE_SM, visible, 4, key_click);
+    keyboard_key_grid(screen, MTG_KEY_TOP, footer_y - MTG_SPACE_SM, visible, 4, key_click, NULL, 0);
+}
+
+static void grid_key(lv_obj_t *parent, int width, int column, int columns, int y, int h,
+                     const char *label, lv_event_cb_t click, intptr_t value)
+{
+    // Count gaps only between keys, so both outside edges have the same inset.
+    int stride = width + MTG_KEY_GAP;
+    int left = stride * column / columns;
+    int right = stride * (column + 1) / columns - MTG_KEY_GAP;
+    mtg_action(parent, label, MTG_KEY_MARGIN + left, y, right - left, h, MTG_ACTION_PLAIN, click, value);
 }
 
 void keyboard_key_grid(lv_obj_t *parent, int top, int bottom, const char *const rows[],
-                       size_t count, lv_event_cb_t click)
+                       size_t count, lv_event_cb_t click, const keyboard_key_t extra[], int columns)
 {
-    int active = 0;
+    unsigned first = lv_obj_get_child_count(parent);
+    int active = columns ? 1 : 0;
     for (size_t r = 0; r < count; ++r)
         if (*rows[r]) ++active;
-    const int width = MTG_SCREEN_SIZE - 2 * MTG_KEY_MARGIN;
+    const int width = lv_obj_get_content_width(parent) - 2 * MTG_KEY_MARGIN;
     const int space = bottom - top - (active - 1) * MTG_KEY_GAP;
-    lv_obj_t *letters[52];
-    size_t letter_count = 0;
     int row = 0;
     for (size_t r = 0; r < count; ++r) {
         int keys = strlen(rows[r]);
@@ -149,57 +169,74 @@ void keyboard_key_grid(lv_obj_t *parent, int top, int bottom, const char *const 
         int h = space * ++row / active - offset;
         for (int j = 0; j < keys; ++j) {
             char c = rows[r][j], label[2] = {c, 0};
-            int left = width * j / keys, right = width * (j + 1) / keys;
-            lv_obj_t *key = mtg_action(parent, c == ' ' ? "Space" : label, MTG_KEY_MARGIN + left,
-                                       y, right - left - MTG_KEY_GAP, h, MTG_ACTION_PLAIN, click, c);
-            if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) letters[letter_count++] = key;
+            grid_key(parent, width, j, keys, y, h, c == ' ' ? "Space" : label, click, c);
         }
     }
-    mtg_style_keyboard_letters(letters, letter_count);
+    if (columns) {
+        int y = top + space * row / active + row * MTG_KEY_GAP;
+        for (int j = 0; j < columns; ++j)
+            if (extra[j].label)
+                grid_key(parent, width, j, columns, y, bottom - y, extra[j].label, extra[j].click, extra[j].value);
+    }
+    mtg_style_keyboard_keys(parent, first);
 }
 
 static void action_row(const char *title, unsigned flag, int *y)
 {
-    mtg_action(screen, title, 64, *y, 352, MTG_ROW_HEIGHT, MTG_ACTION_ACCENT_TEXT, apply, flag);
-    *y += MTG_ROW_HEIGHT + MTG_KEY_GAP;
+    mtg_row_action(screen, title, *y, MTG_SLOT_FULL, MTG_ACTION_PLAIN, apply, flag);
+    *y += MTG_MIN_TOUCH + MTG_SPACE_XS;
 }
 
-void keyboard_draw(void)
+static void draw(void)
 {
-    board_diagnostics_page(DIAG_KEYBOARD);
     lv_obj_clean(screen);
     const char *name = search.typed;
     const char *title = review_entry ? review_entry->name : *name ? name : search_title;
-    const int footer_y = keyboard_footer_y();
-    // “Add ability” starts one pixel inside the heading label.
-    mtg_title(screen, title, MTG_FONT_HEADING, 60, MTG_FOOTER_INSET - 1, 360);
+    const int footer_y = mtg_footer_y(lv_obj_get_content_height(screen), MTG_MIN_TOUCH);
+    if (review_entry || search.preview) mtg_page_heading(screen, title);
+    else mtg_page_caption(screen, MTG_KEY_MARGIN, MTG_SPACE_LG, MTG_SECTION_TITLE, title);
     if (review_entry) {
-        int y = 94;
+        int y = MTG_PAGE_TITLE_BOTTOM + MTG_SPACE_SM;
         if (review_actions & VOC_CREATURE) action_row("Creature", VOC_CREATURE, &y);
         if (review_actions & VOC_QUANTITY) action_row("Noncreature", VOC_QUANTITY, &y);
         if (review_actions & VOC_ABILITY) action_row("Add ability", VOC_ABILITY, &y);
         if (review_actions & VOC_COUNTER) action_row("Add counter", VOC_COUNTER, &y);
     } else if (search.preview) {
-        mtg_action(screen, search.preview->name, 40, 94, MTG_COUNT_WIDTH, MTG_ROW_HEIGHT,
-                   MTG_ACTION_PRIMARY, choose, 0);
+        mtg_row_action(screen, search.preview->name, MTG_PAGE_TITLE_BOTTOM + MTG_SPACE_SM,
+                       MTG_SLOT_FULL, MTG_ACTION_PRIMARY, choose, 0);
     } else {
         keyboard_search(&search, &matches);
         draw_suggestions();
         if (matches.total > MATCH_PAGE)
-            mtg_action(screen, "More", 340, 84, 100, MTG_MIN_TOUCH, MTG_ACTION_PLAIN, next_page, 0);
+            mtg_action(screen, "More", MTG_SCREEN_SIZE - MTG_SPACE_LG - MORE_WIDTH,
+                       SUGGESTIONS_TOP + (SUGGESTIONS_HEIGHT - MTG_MIN_TOUCH) / 2,
+                       MORE_WIDTH, MTG_MIN_TOUCH, MTG_ACTION_PLAIN, next_page, 0);
         draw_keys(footer_y);
     }
     const char *undo = review_entry ? "Back" : search.preview ? "Undo" : "Erase";
-    if (cancel_search) {
-        mtg_action(screen, "Cancel", MTG_SPACE_LG, footer_y, MTG_PAIR_WIDTH,
-                   MTG_MIN_TOUCH, MTG_ACTION_PLAIN, cancel, 0);
-        mtg_action(screen, undo, MTG_SPACE_LG + MTG_PAIR_WIDTH + MTG_SPACE_SM, footer_y,
-                   MTG_PAIR_WIDTH, MTG_MIN_TOUCH, MTG_ACTION_PLAIN, back, 0);
-    } else {
-        mtg_action(screen, undo, (MTG_SCREEN_SIZE - MTG_PAIR_WIDTH) / 2, footer_y,
-                   MTG_PAIR_WIDTH, MTG_MIN_TOUCH, MTG_ACTION_PLAIN, back, 0);
+    if (cancel_search)
+        mtg_footer_action(screen, "Cancel", MTG_SLOT_LEFT, MTG_ACTION_PLAIN, cancel, 0);
+    edit_key = mtg_footer_action(screen, undo, cancel_search ? MTG_SLOT_RIGHT : MTG_SLOT_FULL,
+                                 MTG_ACTION_PLAIN, back, 0);
+    if (!review_entry && !search.preview && !*name) {
+        mtg_button_disable(edit_key);
+        update_empty_search();
     }
     lv_obj_update_layout(screen);
+}
+
+void keyboard_draw(void)
+{
+    board_diagnostics_page(DIAG_KEYBOARD);
+    draw();
+}
+
+void keyboard_refit(void)
+{
+    if (error_message.label) {
+        mtg_label_box_refit(&error_message);
+        mtg_refit_actions(screen);
+    } else draw();
 }
 
 void keyboard_open(lv_obj_t *parent, const char *title, keyboard_pool_t pool,

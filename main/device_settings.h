@@ -12,6 +12,7 @@ bool device_tracker_save(bool new_object);
 typedef struct {
     uint8_t brightness;
     uint8_t theme_id;
+    uint8_t font_id;
 } device_settings_t;
 
 void device_settings_load(void);
@@ -24,6 +25,7 @@ bool device_settings_apply_brightness(uint8_t percent);
 bool device_settings_save(uint16_t id, uint8_t value);
 bool device_settings_save_brightness(uint8_t percent);
 bool device_settings_save_theme(uint8_t id);
+bool device_settings_save_font(uint8_t id);
 
 const tracker_group_t *device_group(void);
 bool device_group_radio_ok(void);

@@ -38,13 +38,13 @@ static const char *message(transfer_result_t result)
 {
     switch (result) {
     case TX_OK: return NULL;
-    case TX_STACK: return "Separate one creature from\nthe stack before moving counters.";
-    case TX_FULL: return "No room for the whole selection.";
-    case TX_BUSY: return "Finish the current transfer first.";
-    case TX_STORAGE: return "Could not save. Check transfer status\nand try again.";
+    case TX_STACK: return "Separate one creature from\nthe stack to move counters.";
+    case TX_FULL: return "No room for the\nwhole selection.";
+    case TX_BUSY: return "Finish the current\ntransfer first.";
+    case TX_STORAGE: return "Could not save. Check the\ntransfer status and retry.";
     case TX_NO_GROUP: return "Join a group in Settings first.";
     case TX_ALREADY_ACCEPTED: return "Already accepted. Waiting for\ndelivery confirmation.";
-    default: return "This selection is no longer available.";
+    default: return "This selection is\nno longer available.";
     }
 }
 
@@ -129,7 +129,7 @@ static void choose(lv_event_t *event)
         select_amount(item, i == draft.used);
     } else {
         number_picker_config_t config = {
-            .title = item->name, .tap_adjust = true, .confirm_label = "Accept",
+            .title = item->name, .confirm_label = "Accept",
             .minimum = 0, .maximum = item->amount,
             .initial = i < draft.used ? draft.items[i].amount : 1,
             .on_result = set_amount,
@@ -138,7 +138,7 @@ static void choose(lv_event_t *event)
             page = QUANTITY;
             return;
         }
-        notice = "Could not open the number picker.";
+        notice = "Could not open the\nnumber picker.";
     }
     draw();
 }
@@ -146,14 +146,14 @@ static void choose(lv_event_t *event)
 static const char *status(transfer_phase_t phase)
 {
     switch (phase) {
-    case TRANSFER_OFFERING: return "Waiting for a recipient.\nTap Receive on the destination tracker.";
-    case TRANSFER_CLAIMING: return "Claim requested. Outcome unknown.\nWaiting for the sender.";
-    case TRANSFER_ACCEPTED: return "Accepted. Waiting for the recipient\nto confirm delivery.";
-    case TRANSFER_CREDITED: return "Counters received. Waiting for\nthe sender to confirm the receipt.";
+    case TRANSFER_OFFERING: return "Tap Receive on the tracker\nthat should get the counters.";
+    case TRANSFER_CLAIMING: return "Waiting for the sender.\nThe outcome is unknown.";
+    case TRANSFER_ACCEPTED: return "Accepted. Waiting for\ndelivery confirmation.";
+    case TRANSFER_CREDITED: return "Counters received. Waiting\nfor the sender to confirm.";
     case TRANSFER_SENT: return "Accepted and delivered.";
     case TRANSFER_RECEIVED: return "Counters received.";
-    case TRANSFER_CANCELLED: return "Cancelled. No counters moved.";
-    case TRANSFER_DECLINED: return "Offer closed. No counters received.";
+    case TRANSFER_CANCELLED: return "Cancelled.\nNo counters moved.";
+    case TRANSFER_DECLINED: return "Offer closed.\nNo counters received.";
     default: return "No transfer pending.";
     }
 }
@@ -184,9 +184,9 @@ static unsigned summary(lv_obj_t *rows, int width, const counter_list_t *items)
 
 static const char *pending_status(const transfer_t *t)
 {
-    if (t->uncertain) return "Restart to check the saved decision.";
+    if (t->uncertain) return "Restart to check the\nsaved decision.";
     if (t->storage_error && transfer_locked(t))
-        return "Storage error. Confirmation pending.\nKeep both trackers connected.";
+        return "Storage error. Still waiting.\nKeep both trackers connected.";
     return status(t->saved.phase);
 }
 
@@ -232,11 +232,11 @@ static void show_offer(transfer_t *t, const counter_list_t *items)
     lv_obj_t *panel = inbox.panel;
     int width = lv_obj_get_content_width(panel) - 2 * MTG_SPACE_LG;
     int height = lv_obj_get_content_height(panel);
-    int top = MTG_SPACE_MD + MTG_MIN_TOUCH;
+    int top = MTG_PAGE_TITLE_BOTTOM;
     int bottom = mtg_footer_y(height, MTG_PRIMARY_TOUCH_HEIGHT);
     char identity[40];
     snprintf(identity, sizeof(identity), "From %012" PRIX64, inbox.shown.sender);
-    mtg_page_caption(panel, MTG_SPACE_MD, MTG_MIN_TOUCH, MTG_SECTION_TITLE, identity);
+    mtg_page_heading(panel, identity);
     if (!inbox.claiming) {
         int left = width / 3;
         lv_obj_t *dismiss_button = action(panel, "Dismiss", MTG_SPACE_LG, bottom, left,
@@ -335,7 +335,14 @@ static void review(lv_event_t *event)
     refresh_inbox(t);
 }
 
-static unsigned choices(const transfer_t *t, int width, int bottom, const char **hint)
+static lv_obj_t *footer(const char *text, mtg_action_style_t style, lv_event_cb_t cb)
+{
+    lv_obj_t *button = mtg_footer_action(screen, text, MTG_SLOT_FULL, style, NULL, 0);
+    play_gesture_on_button(button, cb, 0);
+    return button;
+}
+
+static unsigned choices(const transfer_t *t, int width, const char **hint)
 {
     unsigned count = 0;
     counter_inventory(&t->model->active, &available);
@@ -345,7 +352,7 @@ static unsigned choices(const transfer_t *t, int width, int bottom, const char *
         play_counter_row(list, count++, width, item->name, item->amount,
                          j < draft.used ? draft.items[j].amount : 0, choose, i);
     }
-    *hint = count ? "Tap a counter to select how many." : "No counters to send.\nWaiting for offers.";
+    *hint = count ? "Tap a counter to select it." : "No counters to send.\nWaiting for offers.";
     for (unsigned i = 0; i < GROUP_PEERS; ++i) {
         if (!t->offers[i].ready) continue;
         char label[40];
@@ -362,8 +369,7 @@ static unsigned choices(const transfer_t *t, int width, int bottom, const char *
         *hint = total;
     }
     if (!transfer_has_group(t)) *hint = message(TX_NO_GROUP);
-    lv_obj_t *button = action(screen, "Send", MTG_SPACE_LG, bottom, width, MTG_MIN_TOUCH,
-                              MTG_ACTION_PRIMARY, send);
+    lv_obj_t *button = footer("Send", MTG_ACTION_PRIMARY, send);
     if (!draft.used || !transfer_has_group(t)) {
         mtg_button_disable(button);
         lv_obj_set_clickable(button, false);
@@ -378,7 +384,7 @@ static void draw(void)
     lv_obj_clean(screen);
     int width = lv_obj_get_content_width(screen) - 2 * MTG_SPACE_LG;
     int bottom = mtg_footer_y(lv_obj_get_content_height(screen), MTG_MIN_TOUCH);
-    int top = MTG_SPACE_MD + MTG_MIN_TOUCH;
+    int top = MTG_PAGE_TITLE_BOTTOM;
     int hint_height = MTG_MIN_TOUCH + MTG_SPACE_SM;
     int hint_y = bottom - hint_height - MTG_SPACE_XS;
     char identity[48];
@@ -391,9 +397,9 @@ static void draw(void)
         hint = pending_status(t);
         notice = NULL;
     } else if (!t) {
-        hint = "Transfer storage unavailable.\nRestart to check the last outcome.";
+        hint = "Transfer storage unavailable.\nRestart to check the result.";
     } else if (page == PICK) {
-        count = choices(t, width, bottom, &hint);
+        count = choices(t, width, &hint);
     } else {
         transfer_phase_t phase = t->saved.phase;
         title = page == HISTORY ? "Last transfer" : "Transfer status";
@@ -402,16 +408,16 @@ static void draw(void)
         if (phase == TRANSFER_OFFERING || phase == TRANSFER_ACCEPTED) {
             snprintf(identity, sizeof(identity), "From %012" PRIX64, t->saved.key.sender);
             title = identity;
-            action(screen, "Cancel", MTG_SPACE_LG, bottom, width, MTG_MIN_TOUCH, MTG_ACTION_PLAIN, cancel);
+            footer("Cancel", MTG_ACTION_PLAIN, cancel);
         } else if (!transfer_locked(t)) {
-            action(screen, "Done", MTG_SPACE_LG, bottom, width, MTG_MIN_TOUCH, MTG_ACTION_PLAIN, done);
+            footer(page == HISTORY ? "Back" : "Done", MTG_ACTION_PLAIN, done);
         }
     }
     if (play_marker_list_fit(list, count)) {
         play_gesture_enable(list);
         if (page == PICK) lv_obj_scroll_to_y(list, scroll_y, LV_ANIM_OFF);
     }
-    mtg_page_caption(screen, MTG_SPACE_MD, MTG_MIN_TOUCH, MTG_SECTION_TITLE, title);
+    mtg_page_heading(screen, title);
     mtg_page_caption(screen, hint_y, hint_height, MTG_CAPTION, notice ? notice : hint);
     lv_obj_update_layout(screen);
 }
@@ -445,6 +451,17 @@ void transfer_ui_prepare(void)
     draw();
 }
 
+void transfer_ui_refit(void)
+{
+    if (page == QUANTITY) {
+        number_picker_refit(screen);
+        return;
+    }
+    int y = lv_obj_get_scroll_y(list);
+    draw();
+    lv_obj_scroll_to_y(list, y, LV_ANIM_OFF);
+}
+
 void transfer_ui_refresh(void)
 {
     transfer_t *t = device_transfers();
@@ -452,7 +469,7 @@ void transfer_ui_refresh(void)
     refresh_inbox(t);
     if (lv_screen_active() != screen || generation == t->generation || pressed()) return;
     if (page == QUANTITY) {
-        number_picker_set_maximum(screen, counter_available(&t->model->active, available.items[editing].name));
+        number_picker_update(screen, counter_available(&t->model->active, available.items[editing].name), 0);
         generation = t->generation;
         return;
     }

@@ -37,6 +37,17 @@ static lv_style_t shared_styles[STYLE_COUNT];
 static mtg_theme_id_t current_theme = MTG_THEME_INVALID;
 static mtg_palette_t active_palette, preview_palette;
 static bool building_preview;
+static uint8_t current_font = MTG_FONT_DEFAULT;
+
+void mtg_font_select(uint8_t id)
+{
+    current_font = mtg_font_valid(id) ? id : MTG_FONT_DEFAULT;
+}
+
+uint8_t mtg_font_current(void)
+{
+    return current_font;
+}
 
 static lv_color_t style_color(const mtg_palette_t *palette, color_style_t style)
 {
@@ -241,8 +252,12 @@ void mtg_style_on_accent(lv_obj_t *label)
     bind_color(label, INK_ON_ACCENT, 0);
 }
 
+// The vertical lettering on the dice tray is part of its fixed artwork.
+enum { FIXED_TRAY_FONT = 0 };
+
 void mtg_style_overlay_label(lv_obj_t *label)
 {
+    lv_obj_set_user_flag(label, FIXED_TRAY_FONT, true);
     bind_color(label, FILL_TRAY_WALL, 0);
     lv_obj_set_style_bg_opa(label, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(label, MTG_SPACE_SM, 0);
@@ -539,37 +554,37 @@ static int line_width(const label_clearance_t *room, int line_height, int width)
     return LV_CLAMP(1, 2 * (room->side - inset) - MTG_SPACE_XS, width);
 }
 
-static const lv_font_t *fit_font(const char *text, int32_t width, int32_t height, unsigned max_px,
-                                 const label_clearance_t *room)
+static unsigned fit_size(uint8_t id, const char *text, int32_t width, int32_t height, unsigned max_px,
+                         const label_clearance_t *room)
 {
-    static const struct {
-        const lv_font_t *font;
-        unsigned px;
-        bool numeric_only;
-    } faces[] = {
-        {&mtg_font_136, 136, true}, {&mtg_font_88, 88, true},
-        {&mtg_font_80, 80, false},  {&mtg_font_64, 64, false},
-        {&mtg_font_48, 48, false},  {&mtg_font_40, 40, false},
-        {&mtg_font_32, 32, false},  {&mtg_font_24, 24, false},
-        {&mtg_font_16, 16, false}
-    };
+    static const uint8_t sizes[] = {136, 88, 80, 64, 48, 40, 32, 24, 16};
     const char *number = text;
     if (strncmp(number, "×", sizeof("×") - 1) == 0) number += sizeof("×") - 1;
     bool numeric = number[strspn(number, "+-/0123456789")] == '\0';
-    for (unsigned i = 0; i < sizeof(faces) / sizeof(faces[0]); ++i) {
-        if ((max_px && faces[i].px > max_px) || (faces[i].numeric_only && !numeric) ||
-            faces[i].font->line_height > height) continue;
+    for (unsigned i = 0; i < sizeof(sizes) / sizeof(sizes[0]); ++i) {
+        unsigned px = sizes[i];
+        if ((max_px && px > max_px) || (px > 80 && !numeric)) continue;
+        const lv_font_t *font = mtg_font_face(id, px);
+        if (font->line_height > height) continue;
         lv_point_t size;
-        lv_text_get_size(&size, text, faces[i].font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_EXPAND);
-        int available = room ? line_width(room, faces[i].font->line_height, width) : width;
-        if (size.x <= available && size.y <= height) return faces[i].font;
+        lv_text_get_size(&size, text, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_EXPAND);
+        int available = room ? line_width(room, font->line_height, width) : width;
+        if (size.x > available || size.y > height) continue;
+        // A narrower family should not jump to a larger tier for the same
+        // label. Wider text can still step down to stay inside its control.
+        if (id != MTG_FONT_DEFAULT) {
+            lv_text_get_size(&size, text, mtg_font_face(MTG_FONT_DEFAULT, px),
+                             0, 0, LV_COORD_MAX, LV_TEXT_FLAG_EXPAND);
+            if (size.x > available || size.y > height) continue;
+        }
+        return px;
     }
-    return &mtg_font_16;
+    return 16;
 }
 
 const lv_font_t *mtg_fit_font(const char *text, int32_t width, int32_t height, unsigned max_px)
 {
-    return fit_font(text, width, height, max_px, NULL);
+    return mtg_font_face(current_font, fit_size(current_font, text, width, height, max_px, NULL));
 }
 
 const lv_font_t *mtg_value_font(const char *text, int32_t width)
@@ -588,13 +603,6 @@ lv_obj_t *mtg_caption(lv_obj_t *parent, const char *text, const lv_font_t *font,
     return label;
 }
 
-lv_obj_t *mtg_title(lv_obj_t *parent, const char *text, const lv_font_t *font, int x, int y, int width)
-{
-    lv_obj_t *label = mtg_caption(parent, text, font, x, y, width);
-    bind_color(label, INK_TITLE, 0);
-    return label;
-}
-
 mtg_label_box_t mtg_label_box(lv_obj_t *parent, int x, int y, int width, int height, unsigned max_px)
 {
     lv_obj_t *label = mtg_caption(parent, "", MTG_FONT_BODY, x, y, width);
@@ -605,13 +613,25 @@ mtg_label_box_t mtg_label_box(lv_obj_t *parent, int x, int y, int width, int hei
 
 void mtg_label_box_set_text(const mtg_label_box_t *box, const char *text)
 {
+    uint8_t id = lv_obj_get_user_flag(box->label, FIXED_TRAY_FONT) ? MTG_FONT_DEFAULT : current_font;
+    mtg_label_box_set_family_text(box, text, id);
+}
+
+void mtg_label_box_refit(const mtg_label_box_t *box)
+{
+    mtg_label_box_set_text(box, lv_label_get_text(box->label));
+}
+
+void mtg_label_box_set_family_text(const mtg_label_box_t *box, const char *text, uint8_t id)
+{
     label_clearance_t room = label_clearance(box);
-    const lv_font_t *font = fit_font(text, box->width, box->height, box->max_px, &room);
+    unsigned px = fit_size(id, text, box->width, box->height, box->max_px, &room);
+    const lv_font_t *font = mtg_font_face(id, px);
     int width = line_width(&room, font->line_height, box->width);
     lv_obj_set_width(box->label, width);
     lv_obj_set_x(box->label, box->left + (box->width - width) / 2);
     lv_obj_set_style_text_font(box->label, font, 0);
-    lv_label_set_text(box->label, text);
+    if (text != lv_label_get_text(box->label)) lv_label_set_text(box->label, text);
     lv_obj_set_y(box->label, box->top + (box->height - lv_obj_get_self_height(box->label)) / 2);
 }
 
@@ -622,12 +642,17 @@ void mtg_center_stat_rows(const mtg_label_box_t rows[3])
     int stack_height = (ROW_COUNT - 1) * GAP;
     for (unsigned i = 0; i < ROW_COUNT; ++i) {
         const lv_font_t *font = lv_obj_get_style_text_font(rows[i].label, 0);
-        // In every tracker face the slash spans the vertical ink of the signed digits.
-        // Its metrics give the visible row height even when the font fitter changes size.
-        lv_font_glyph_dsc_t slash;
-        lv_font_get_glyph_dsc(font, &slash, '/', 0);
-        height[i] = slash.box_h;
-        bearing[i] = font->line_height - font->base_line - slash.box_h - slash.ofs_y;
+        // A slash can be shorter than the digits. Measure the visible ink
+        // across the entire numeric alphabet so the stack stays still on taps.
+        int top = 0, bottom = 0;
+        for (const char *p = "/+-0123456789"; *p; ++p) {
+            lv_font_glyph_dsc_t glyph;
+            if (!lv_font_get_glyph_dsc(font, &glyph, *p, 0)) continue;
+            top = LV_MAX(top, glyph.box_h + glyph.ofs_y);
+            bottom = LV_MIN(bottom, glyph.ofs_y);
+        }
+        height[i] = top - bottom;
+        bearing[i] = font->line_height - font->base_line - top;
         stack_height += height[i];
     }
     lv_obj_t *panel = lv_obj_get_parent(rows[0].label);
@@ -653,11 +678,40 @@ void mtg_titled_value_set_text(const mtg_titled_value_t *boxes, const char *titl
 
 mtg_label_box_t mtg_page_caption(lv_obj_t *parent, int y, int height, mtg_text_role_t role, const char *text)
 {
-    int width = lv_obj_get_content_width(parent) - 2 * MTG_SPACE_LG;
-    mtg_label_box_t box = mtg_label_box(parent, MTG_SPACE_LG, y, width, height, 0);
+    int width = lv_obj_get_content_width(parent);
+    int inset = mtg_action_inset(width);
+    mtg_label_box_t box = mtg_label_box(parent, inset, y, width - 2 * inset, height, 0);
     mtg_label_box_style(&box, role, role == MTG_SECTION_TITLE);
     mtg_label_box_set_text(&box, text);
     return box;
+}
+
+mtg_label_box_t mtg_dialog_message(lv_obj_t *parent, const char *text)
+{
+    int footer = mtg_footer_y(lv_obj_get_content_height(parent), MTG_MIN_TOUCH);
+    return mtg_page_caption(parent, MTG_SPACE_MD, footer - MTG_SPACE_MD - MTG_SPACE_SM, MTG_SECTION_TITLE, text);
+}
+
+lv_obj_t *mtg_page_heading(lv_obj_t *parent, const char *text)
+{
+    return mtg_page_caption(parent, MTG_SPACE_MD, MTG_MIN_TOUCH, MTG_SECTION_TITLE, text).label;
+}
+
+static void fit_action(lv_obj_t *label, int width, int height)
+{
+    lv_obj_set_style_text_font(label, mtg_fit_font(lv_label_get_text(label), width, height, 24), 0);
+}
+
+void mtg_refit_actions(lv_obj_t *page)
+{
+    // Numeric editors keep their draft and controls alive under Settings.
+    lv_obj_update_layout(page);
+    for (unsigned i = 0; i < lv_obj_get_child_count(page); ++i) {
+        lv_obj_t *button = lv_obj_get_child(page, i);
+        if (!lv_obj_check_type(button, &lv_button_class)) continue;
+        lv_obj_t *label = lv_obj_get_child(button, 0);
+        fit_action(label, lv_obj_get_width(label), lv_obj_get_height(button));
+    }
 }
 
 lv_obj_t *mtg_action(lv_obj_t *parent, const char *text, int x, int y, int width, int height,
@@ -669,12 +723,39 @@ lv_obj_t *mtg_action(lv_obj_t *parent, const char *text, int x, int y, int width
     lv_obj_set_pos(button, x, y);
     lv_obj_t *label = lv_obj_get_child(button, 0);
     lv_obj_set_width(label, width - MTG_SPACE_XS);
-    lv_obj_set_style_text_font(label, mtg_fit_font(text, width - MTG_SPACE_XS, height, 24), 0);
+    fit_action(label, width - MTG_SPACE_XS, height);
     lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_center(label);
     if (cb) lv_obj_add_event_cb(button, cb, LV_EVENT_CLICKED, (void *)value);
     return button;
+}
+
+lv_obj_t *mtg_row_action(lv_obj_t *parent, const char *text, int y, mtg_action_slot_t slot,
+                         mtg_action_style_t style, lv_event_cb_t cb, intptr_t value)
+{
+    int width = lv_obj_get_content_width(parent);
+    int inset = mtg_action_inset(width);
+    int span = width - 2 * inset;
+    int half = (span - MTG_SPACE_SM) / 2;
+    int x = slot == MTG_SLOT_RIGHT ? width - inset - half : inset;
+    lv_obj_t *button = mtg_action(parent, text, x, y, slot == MTG_SLOT_FULL ? span : half,
+                                  MTG_MIN_TOUCH, style, cb, value);
+    if (slot != MTG_SLOT_FULL) lv_obj_set_ext_click_area(button, MTG_SPACE_SM / 2);
+    return button;
+}
+
+lv_obj_t *mtg_footer_action(lv_obj_t *parent, const char *text, mtg_action_slot_t slot,
+                            mtg_action_style_t style, lv_event_cb_t cb, intptr_t value)
+{
+    int y = mtg_footer_y(lv_obj_get_content_height(parent), MTG_MIN_TOUCH);
+    return mtg_row_action(parent, text, y, slot, style, cb, value);
+}
+
+void mtg_style_step_symbol(lv_obj_t *button)
+{
+    // Give the previous and next arrows enough weight to match text actions.
+    lv_obj_set_style_text_font(lv_obj_get_child(button, 0), mtg_font_face(current_font, 40), 0);
 }
 
 void mtg_action_keep_amount_visible(lv_obj_t *button, mtg_action_style_t style,
@@ -709,6 +790,41 @@ lv_obj_t *mtg_action_list(lv_obj_t *parent, int x, int y, int width, int height)
     return list;
 }
 
+static void draw_scroll_fade(lv_layer_t *layer, lv_area_t area, lv_color_t background,
+                             int remaining, bool top)
+{
+    if (remaining <= 0) return;
+    // Shorten the fade as the last row comes into view.
+    int height = LV_MIN(remaining, MTG_SPACE_MD);
+    if (top) area.y2 = area.y1 + height - 1;
+    else area.y1 = area.y2 - height + 1;
+
+    lv_draw_rect_dsc_t fade;
+    lv_draw_rect_dsc_init(&fade);
+    fade.bg_grad.dir = LV_GRAD_DIR_VER;
+    fade.bg_grad.stops[0].color = fade.bg_grad.stops[1].color = background;
+    fade.bg_grad.stops[0].opa = top ? LV_OPA_COVER : LV_OPA_TRANSP;
+    fade.bg_grad.stops[1].opa = top ? LV_OPA_TRANSP : LV_OPA_COVER;
+    lv_draw_rect(layer, &fade, &area);
+}
+
+static void draw_scroll_edges(lv_event_t *event)
+{
+    lv_obj_t *list = lv_event_get_current_target(event);
+    lv_layer_t *layer = lv_event_get_layer(event);
+    lv_color_t background = lv_obj_get_style_bg_color(lv_obj_get_parent(list), 0);
+    lv_area_t area;
+    lv_obj_get_coords(list, &area);
+    draw_scroll_fade(layer, area, background, lv_obj_get_scroll_top(list), true);
+    draw_scroll_fade(layer, area, background, lv_obj_get_scroll_bottom(list), false);
+}
+
+void mtg_fade_scroll_edges(lv_obj_t *list)
+{
+    // Paint after the rows so the fade stays fixed and never intercepts touch.
+    lv_obj_add_event_cb(list, draw_scroll_edges, LV_EVENT_DRAW_POST, NULL);
+}
+
 bool mtg_action_list_fit(lv_obj_t *list, int content_height)
 {
     lv_obj_update_layout(list);
@@ -729,19 +845,34 @@ void mtg_guard_action_pair(lv_obj_t *left, lv_obj_t *right)
     lv_obj_set_ext_click_area(right, MTG_SPACE_SM / 2);
 }
 
-void mtg_style_keyboard_letters(lv_obj_t *const buttons[], size_t count)
+void mtg_style_keyboard_keys(lv_obj_t *parent, unsigned first)
 {
-    if (!count) return;
-    lv_obj_update_layout(buttons[0]);
-    const lv_font_t *shared = NULL;
-    for (size_t i = 0; i < count; ++i) {
-        lv_obj_t *label = lv_obj_get_child(buttons[i], 0);
-        int width = lv_obj_get_width(buttons[i]) - 2 * MTG_KEY_LETTER_INSET;
-        int height = lv_obj_get_height(buttons[i]) - 2 * MTG_KEY_LETTER_INSET;
-        const lv_font_t *fit = mtg_fit_font(lv_label_get_text(label), width, height, 0);
-        if (!shared || fit->line_height < shared->line_height) shared = fit;
+    lv_obj_update_layout(parent);
+    unsigned end = lv_obj_get_child_count(parent);
+    // The 88 and 136 faces omit letters. Their shorter line boxes also make
+    // line height an unreliable way to compare sizes in a mixed grid.
+    unsigned px = 136;
+    for (unsigned i = first; i < end; ++i) {
+        lv_obj_t *label = lv_obj_get_child(lv_obj_get_child(parent, i), 0);
+        const char *text = lv_label_get_text(label);
+        if (strlen(text) == 1 && (*text < '0' || *text > '9')) {
+            px = 80;
+            break;
+        }
+    }
+    for (unsigned i = first; i < end; ++i) {
+        lv_obj_t *button = lv_obj_get_child(parent, i);
+        lv_obj_t *label = lv_obj_get_child(button, 0);
+        const char *text = lv_label_get_text(label);
+        if (strlen(text) != 1) continue; // Named controls keep the standard action font.
+        int width = lv_obj_get_width(button) - 2 * MTG_KEY_GLYPH_INSET;
+        int height = lv_obj_get_height(button) - 2 * MTG_KEY_GLYPH_INSET;
+        px = fit_size(current_font, text, width, height, px, NULL);
         lv_obj_set_width(label, width);
     }
-    for (size_t i = 0; i < count; ++i)
-        lv_obj_set_style_text_font(lv_obj_get_child(buttons[i], 0), shared, 0);
+    const lv_font_t *shared = mtg_font_face(current_font, px);
+    for (unsigned i = first; i < end; ++i) {
+        lv_obj_t *label = lv_obj_get_child(lv_obj_get_child(parent, i), 0);
+        if (strlen(lv_label_get_text(label)) == 1) lv_obj_set_style_text_font(label, shared, 0);
+    }
 }

@@ -38,8 +38,8 @@ uint32_t counter_available(const tracker_record_t *r, const char *name)
         const tracker_marker_t *m = &r->markers[i];
         if (strcmp(m->name, name)) continue;
         // A number printed on an ability is a parameter, never a copy count.
-        if (m->kind == MARK_COUNTER) count += m->amount;
-        else if (keyword) ++count;
+        if (m->kind == MARK_COUNTER || keyword)
+            count += m->kind == MARK_NUMBERED_ABILITY ? 1 : m->amount;
     }
     return count;
 }
@@ -104,7 +104,7 @@ static void remove_copies(tracker_record_t *r, const char *name, uint32_t left)
                 ++i;
                 continue;
             }
-            uint32_t copies = explicit_counter ? m->amount : 1;
+            uint32_t copies = m->kind == MARK_NUMBERED_ABILITY ? 1 : m->amount;
             if (left < copies) {
                 m->amount -= left;
                 return;

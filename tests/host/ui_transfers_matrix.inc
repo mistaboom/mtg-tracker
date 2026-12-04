@@ -186,7 +186,7 @@ static void assert_offer(const char *sender, const char *selection)
     assert_label_shown(lv_layer_top(), sender, true);
     assert_label_shown(lv_layer_top(), selection, true);
     assert(lv_obj_get_height(offer_button("Receive")) >= MTG_PRIMARY_TOUCH_HEIGHT);
-    offer_button("Dismiss");
+    assert_footer_edges(offer_button("Dismiss"), offer_button("Receive"));
 }
 
 static void assert_offer_closed(lv_obj_t *screen)
@@ -443,7 +443,7 @@ static void offer_interrupts_swipe(void)
 static void offer_over_nested_editors(void)
 {
     counter_list_t one = {.used = 1, .items = {{"Shield", 1}}};
-    assert(tracker_add_marker(&peer.model.active, "Shield", MARK_COUNTER));
+    assert(tracker_add_counters(&peer.model.active, "Shield", 2));
     assert(transfer_edit(&peer.tx, false));
     press_edit(QUANTITY);
     press("G");
@@ -455,11 +455,13 @@ static void offer_over_nested_editors(void)
     assert(!strcmp(picker_heading(), "G") && button("O"));
     press("Cancel");
 
-    // Settings covers a marker menu. Credit must update that menu while
-    // preserving the foreground brightness draft and its return path.
+    // Credit the saved balance and carry the unsaved +1 through both
+    // overlays, preserving the foreground brightness draft as well.
     focus(ABILITIES);
     press("Shield");
     assert(label_on(play_screen, "1"));
+    tap(240, 140);
+    assert(label_on(play_screen, "2") && counter_available(&tracker.active, "Shield") == 1);
     press_side(1150);
     press("Brightness");
     settings_matrix_slider(71);
@@ -471,9 +473,22 @@ static void offer_over_nested_editors(void)
     assert(label_on(settings_screen, "71%") && device_settings_get().brightness != 71);
     press("Cancel");
     press("Done");
-    assert(label_on(play_screen, "2") && button("Remove one"));
-    press("Back");
-    assert(button("Shield ×2"));
+    assert(label_on(play_screen, "3") && counter_available(&tracker.active, "Shield") == 2);
+    press("Save");
+    assert(button("Shield ×3") && counter_available(&tracker.active, "Shield") == 3);
+
+    // Cancel discards the local decrement while retaining the new credit.
+    press("Shield ×3");
+    tap(240, 290);
+    assert(label_on(play_screen, "2") && counter_available(&tracker.active, "Shield") == 3);
+    assert(transfer_send(&peer.tx, &one) == TX_OK);
+    advance_transfers(500);
+    tap_offer("Receive");
+    advance_transfers(1000);
+    assert_offer_closed(play_screen);
+    assert(label_on(play_screen, "3") && counter_available(&tracker.active, "Shield") == 4);
+    press("Cancel");
+    assert(button("Shield ×4") && counter_available(&tracker.active, "Shield") == 4);
     reset_tracker();
 }
 
@@ -522,7 +537,8 @@ static void test_transfers_matrix(void)
     press("+1/+1 ×1");
     assert(button("Flying   1 of 2") && button("+1/+1   1 of 1"));
     press("Send");
-    assert(label_on(transfer_screen, "Separate one creature from\nthe stack before moving counters."));
+    lv_obj_t *warning = label_on(transfer_screen, "Separate one creature from\nthe stack to move counters.");
+    assert(warning && lv_obj_get_style_text_font(warning, 0) == MTG_FONT_BODY);
     assert(!transfer_locked(device_transfers()) && !peer.model.active.used);
     screenshot_pixels("transfer-selection.ppm", framebuffer);
     swipe_from_transfers();
@@ -546,7 +562,7 @@ static void test_transfers_matrix(void)
     test_settings_write_error = ESP_FAIL;
     press("Cancel");
     assert(device_transfers()->saved.phase == TRANSFER_OFFERING && button("Cancel"));
-    assert(!label_on(transfer_screen, "Cancelled. No counters moved."));
+    assert(!label_on(transfer_screen, "Cancelled.\nNo counters moved."));
     // If a failed write cannot be checked, the UI must not claim success
     // or allow a conflicting decision. On restart this fake store still has
     // the reservation, and Cancel can safely be retried.
@@ -570,13 +586,14 @@ static void test_transfers_matrix(void)
     press("Cancel");
     test_error_after_commit = ESP_OK;
     assert(device_transfers()->saved.phase == TRANSFER_CANCELLED);
-    assert(label_on(transfer_screen, "Cancelled. No counters moved.") && !button("Cancel"));
+    assert(label_on(transfer_screen, "Cancelled.\nNo counters moved.") && !button("Cancel"));
     assert(counter_available(&tracker.active, "Shield") == 1);
     advance_transfers(1500);
     assert_offer("From 000000123456", "Stun ×1");
     assert(transfer_cancel(&peer.tx) == TX_OK);
     advance_transfers(200);
     assert_offer_closed(transfer_screen);
+    assert_footer_button("Done");
     press("Done");
 
     assert(button("Send") && !button("Back"));
@@ -586,6 +603,9 @@ static void test_transfers_matrix(void)
     press("Send");
     assert(button("Cancel") && label_on(transfer_screen, "Flying ×1") &&
            label_on(transfer_screen, "+1/+1 ×1"));
+    assert_footer_button("Cancel");
+    lv_obj_t *hint = label_on(transfer_screen, "Tap Receive on the tracker\nthat should get the counters.");
+    assert(hint && lv_obj_get_style_text_font(hint, 0) == MTG_FONT_BODY);
     advance_transfers(4000);
     assert(peer.tx.offers[0].ready);
     peer.lose_receipt = true;
@@ -653,6 +673,7 @@ static void test_transfers_matrix(void)
     test_settings_write_error = ESP_FAIL;
     tap_panel(QUANTITY, 40, 35);
     assert(tracker.active.quantity == 1 && button("Back"));
+    assert_footer_button("Back");
     test_settings_write_error = ESP_OK;
     press("Back");
     reboot();
@@ -660,7 +681,9 @@ static void test_transfers_matrix(void)
     swipe_to_transfers();
     press("Last transfer");
     assert(label_on(transfer_screen, "Counters received."));
-    press("Done");
+    assert_footer_button("Back");
+    press("Back");
+    assert(button("Send"));
     swipe_from_transfers();
     reset_tracker();
     reboot();

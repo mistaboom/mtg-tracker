@@ -38,14 +38,14 @@ int main(void)
     group_discover(b, true);
     sim_tick(&air, 50);
     sim_frame_t beacon = sim_take(&air, 0);
-    assert(!record(&beacon, PREF_PRIVATE));
+    assert(!record(&beacon, PREF_PRIVATE) && !record(&beacon, PREF_FONT));
     sim_deliver(&air, &beacon);
     assert(group_join(b, 42));
     sim_tick(&air, 50);
     sim_frame_t request = sim_take(&air, 0);
     sim_deliver(&air, &request);
     sim_frame_t reply = sim_take(&air, 0);
-    assert(!record(&reply, PREF_PRIVATE));
+    assert(!record(&reply, PREF_PRIVATE) && !record(&reply, PREF_FONT));
 
     // Model another schema that lacks OPTIONAL and treats our PRIVATE ID
     // as shared. Its revision must never replace our local-only value.
@@ -63,13 +63,20 @@ int main(void)
     // A private Save persists without advancing shared time or queuing a send.
     uint64_t clock = b->saved.clock;
     assert(group_save(b, PREF_PRIVATE, 73));
+    assert(group_save(b, PREF_FONT, MTG_FONT_CRIMSON_PRO));
     sim_tick(&air, 50);
     assert(!air.pending && b->saved.clock == clock);
     assert(group_save(b, PREF_OPTIONAL, 81));
     sim_tick(&air, 50);
     sim_frame_t update = sim_take(&air, 0);
-    assert(update.bytes[3] == SNAPSHOT && !record(&update, PREF_PRIVATE));
+    assert(update.bytes[3] == SNAPSHOT && !record(&update, PREF_PRIVATE) && !record(&update, PREF_FONT));
     sim_frame_t foreign = update;
+    uint8_t *font = record(&foreign, PREF_OPTIONAL);
+    relabel(font, PREF_FONT);
+    font[2] = MTG_FONT_MONOSPACE;
+    sim_deliver(&air, &foreign);
+    assert(group_value(a, PREF_FONT) == MTG_FONT_DEFAULT);
+    foreign = update;
     relabel(record(&foreign, PREF_OPTIONAL), PREF_PRIVATE);
     sim_deliver(&air, &foreign);
     assert(group_value(a, PREF_PRIVATE) == 62);

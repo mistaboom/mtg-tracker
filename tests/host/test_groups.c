@@ -274,6 +274,60 @@ static void isolation(void)
     assert(!nearby(4, table) && nearby(4, other) == 1);
 }
 
+static void local_font(void)
+{
+    sim_init(&air, 2);
+    assert(group_value(g(0), PREF_FONT) == MTG_FONT_DEFAULT);
+    assert(group_save(g(0), PREF_THEME, 18));
+    assert(group_save(g(0), PREF_BRIGHTNESS, 71));
+    assert(group_create(g(0), table, "Table"));
+
+    // Reproduce a pre-font v1 record by removing just that stable-ID row.
+    enum { COUNT = 28 + GROUP_NAME_MAX, RECORD = 19 };
+    sim_node_t *n = &nodes[0];
+    size_t pos = COUNT + 1;
+    while (pos < n->len && (n->flash[pos] | n->flash[pos + 1] << 8) != PREF_FONT) pos += RECORD;
+    assert(pos + RECORD <= n->len);
+    n->flash[pos + 2] = UINT8_MAX; // A future local font also falls back safely.
+    sim_boot(n);
+    expect(0, table, 18, 71);
+    assert(group_value(g(0), PREF_FONT) == MTG_FONT_DEFAULT);
+    memmove(n->flash + pos, n->flash + pos + RECORD, n->len - pos - RECORD);
+    n->len -= RECORD;
+    --n->flash[COUNT];
+    unsigned commits = n->commits;
+    sim_boot(n);
+    expect(0, table, 18, 71);
+    assert(group_value(g(0), PREF_FONT) == MTG_FONT_DEFAULT && n->commits == commits);
+
+    uint64_t clock = g(0)->saved.clock;
+    for (unsigned id = 0; id < MTG_FONT_COUNT; ++id) {
+        assert(group_save(g(0), PREF_FONT, id));
+        assert(n->applied[slot(PREF_FONT)] == id && g(0)->saved.clock == clock);
+        sim_boot(n);
+        assert(group_value(g(0), PREF_FONT) == id);
+    }
+    assert(!group_save(g(0), PREF_FONT, MTG_FONT_COUNT));
+    n->fail_store = true;
+    assert(!group_save(g(0), PREF_FONT, MTG_FONT_DEFAULT));
+    assert(n->applied[slot(PREF_FONT)] == MTG_FONT_COUNT - 1);
+    n->fail_store = false;
+    sim_boot(n);
+    assert(group_value(g(0), PREF_FONT) == MTG_FONT_COUNT - 1);
+    expect(0, table, 18, 71);
+
+    discover(1, table);
+    assert(group_join(g(1), table));
+    assert(group_save(g(1), PREF_FONT, MTG_FONT_CRIMSON_PRO));
+    sim_run(&air, 3000);
+    expect(1, table, 18, 71);
+    assert(group_value(g(1), PREF_FONT) == MTG_FONT_CRIMSON_PRO);
+    assert(group_value(g(0), PREF_FONT) == MTG_FONT_COUNT - 1);
+    assert(group_forget(g(1)));
+    sim_boot(&nodes[1]);
+    assert(group_value(g(1), PREF_FONT) == MTG_FONT_CRIMSON_PRO);
+}
+
 static void failures(void)
 {
     sim_init(&air, 2);
@@ -410,7 +464,7 @@ int main(int argc, char **argv)
 {
     static const struct { const char *name; void (*run)(void); } cases[] = {
         {"eight", eight}, {"concurrent", concurrent}, {"late", late},
-        {"isolation", isolation}, {"failures", failures}, {"wire", wire}, {"cancel", cancel},
+        {"isolation", isolation}, {"font", local_font}, {"failures", failures}, {"wire", wire}, {"cancel", cancel},
     };
     bool ran = false;
     for (unsigned i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
@@ -420,7 +474,7 @@ int main(int argc, char **argv)
         ran = true;
     }
     if (!ran) {
-        fprintf(stderr, "Usage: %s [eight|concurrent|late|isolation|failures|wire|cancel]\n", argv[0]);
+        fprintf(stderr, "Usage: %s [eight|concurrent|late|isolation|font|failures|wire|cancel]\n", argv[0]);
         return 2;
     }
     return 0;

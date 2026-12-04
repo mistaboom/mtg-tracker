@@ -463,6 +463,21 @@ static lv_obj_t *section_edit(unsigned index)
     return find_button(panel(index), LV_SYMBOL_EDIT);
 }
 
+// Check the visible edges, including the outer corners of asymmetric overlays.
+static void assert_footer_edges(lv_obj_t *left, lv_obj_t *right)
+{
+    assert(left && right);
+    lv_obj_update_layout(left);
+    lv_area_t a, b;
+    lv_obj_get_coords(left, &a);
+    lv_obj_get_coords(right, &b);
+    assert(a.x1 == 40 && b.x2 == MTG_SCREEN_SIZE - 1 - 40);
+    assert(a.y2 == MTG_SCREEN_SIZE - 1 - 24 && a.y2 == b.y2 && a.y1 == b.y1);
+    if (left != right) assert(b.x1 - a.x2 - 1 == 16);
+    assert_inside_display(left);
+    assert_inside_display(right);
+}
+
 static void assert_footer_button(const char *text)
 {
     lv_obj_t *action = button(text);
@@ -470,8 +485,28 @@ static void assert_footer_button(const char *text)
     lv_obj_update_layout(lv_screen_active());
     lv_area_t bounds;
     lv_obj_get_coords(action, &bounds);
-    assert(MTG_SCREEN_SIZE - 1 - bounds.y2 == MTG_SPACE_MD);
-    assert_inside_display(action);
+    assert(lv_area_get_height(&bounds) == 56);
+    assert(lv_obj_get_style_radius(action, 0) == MTG_BUTTON_RADIUS);
+    assert(lv_obj_get_style_text_font(label_on(action, text), 0) == mtg_font_face(mtg_font_current(), 24));
+    if (lv_area_get_width(&bounds) == MTG_COUNT_WIDTH) {
+        assert_footer_edges(action, action);
+    } else {
+        assert(lv_area_get_width(&bounds) == 192);
+        lv_obj_t *parent = lv_obj_get_parent(action), *other = NULL;
+        for (unsigned i = 0; i < lv_obj_get_child_count(parent); ++i) {
+            lv_obj_t *child = lv_obj_get_child(parent, i);
+            if (child != action && lv_obj_check_type(child, &lv_button_class) &&
+                lv_obj_get_y(child) == lv_obj_get_y(action)) other = child;
+        }
+        assert(other && lv_obj_get_width(other) == 192);
+        if (bounds.x1 == MTG_SPACE_LG) assert_footer_edges(action, other);
+        else assert_footer_edges(other, action);
+    }
+    if (!strcmp(text, "Back") || !strcmp(text, "Done")) {
+        mtg_palette_t palette = mtg_palette();
+        assert(lv_color_eq(lv_obj_get_style_bg_color(action, 0), palette.surface));
+        assert(lv_color_eq(lv_obj_get_style_text_color(label_on(action, text), 0), palette.text));
+    }
 }
 
 static void press_edit(unsigned index)
@@ -855,17 +890,23 @@ static void test_section_edit_controls(void)
     focus(ABILITIES);
     assert_label_shown(panel(QUANTITY), "×1", true);
     press("Flying");
-    press("Remove one");
+    tap(240, 300);
+    press("Save");
     assert(!tracker.active.used);
     assert_section_contents();
     assert_label_shown(panel(ABILITIES), "Flying", false);
     press_edit(ABILITIES);
     select_suggestion("Legendary landwalk");
-    // A catalog ability with no counter type still has a single printed entry.
+    // Repeated additions share one editable quantity, even for an ability-only entry.
     press_edit(ABILITIES);
     select_suggestion("Legendary landwalk");
     assert(tracker.active.used == 1);
     assert(tracker_find_marker(&tracker.active, "Legendary landwalk", MARK_ABILITY) == 0);
+    press("Legendary landwalk ×2");
+    assert(label_on(play_screen, "2") && !button("Remove ability"));
+    screenshot("plain-ability.ppm");
+    tap(240, 300);
+    press("Save");
     assert_label_shown(panel(ABILITIES), "Legendary landwalk", true);
     assert_section_contents();
     focus(QUANTITY);
@@ -900,6 +941,7 @@ static void test_full_ability_summary(void)
     press("Add");
     assert(label_on(play_screen, "Marker limit reached") && tracker.active.used == TRACKER_MARKERS);
     assert_footer_button("Back");
+    screenshot("search-error.ppm");
     press("Back");
     press("Cancel");
     focus(STATS);
@@ -919,8 +961,8 @@ static void test_base_stats_editor(void)
     traced_tap((lv_point_t){MTG_SCREEN_SIZE / 4, footer_midpoint}, 0, 0, 0);
     assert(!button("Cancel"));
     press_edit(STATS);
-    assert(label_on(play_screen, "Base power") && label_on(play_screen, "0/0"));
-    assert(lv_color_eq(lv_obj_get_style_text_color(label_on(play_screen, "Base power"), 0), mtg_palette().title));
+    assert(label_on(play_screen, "Base power / toughness") && label_on(play_screen, "0/0"));
+    assert(lv_color_eq(lv_obj_get_style_text_color(label_on(play_screen, "Base power / toughness"), 0), mtg_palette().title));
     assert(lv_color_eq(lv_obj_get_style_text_color(label_on(play_screen, "0/0"), 0), mtg_palette().accent));
     assert_footer_button("Cancel");
     assert_footer_button("Save");
@@ -954,7 +996,7 @@ static void test_base_stats_editor(void)
     lv_point_t cancel = center(button("Cancel"));
     lv_point_t save = center(button("Save"));
     swipe(cancel.x, cancel.y, save.x, save.y);
-    assert(label_on(play_screen, "Base power") && label_on(play_screen, "1/19"));
+    assert(label_on(play_screen, "Base power / toughness") && label_on(play_screen, "1/19"));
     press_side(1150);
     press("Done");
     assert(label_on(play_screen, "1/19"));
@@ -1015,7 +1057,7 @@ static void test_base_stats_editor(void)
     swipe(340, 140, 340, 300);
     press_side(180);
     press("Cancel");
-    assert(label_on(play_screen, "Base power") && label_on(play_screen, "1/0"));
+    assert(label_on(play_screen, "Base power / toughness") && label_on(play_screen, "1/0"));
     press("Save");
     assert_stats(3, 2);
     tap_panel(STATS, 40, 72);
@@ -1049,7 +1091,10 @@ static void test_numbered_abilities(void)
     assert(label_on(play_screen, "1") && !button("No number"));
     assert_footer_button("Cancel");
     assert_footer_button("Add");
-    press("+");
+    assert(!button("+") && !button("-"));
+    tap(240, 300);
+    assert(label_on(play_screen, "1")); // A new ability cannot start removed.
+    tap(240, 140);
     assert(label_on(play_screen, "2") && tracker.active.used == 0);
     screenshot("ability-number-picker.ppm");
     press_side(1150);
@@ -1060,7 +1105,7 @@ static void test_numbered_abilities(void)
     assert(button("Absorb") && !tracker.active.used);
     press("Absorb");
     assert(label_on(play_screen, "1"));
-    press("+");
+    tap(240, 140);
     press("Add");
     assert(button("Absorb 2") && section_expanded(ABILITIES));
 
@@ -1071,20 +1116,19 @@ static void test_numbered_abilities(void)
     assert_label_shown(panel(ABILITIES), "Absorb 2, Absorb 1", true);
     focus(ABILITIES);
     press("Absorb 1");
-    assert_footer_button("Back");
-    assert_footer_button("Remove ability");
-    press("Edit number");
+    assert_footer_button("Cancel");
     assert_footer_button("Save");
-    press("-");
+    assert(!button("Edit number") && !button("Remove ability"));
+    screenshot("numbered-ability-menu.ppm");
+    tap(240, 300);
+    assert(label_on(play_screen, "Save to remove"));
     press("Cancel");
-    assert(label_on(play_screen, "Absorb 1") && button("Edit number"));
-    press("Edit number");
-    press("-");
+    assert(button("Absorb 1") && tracker.active.used == 2);
+    press("Absorb 1");
+    tap(240, 300);
     assert(label_on(play_screen, "0"));
     press("Save");
-    assert(button("Absorb 0") && button("Absorb 2"));
-    press("Absorb 0");
-    press("Remove ability");
+    assert(!button("Absorb 0") && !button("Absorb 1"));
     assert(button("Absorb 2") && tracker.active.used == 1);
 
     press_edit(QUANTITY);
@@ -1096,6 +1140,7 @@ static void test_numbered_abilities(void)
     assert(button("Annihilator 1"));
     press_edit(ABILITIES);
     select_suggestion("Vanishing");
+    screenshot("optional-ability.ppm");
     press("No number");
     assert(button("Vanishing"));
     press_edit(ABILITIES);
@@ -1252,7 +1297,27 @@ static void assert_filtered_counters(void)
         assert(index >= 0 && tracker.active.markers[index].amount == 1);
         assert_label_shown(panel(ABILITIES), name, true);
         press(name);
-        press("Remove one");
+        assert_footer_button("Cancel");
+        assert_footer_button("Save");
+        assert(!button("Add one") && !button("Remove one") && !button("Remove ability"));
+        if (!strcmp(name, "Shield")) {
+            screenshot("shield-editor.ppm");
+            finger_down(240, 140);
+            step(1200);
+            finger_up();
+            assert(label_on(play_screen, "21"));
+            finger_down(240, 300);
+            step(700);
+            finger_up();
+            assert(label_on(play_screen, "11") && tracker.active.markers[index].amount == 1);
+            press("Cancel");
+            press(name);
+        }
+        tap(240, 300);
+        assert(label_on(play_screen, "0") && label_on(play_screen, "Save to remove"));
+        if (!strcmp(name, "Shield")) screenshot("shield-zero.ppm");
+        press("Save");
+        assert(!button(name));
         assert(tracker_find_marker(&tracker.active, name, MARK_COUNTER) < 0);
     }
 }
@@ -1341,31 +1406,33 @@ static void test_paper_and_creature(void)
     select_suggestion("Deathtouch");
     assert(section_expanded(ABILITIES) && tracker.active.markers[counter].amount == 2);
     press("Deathtouch ×2");
-    assert_footer_button("Back");
-    press("Add one");
+    assert_footer_button("Cancel");
+    assert_footer_button("Save");
+    screenshot("counter-menu.ppm");
+    tap(240, 140);
+    press("Save");
     assert(tracker.active.markers[counter].amount == 3);
-    // A printed keyword and counters can coexist in the model. Only the
-    // physical counters contribute to the multiplier on their shared row.
+    // A legacy ability and its counters now have one displayed and editable total.
     assert(tracker_add_marker(&tracker.active, "Deathtouch", MARK_ABILITY));
     focus(STATS);
-    assert_label_shown(panel(ABILITIES), "Flying ×2, Deathtouch ×3", true);
+    assert_label_shown(panel(ABILITIES), "Flying ×2, Deathtouch ×4", true);
     focus(ABILITIES);
-    lv_obj_t *row = find_button(panel(ABILITIES), "Deathtouch ×3");
+    lv_obj_t *row = find_button(panel(ABILITIES), "Deathtouch ×4");
     assert(row && lv_obj_get_child_count(lv_obj_get_parent(row)) == 2);
     assert(find_button(lv_obj_get_parent(row), "Flying ×2"));
     assert_label_shown(panel(QUANTITY), "×1", true);
-    press("Deathtouch ×3");
-    press("Remove one");
-    press("Deathtouch ×2");
-    press("Remove one");
+    press("Deathtouch ×4");
+    assert(label_on(play_screen, "4"));
+    screenshot("ability-and-counters.ppm");
+    for (unsigned i = 0; i < 3; ++i) tap(240, 300);
+    press("Save");
     focus(STATS);
     assert_label_shown(panel(ABILITIES), "Flying ×2, Deathtouch", true);
     focus(ABILITIES);
     press("Deathtouch");
-    press("Remove one");
+    tap(240, 300);
+    press("Save");
     assert(tracker_find_marker(&tracker.active, "Deathtouch", MARK_COUNTER) < 0);
-    press("Deathtouch");
-    press("Remove ability");
     assert(tracker_find_marker(&tracker.active, "Deathtouch", MARK_ABILITY) < 0);
     assert(tracker_find_marker(&tracker.active, "Flying", MARK_COUNTER) >= 0);
     focus(STATS);
@@ -1808,10 +1875,11 @@ static void test_dice_navigation(void)
     press_edit(ABILITIES);
     select_suggestion("Flying");
     press("Flying");
-    press("Add one");
+    tap(240, 140);
+    press("Save");
     press_edit(ABILITIES);
     select_suggestion("Absorb");
-    press("+");
+    tap(240, 140);
     press("Add");
     focus(STATS);
     drag_panel(STATS, 30, 65, 35, 0);
@@ -2924,17 +2992,16 @@ static void test_standalone_number_picker(void)
     assert(lv_obj_get_child_count(short_panel) == 1 && lv_obj_get_child(short_panel, 0) == original);
 
     assert(number_picker_open(test, &config));
-    lv_point_t minus = center(button("-"));
-    finger_down(minus.x, minus.y);
+    finger_down(240, 300);
     step(900);
     finger_up();
-    assert(lv_obj_has_state(button("-"), LV_STATE_DISABLED) && capture.calls == 0);
+    assert(label_on(test, "-2147483648") && capture.calls == 0);
     press("Apply");
     assert(capture.calls == 1 && capture.result == NUMBER_PICKER_CONFIRM && capture.value == INT32_MIN);
 
     config.initial = 0;
     assert(number_picker_open(test, &config));
-    press("-");
+    tap(240, 300);
     press("Cancel");
     assert(capture.calls == 2 && capture.result == NUMBER_PICKER_CANCEL && capture.value == -1);
     lv_screen_load(play_screen);
@@ -2956,6 +3023,17 @@ static void test_keyboard_layout(void)
     lv_obj_update_layout(test);
     int initial_width = lv_obj_get_width(button("R"));
     assert(!button("Q") && !button("E") && !button("Custom"));
+    assert(lv_obj_get_width(button("Erase")) == MTG_COUNT_WIDTH);
+    keyboard_show_error("Unable to open number picker");
+    assert_footer_button("Back");
+    assert(lv_obj_get_width(button("Back")) == MTG_COUNT_WIDTH);
+    press("Back");
+    assert(button("Erase") && !button("Back"));
+    assert(lv_obj_has_state(button("Erase"), LV_STATE_DISABLED));
+    press("More");
+    assert_footer_button("First page");
+    press("First page");
+    assert(lv_obj_has_state(button("Erase"), LV_STATE_DISABLED));
     press("More");
     assert(button("Goblin") && button("Goblin Warrior"));
     mtg_palette_t palette = mtg_palette();
@@ -2980,8 +3058,8 @@ static void test_keyboard_layout(void)
     assert(button("Undo") && button("Merfolk") && !fixture_result);
     lv_area_t result;
     lv_obj_get_coords(button("Merfolk"), &result);
-    assert(result.x1 == MTG_SPACE_LG && result.y1 == 94);
-    assert(lv_area_get_width(&result) == MTG_COUNT_WIDTH && lv_area_get_height(&result) == MTG_ROW_HEIGHT);
+    assert(result.x1 == MTG_SPACE_LG && result.y1 == MTG_PAGE_TITLE_BOTTOM + MTG_SPACE_SM);
+    assert(lv_area_get_width(&result) == MTG_COUNT_WIDTH && lv_area_get_height(&result) == MTG_MIN_TOUCH);
     press("Undo");
     assert(button("N") && button("R") && label_on(test, "Me"));
     press("Merfolk");
@@ -3000,28 +3078,68 @@ static void assert_key_text_fits(lv_obj_t *key, const char *text)
     assert_inside_display(key);
 }
 
+// Verify actual laid-out keys, including the utility row and the keypad zero.
+// A blank first cell is allowed only in the last row of the Join keypad.
+static void assert_keyboard_grid(lv_obj_t *parent, bool keypad)
+{
+    lv_obj_update_layout(parent);
+    const lv_font_t *face = NULL;
+    lv_area_t previous = {0};
+    bool started = false;
+    mtg_palette_t palette = mtg_palette();
+    for (unsigned i = 0; i < lv_obj_get_child_count(parent); ++i) {
+        lv_obj_t *key = lv_obj_get_child(parent, i);
+        if (!lv_obj_check_type(key, &lv_button_class)) continue;
+        lv_area_t area;
+        lv_obj_get_coords(key, &area);
+        if (parent == lv_screen_active() && (area.y1 < MTG_KEY_TOP || area.y1 >= lv_obj_get_y(button("Cancel"))))
+            continue;
+        lv_obj_t *label = lv_obj_get_child(key, 0);
+        const char *text = lv_label_get_text(label);
+        assert_key_text_fits(key, text);
+        assert(lv_color_eq(lv_obj_get_style_bg_color(key, 0), palette.surface));
+        assert(lv_color_eq(lv_obj_get_style_text_color(label, 0), palette.text));
+        const lv_font_t *font = lv_obj_get_style_text_font(label, 0);
+        if (strlen(text) == 1) {
+            if (!face) face = font;
+            assert(font == face);
+        } else assert(font == MTG_FONT_BODY);
+        if (!started || area.y1 != previous.y1) {
+            if (started) {
+                assert(previous.x2 == MTG_SCREEN_SIZE - MTG_KEY_MARGIN - 1);
+                assert(area.y1 == previous.y2 + 1 + MTG_KEY_GAP);
+            }
+            if (keypad && !strcmp(text, "0")) assert(abs(area.x1 + area.x2 + 1 - MTG_SCREEN_SIZE) <= 1);
+            else assert(area.x1 == MTG_KEY_MARGIN);
+        } else {
+            assert(area.x1 == previous.x2 + 1 + MTG_KEY_GAP);
+            assert(area.y2 == previous.y2);
+        }
+        previous = area;
+        started = true;
+    }
+    assert(started && previous.x2 == MTG_SCREEN_SIZE - MTG_KEY_MARGIN - 1);
+    assert(previous.y2 + 1 + MTG_SPACE_SM == lv_obj_get_y(button("Cancel")));
+}
+
 static void assert_letter_grid(bool three_rows)
 {
-    lv_obj_update_layout(play_screen);
-    const lv_font_t *common_font = NULL;
+    assert_keyboard_grid(play_screen, false);
     int shortest = INT_MAX, tallest = 0, bottom = 0;
     for (char c = 'A'; c <= 'Z'; ++c) {
         char text[] = {c, 0};
         lv_obj_t *key = button(text);
         if (!key) continue;
-        assert_key_text_fits(key, text);
         const lv_font_t *font = lv_obj_get_style_text_font(label_on(key, text), 0);
-        if (!common_font) common_font = font;
-        assert(font == common_font);
+        assert(font->line_height > MTG_FONT_BODY->line_height);
         lv_area_t area;
         lv_obj_get_coords(key, &area);
         shortest = LV_MIN(shortest, lv_area_get_height(&area));
         tallest = LV_MAX(tallest, lv_area_get_height(&area));
         bottom = LV_MAX(bottom, area.y2);
     }
-    assert(common_font && common_font->line_height > MTG_FONT_BODY->line_height);
-    assert(tallest - shortest <= 1);
-    if (three_rows) assert(shortest >= 65 && tallest <= 69 && bottom >= 380);
+    assert(shortest != INT_MAX && tallest - shortest <= 1);
+    if (three_rows) assert(shortest == 64 && tallest == 64 && bottom == 383);
 }
 
 static void assert_keyboard_footer(void)

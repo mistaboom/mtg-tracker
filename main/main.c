@@ -40,10 +40,26 @@ static lv_obj_t *settings_screen;
 static lv_obj_t *reset_screen;
 static lv_obj_t *transfer_screen;
 static lv_obj_t *settings_return_screen;
+static uint8_t rendered_font;
+static mtg_label_box_t reset_message;
+
+static void refresh_fonts(void)
+{
+    if (rendered_font == mtg_font_current()) return;
+    rendered_font = mtg_font_current();
+    tracker_ui_refit();
+    // Transfers is rebuilt on entry. Only an already open page has a draft.
+    lv_obj_t *active = lv_screen_active();
+    if (active == transfer_screen || (active == settings_screen && settings_return_screen == transfer_screen))
+        transfer_ui_refit();
+    mtg_label_box_refit(&reset_message);
+    mtg_refit_actions(reset_screen);
+}
 
 static void close_dialog(lv_event_t *event)
 {
     (void)event;
+    refresh_fonts();
     lv_screen_load(lv_screen_active() == settings_screen ? settings_return_screen : play_screen);
 }
 
@@ -79,6 +95,7 @@ static void record_screen(lv_event_t *event)
 
 static void create_screens(void)
 {
+    rendered_font = mtg_font_current();
     play_screen = tracker_ui_create(&tracker);
     dice_screen = dice_screen_create(dice_entropy_word);
     lv_obj_add_event_cb(dice_screen, dice_entropy, LV_EVENT_SCREEN_LOAD_START, NULL);
@@ -97,15 +114,9 @@ static void create_screens(void)
     settings_screen = settings_ui_create(saved.theme_id, saved.brightness, &hooks);
 
     reset_screen = mtg_screen_create();
-    int center = MTG_SCREEN_SIZE / 2;
-    mtg_title(reset_screen, "Reset tracker?", MTG_FONT_HEADING, MTG_SPACE_LG,
-              center - MTG_MIN_TOUCH, MTG_COUNT_WIDTH);
-    int row_y = mtg_footer_y(lv_obj_get_content_height(reset_screen), MTG_MIN_TOUCH);
-    lv_obj_t *cancel = mtg_action(reset_screen, "Cancel", MTG_SPACE_LG, row_y, MTG_PAIR_WIDTH, MTG_MIN_TOUCH,
-                                  MTG_ACTION_PLAIN, close_dialog, 0);
-    lv_obj_t *reset = mtg_action(reset_screen, "Reset", center + MTG_SPACE_XS, row_y, MTG_PAIR_WIDTH,
-                                 MTG_MIN_TOUCH, MTG_ACTION_PRIMARY, confirm_reset, 0);
-    mtg_guard_action_pair(cancel, reset);
+    reset_message = mtg_dialog_message(reset_screen, "Reset tracker?");
+    mtg_footer_action(reset_screen, "Cancel", MTG_SLOT_LEFT, MTG_ACTION_PLAIN, close_dialog, 0);
+    mtg_footer_action(reset_screen, "Reset", MTG_SLOT_RIGHT, MTG_ACTION_PRIMARY, confirm_reset, 0);
 
     lv_obj_t *screens[] = {play_screen, dice_screen, transfer_screen, settings_screen, reset_screen};
     for (unsigned i = 0; i < sizeof(screens) / sizeof(*screens); ++i)
@@ -127,6 +138,7 @@ static void service(lv_timer_t *timer)
     transfer_t *t = device_transfers();
     transfer_phase_t before = t ? t->saved.phase : TRANSFER_IDLE;
     device_settings_service(lv_tick_get(), settings_ui_brightness_preview());
+    refresh_fonts();
     // The first preview on the way back must already contain the committed
     // balance. Refresh the inactive tracker when a network decision lands.
     if (t && before != t->saved.phase &&

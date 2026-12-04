@@ -86,7 +86,16 @@ static bool set_brightness(uint8_t value)
     return err == ESP_OK;
 }
 
-static const preference_outputs_t outputs = { .set_theme = set_theme, .set_brightness = set_brightness };
+static bool set_font(uint8_t id)
+{
+    page_slide_invalidate_snapshot();
+    mtg_font_select(id);
+    return true;
+}
+
+static const preference_outputs_t outputs = {
+    .set_theme = set_theme, .set_brightness = set_brightness, .set_font = set_font
+};
 
 static bool store_record(void *ctx, const uint8_t *bytes, size_t size)
 {
@@ -159,6 +168,7 @@ void device_settings_load(void)
             err = ESP_OK;
             for (unsigned i = 0; i < PREF_COUNT; ++i) {
                 const preference_t *p = pref_at(i);
+                if (!p->legacy_key) continue;
                 uint8_t v;
                 esp_err_t read = nvs_get_u8(handle, p->legacy_key, &v);
                 if (read == ESP_OK && p->valid(v)) {
@@ -199,7 +209,8 @@ void device_settings_apply_saved(void)
 device_settings_t device_settings_get(void)
 {
     return (device_settings_t){.brightness = group_value(&group, PREF_BRIGHTNESS),
-                               .theme_id = group_value(&group, PREF_THEME)};
+                               .theme_id = group_value(&group, PREF_THEME),
+                               .font_id = group_value(&group, PREF_FONT)};
 }
 
 bool device_settings_apply_brightness(uint8_t value)
@@ -219,6 +230,7 @@ bool device_settings_save(uint16_t id, uint8_t value)
 
 bool device_settings_save_brightness(uint8_t v) { return device_settings_save(PREF_BRIGHTNESS, v); }
 bool device_settings_save_theme(uint8_t v) { return device_settings_save(PREF_THEME, v); }
+bool device_settings_save_font(uint8_t v) { return device_settings_save(PREF_FONT, v); }
 
 const tracker_group_t *device_group(void) { return &group; }
 bool device_group_radio_ok(void) { return radio_ok && group.device; }

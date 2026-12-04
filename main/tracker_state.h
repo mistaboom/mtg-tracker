@@ -13,7 +13,7 @@ enum { MARK_COUNTER, MARK_ABILITY, MARK_NUMBERED_ABILITY };
 
 typedef struct {
     char name[TRACKER_NAME_SIZE];
-    uint16_t amount; // Counter quantity, 1 for a plain ability, or the number on a numbered ability.
+    uint16_t amount; // Copies of an ordinary ability or counter, or a numbered ability's parameter.
     uint8_t kind;
 } tracker_marker_t;
 
@@ -52,7 +52,10 @@ bool tracker_add_marker(tracker_record_t *record, const char *name, uint8_t kind
 bool tracker_add_counters(tracker_record_t *record, const char *name, uint16_t amount);
 // Each numbered ability occupies its own slot, even when two instances have the same value.
 bool tracker_add_numbered_ability(tracker_record_t *record, const char *name, uint16_t value);
-bool tracker_set_ability_number(tracker_record_t *record, unsigned index, uint16_t value);
+// A pill combines ordinary copies by name. Numbered instances stay separate.
+// Saving zero removes the pill, including every ordinary copy it represents.
+uint32_t tracker_marker_value(const tracker_record_t *record, unsigned index);
+bool tracker_set_marker_value(tracker_record_t *record, unsigned index, uint32_t value);
 void tracker_remove_marker(tracker_record_t *record, unsigned index);
 
 typedef struct {

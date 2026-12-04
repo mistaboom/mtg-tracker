@@ -17,7 +17,7 @@ static void show_detail(bool error)
 {
     failed = error;
     mtg_label_box_set_text(&detail, error ? "Could not save. Try again." :
-                           "Restarting can clear unsaved play.\nChoose Next power-on to keep playing.");
+                           "Restarting may clear\nyour unsaved game.\nTo keep playing, choose\nNext power-on.");
 }
 
 static bool handoff_busy(void)
@@ -45,15 +45,16 @@ static void action(const char *text, int y, int height, bool restart)
 
 static void prompt(void)
 {
-    char title[48];
-    snprintf(title, sizeof(title), "Firmware %" PRIu32 " ready", shown);
+    char version[32];
+    snprintf(version, sizeof(version), "Version %" PRIu32, shown);
     int height = lv_obj_get_content_height(panel);
     int button = (height - 2 * MTG_FOOTER_INSET) / 5;
     int lower = mtg_footer_y(height, button);
     int upper = lower - MTG_SPACE_SM - button;
-    int top = MTG_SPACE_LG + MTG_MIN_TOUCH;
-    mtg_page_caption(panel, MTG_SPACE_LG, MTG_MIN_TOUCH, MTG_SECTION_TITLE, title);
-    detail = mtg_page_caption(panel, top, upper - top - MTG_SPACE_MD, MTG_CAPTION, "");
+    mtg_page_heading(panel, "Firmware ready");
+    mtg_page_caption(panel, MTG_PAGE_TITLE_BOTTOM, MTG_SPACE_LG, MTG_HEADING, version);
+    int top = MTG_PAGE_TITLE_BOTTOM + MTG_SPACE_LG;
+    detail = mtg_page_caption(panel, top, upper - top - MTG_SPACE_XS, MTG_CAPTION, "");
     show_detail(device_update_choice_failed());
     action("Restart now", upper, button, true);
     action("Next power-on", lower, button, false);

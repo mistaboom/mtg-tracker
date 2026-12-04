@@ -72,6 +72,14 @@ static void matrix_button_ink(lv_obj_t *target)
     assert(area.x1 >= 0 && area.y1 >= 0 && area.x2 < MTG_SCREEN_SIZE && area.y2 < MTG_SCREEN_SIZE);
     uint16_t bg = lv_color_to_u16(lv_obj_get_style_bg_color(target, 0));
     uint16_t fg = lv_color_to_u16(lv_obj_get_style_text_color(label, 0));
+    if (lv_obj_has_state(target, LV_STATE_DISABLED)) {
+        // Compare disabled Erase against its dimmed, composited colors.
+        assert(target == button("Erase"));
+        lv_opa_t opacity = lv_obj_get_style_opa(target, 0);
+        lv_color_t fill = lv_color_mix(lv_obj_get_style_bg_color(target, 0), mtg_palette().background, opacity);
+        bg = lv_color_to_u16(fill);
+        fg = lv_color_to_u16(lv_color_mix(lv_obj_get_style_text_color(label, 0), fill, opacity));
+    }
     unsigned contrast = rgb565_distance(fg, bg);
     assert(contrast);
     unsigned ink = 0;
@@ -147,8 +155,9 @@ static void matrix_replay(size_t node)
 static void matrix_heading(const keyboard_t *input)
 {
     assert(!strcmp(picker_heading(), *input->typed ? input->typed : "Catalog"));
-    assert(button(input->preview ? "Undo" : "Erase") && button("Cancel"));
-    if (input->preview) assert(button(input->preview->name) && !button("More"));
+    assert(button("Cancel"));
+    if (input->preview) assert(button("Undo") && button(input->preview->name) && !button("More"));
+    else assert(button("Erase") || (!*input->typed && button("First page")));
 }
 
 static void matrix_option(const keyboard_t *input, const vocabulary_t *entry)
@@ -239,6 +248,10 @@ static void matrix_keyboard_pool(keyboard_pool_t pool, const char *name)
                 assert((matrix_keyboard_control(key, true) != NULL) == matches.next[tolower(c)]);
             }
         }
+        if (!*input.typed) {
+            assert(lv_obj_has_state(button("Erase"), LV_STATE_DISABLED));
+            continue;
+        }
         keyboard_t erased = input;
         keyboard_back(&erased);
         matrix_key(0);
@@ -316,6 +329,16 @@ static void matrix_apply_catalog(void)
     tracker_ui_reset();
 }
 
+static void matrix_marker_editor(const char *name, const char *value)
+{
+    assert(label_on(play_screen, name) && label_on(play_screen, value));
+    assert_footer_button("Cancel");
+    assert_footer_button("Save");
+    assert(!button("Back") && !button("Edit number") && !button("Remove ability"));
+    assert(!button("+") && !button("-") && !button("Add one") && !button("Remove one"));
+    assert(!label_on(play_screen, "Printed ability"));
+}
+
 static void matrix_marker_limits(void)
 {
     for (unsigned named = 0; named <= 1; ++named) {
@@ -325,10 +348,14 @@ static void matrix_marker_limits(void)
         tracker.active.markers[0].amount = UINT16_MAX;
         focus(ABILITIES);
         matrix_click("Flying ×65535");
-        assert(label_on(play_screen, "Counter limit reached") && lv_obj_has_state(button("Add one"), LV_STATE_DISABLED));
-        matrix_hit(button("Add one"));
-        assert(tracker.active.markers[0].amount == UINT16_MAX && button("Back"));
-        matrix_click("Back");
+        matrix_marker_editor("Flying", "65535");
+        assert(label_on(play_screen, "Limit reached"));
+        tap(240, 140);
+        assert(label_on(play_screen, "65535"));
+        tap(240, 290);
+        assert(label_on(play_screen, "65534") && tracker.active.markers[0].amount == UINT16_MAX);
+        matrix_click("Cancel");
+        assert(tracker.active.markers[0].amount == UINT16_MAX);
         matrix_hit(section_edit(ABILITIES));
         matrix_pick_catalog_entry("Flying");
         assert(label_on(play_screen, "Counter limit reached"));
@@ -336,13 +363,16 @@ static void matrix_marker_limits(void)
         matrix_click("Back");
         matrix_click("Cancel");
         matrix_click("Flying ×65535");
-        matrix_click("Remove one");
+        tap(240, 290);
+        matrix_click("Save");
         assert(tracker.active.markers[0].amount == UINT16_MAX - 1);
         matrix_click("Flying ×65534");
-        matrix_click("Add one");
+        tap(240, 140);
+        assert(label_on(play_screen, "Limit reached"));
+        matrix_click("Save");
         assert(tracker.active.markers[0].amount == UINT16_MAX);
 
-        // No free slot for the first physical counter of a printed ability.
+        // A full list can still grow an existing ability. A new type needs a slot.
         tracker_ui_reset();
         if (named) assert(tracker_confirm_name(&tracker.active, "Rabbit", TRACK_CREATURE));
         assert(tracker_add_marker(&tracker.active, "Flying", MARK_ABILITY));
@@ -353,36 +383,55 @@ static void matrix_marker_limits(void)
         }
         focus(ABILITIES);
         matrix_click("Flying");
-        assert(label_on(play_screen, "Marker slots full"));
-        assert(lv_obj_has_state(button("Add one"), LV_STATE_DISABLED) &&
-               lv_obj_has_state(button("Remove one"), LV_STATE_DISABLED));
-        matrix_hit(button("Add one"));
-        matrix_hit(button("Remove one"));
-        assert(tracker.active.used == TRACKER_MARKERS && button("Remove ability"));
-        matrix_click("Back");
+        matrix_marker_editor("Flying", "1");
+        tap(240, 140);
+        matrix_click("Save");
+        assert(tracker.active.used == TRACKER_MARKERS);
+        matrix_click("Flying ×2");
+        matrix_marker_editor("Flying", "2");
+        tap(240, 290);
+        matrix_click("Save");
         matrix_hit(section_edit(ABILITIES));
-        matrix_pick_catalog_entry("Flying");
+        matrix_pick_catalog_entry("Shield");
         assert(label_on(play_screen, "Marker limit reached"));
         matrix_click("Back");
         matrix_click("Cancel");
-        // Reach each of the twelve rows. Compare scroll position/hit testing
-        // before tapping, including the last control beyond the initial viewport.
+        // Reach each of the twelve rows, including those beyond the initial viewport.
         for (unsigned row = 0; row < TRACKER_MARKERS; ++row) {
             const char *name = tracker.active.markers[row].name;
             lv_obj_t *entry = button(name);
             assert(entry);
             lv_obj_scroll_to_view(entry, LV_ANIM_OFF);
             matrix_hit(entry);
-            assert(label_on(play_screen, name) && button("Remove ability"));
-            matrix_click("Back");
+            matrix_marker_editor(name, "1");
+            matrix_click("Cancel");
             assert(tracker.active.used == TRACKER_MARKERS && section_expanded(ABILITIES));
         }
         matrix_click("Flying");
-        matrix_click("Remove ability");
-        assert(tracker.active.used == TRACKER_MARKERS - 1 && tracker_find_marker(&tracker.active, "Flying", MARK_ABILITY) < 0);
+        tap(240, 290);
+        assert(label_on(play_screen, "Save to remove") && tracker.active.used == TRACKER_MARKERS);
+        matrix_click("Save");
+        assert(tracker.active.used == TRACKER_MARKERS - 1 && !button("Flying"));
         matrix_hit(section_edit(ABILITIES));
-        matrix_pick_catalog_entry("Flying");
-        assert(tracker.active.used == TRACKER_MARKERS && tracker_find_marker(&tracker.active, "Flying", MARK_COUNTER) >= 0);
+        matrix_pick_catalog_entry("Shield");
+        assert(tracker.active.used == TRACKER_MARKERS && tracker_find_marker(&tracker.active, "Shield", MARK_COUNTER) >= 0);
+
+        // Legacy records can have separate entries behind one ordinary pill.
+        tracker_ui_reset();
+        if (named) assert(tracker_confirm_name(&tracker.active, "Rabbit", TRACK_CREATURE));
+        assert(tracker_add_marker(&tracker.active, "Flying", MARK_ABILITY));
+        assert(tracker_add_marker(&tracker.active, "Flying", MARK_COUNTER));
+        focus(ABILITIES);
+        for (unsigned save = 0; save <= 1; ++save) {
+            matrix_click("Flying ×2");
+            matrix_marker_editor("Flying", "2");
+            tap(240, 290);
+            tap(240, 290);
+            assert(label_on(play_screen, "0") && label_on(play_screen, "Save to remove"));
+            assert(tracker.active.used == 2);
+            matrix_click(save ? "Save" : "Cancel");
+        }
+        assert(!tracker.active.used && !button("Flying ×2"));
     }
     tracker_ui_reset();
 }
@@ -415,7 +464,7 @@ static void matrix_play_focus(void)
                 if (!edit) continue;
                 matrix_hit(edit);
                 assert(button("Cancel"));
-                assert(label_on(play_screen, target == STATS ? "Base power" :
+                assert(label_on(play_screen, target == STATS ? "Base power / toughness" :
                                 target == QUANTITY ? "Choose name" : "Add ability"));
                 matrix_click("Cancel");
                 assert(section_expanded(target) && !memcmp(&previous, &tracker.active, sizeof(previous)));
@@ -439,28 +488,32 @@ static void matrix_number_boundaries(void)
         char title[40], value[12];
         snprintf(title, sizeof(title), "Vanishing %u", values[i]);
         snprintf(value, sizeof(value), "%u", values[i]);
-        lv_obj_t *list = lv_obj_get_parent(button(title));
-        assert(lv_obj_get_child_count(list) == 2);
-        matrix_hit(lv_obj_get_child(list, 1));
-        matrix_click("Edit number");
-        assert(label_on(play_screen, value) && !button("No number"));
-        assert(lv_obj_has_state(button("-"), LV_STATE_DISABLED) == (values[i] == 0));
-        assert(lv_obj_has_state(button("+"), LV_STATE_DISABLED) == (values[i] == UINT16_MAX));
-        const char *change = values[i] == UINT16_MAX ? "-" : "+";
-        matrix_click(change);
-        matrix_click("Cancel");
-        assert(tracker.active.markers[0].amount == values[i] && tracker.active.markers[1].amount == values[i]);
-        assert(label_on(play_screen, title) && button("Edit number"));
-        matrix_click("Edit number");
-        matrix_click(change);
-        matrix_click("Save");
-        unsigned updated = values[i] == UINT16_MAX ? values[i] - 1 : values[i] + 1;
-        assert(tracker.active.markers[0].amount == values[i] && tracker.active.markers[1].amount == updated);
-        assert(section_expanded(ABILITIES));
-        snprintf(title, sizeof(title), "Vanishing %u", updated);
-        matrix_click(title);
-        matrix_click("Remove ability");
-        assert(tracker.active.used == 1 && tracker.active.markers[0].amount == values[i]);
+        for (unsigned save = 0; save <= 1; ++save) {
+            lv_obj_t *list = lv_obj_get_parent(button(title));
+            assert(lv_obj_get_child_count(list) == 2);
+            matrix_hit(lv_obj_get_child(list, 1));
+            matrix_marker_editor("Vanishing", value);
+            assert(!button("No number"));
+            if (values[i] == 0 || values[i] == UINT16_MAX) {
+                tap(240, values[i] == 0 ? 290 : 140);
+                assert(label_on(play_screen, value));
+                assert(label_on(play_screen, values[i] == 0 ? "Save to remove" : "Limit reached"));
+            }
+            tap(240, values[i] == UINT16_MAX || values[i] == 1 ? 290 : 140);
+            assert(tracker.active.markers[0].amount == values[i] && tracker.active.markers[1].amount == values[i]);
+            matrix_click(save ? "Save" : "Cancel");
+            assert(section_expanded(ABILITIES));
+        }
+        // Saving zero removes only the selected numbered instance.
+        if (values[i] == 1) {
+            assert(tracker.active.used == 1 && tracker.active.markers[0].amount == 1 && button(title));
+        } else {
+            unsigned updated = values[i] == UINT16_MAX ? values[i] - 1 : values[i] + 1;
+            assert(tracker.active.used == 2 && tracker.active.markers[0].amount == values[i]);
+            assert(tracker.active.markers[1].amount == updated);
+            snprintf(title, sizeof(title), "Vanishing %u", updated);
+            assert(button(title));
+        }
     }
     tracker_ui_reset();
 }
@@ -470,15 +523,17 @@ static void matrix_number_touch_gaps(void)
     for (unsigned recovery = 0; recovery < 3; ++recovery) {
         matrix_hit(section_edit(ABILITIES));
         matrix_pick_catalog_entry("Absorb");
-        finger = center(button("+"));
+        tap(240, 290);
+        assert(label_on(play_screen, "1") && !label_on(play_screen, "Save to remove"));
+        finger = (lv_point_t){240, 140};
         touching = true;
         lv_indev_read(touch);
-        for (unsigned ms = 0; ms < 380; ms += 20) {
+        for (unsigned ms = 0; ms < 580; ms += 20) {
             lv_tick_inc(20);
             lv_indev_read(touch);
         }
         // Feed the same uncertain pointer readings as the board callback.
-        // Native LVGL crosses its ordinary 400 ms long-press deadline here.
+        // Cross the shared count editor's 600 ms hold deadline without a fresh sample.
         play_gesture_set_sample_confirmed(touch, false);
         for (unsigned ms = 0; ms < 60; ms += 20) {
             lv_tick_inc(20);
@@ -494,7 +549,10 @@ static void matrix_number_touch_gaps(void)
             play_gesture_set_sample_confirmed(touch, true);
             lv_indev_read(touch);
             assert(label_on(play_screen, "11"));
-            expected = "11"; // First freshly confirmed down resumes the pending hold.
+            // A further half second adds ten more. Lifting must not add a single step.
+            lv_tick_inc(500);
+            lv_indev_read(touch);
+            expected = "21";
         }
         touching = false;
         lv_indev_read(touch);
@@ -512,17 +570,26 @@ static void matrix_number_touch_gaps(void)
     finger_down(row.x, row.y);
     finger_move(row.x, row.y + 100);
     finger_up();
-    assert(button("Flying") && !button("Back") && section_expanded(ABILITIES));
+    assert(button("Flying") && !button("Cancel") && section_expanded(ABILITIES));
     finger_down(row.x, row.y);
     lv_indev_wait_release(touch);
     finger_up();
-    assert(button("Flying") && !button("Back"));
+    assert(button("Flying") && !button("Cancel"));
     finger_down(row.x, row.y);
     step(750);
-    assert(button("Flying") && !button("Back"));
+    assert(button("Flying") && !button("Cancel"));
     finger_up();
-    assert(button("Back") && button("Add one"));
-    matrix_click("Back");
+    assert(button("Cancel") && button("Save") && label_on(play_screen, "1"));
+    finger_down(240, 140);
+    step(1200);
+    finger_up();
+    assert(label_on(play_screen, "21"));
+    finger_down(240, 290);
+    step(700);
+    finger_up();
+    assert(label_on(play_screen, "11") && tracker.active.markers[0].amount == 1);
+    matrix_click("Save");
+    assert(tracker.active.markers[0].amount == 11);
     tracker_ui_reset();
 }
 

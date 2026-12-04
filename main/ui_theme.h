@@ -1,6 +1,7 @@
 #pragma once
 #include "lvgl.h"
 #include "ui_palette.h"
+#include "fonts/font_faces.h"
 #include <stdbool.h>
 
 enum {
@@ -17,6 +18,7 @@ enum {
     MTG_ICON_STROKE = 6,
     MTG_COUNT_WIDTH = MTG_SCREEN_SIZE - 2 * MTG_SPACE_LG,
     MTG_FOOTER_INSET = MTG_SPACE_MD,
+    MTG_PAGE_TITLE_BOTTOM = MTG_SPACE_MD + MTG_MIN_TOUCH,
 };
 
 LV_FONT_DECLARE(mtg_font_16);
@@ -31,9 +33,11 @@ LV_FONT_DECLARE(mtg_font_136);
 
 #define MTG_FONT_BODY    (&mtg_font_24)
 #define MTG_FONT_HEADING (&mtg_font_32)
-#define MTG_FONT_VALUE   (&mtg_font_88)
+#define MTG_FONT_VALUE   (mtg_font_face(mtg_font_current(), 88))
 #define MTG_FONT_VALUE_SMALL (&mtg_font_48)
 
+void mtg_font_select(uint8_t id);
+uint8_t mtg_font_current(void);
 void mtg_theme_select(mtg_theme_id_t id);
 // Snapshot colors for a settings page. MTG_THEME_INVALID resumes live styles.
 void mtg_theme_preview(mtg_theme_id_t id);
@@ -47,6 +51,8 @@ void mtg_style_section(lv_obj_t *panel, bool expanded, bool divider);
 void mtg_style_scrollbar(lv_obj_t *list);
 // Vertically center short lists and allow longer ones to scroll in their bounds.
 lv_obj_t *mtg_action_list(lv_obj_t *parent, int x, int y, int width, int height);
+// Blend clipped rows into the page at each edge with more content to scroll to.
+void mtg_fade_scroll_edges(lv_obj_t *list);
 bool mtg_action_list_fit(lv_obj_t *list, int content_height);
 void mtg_style_brightness_slider(lv_obj_t *slider);
 lv_obj_t *mtg_divider_create(lv_obj_t *parent, int width);
@@ -73,9 +79,8 @@ const lv_font_t *mtg_fit_font(const char *text, int32_t width, int32_t height, u
 const lv_font_t *mtg_value_font(const char *text, int32_t width);
 
 enum {
-    MTG_KEY_MARGIN = 20, MTG_KEY_GAP = 4, MTG_KEY_TOP = 176,
-    MTG_KEY_LETTER_INSET = 2,
-    MTG_ROW_HEIGHT = 56, MTG_PAIR_WIDTH = 192
+    MTG_KEY_MARGIN = 20, MTG_KEY_GAP = 4, MTG_KEY_TOP = 184,
+    MTG_KEY_GLYPH_INSET = 2
 };
 
 static inline int mtg_footer_y(int page_height, int button_height)
@@ -85,8 +90,6 @@ static inline int mtg_footer_y(int page_height, int button_height)
 
 lv_obj_t *mtg_caption(lv_obj_t *parent, const char *text, const lv_font_t *font,
                       int x, int y, int width);
-lv_obj_t *mtg_title(lv_obj_t *parent, const char *text, const lv_font_t *font,
-                    int x, int y, int width);
 // Fit and vertically center text, including explicit line breaks, within a fixed rectangle.
 typedef struct {
     lv_obj_t *label;
@@ -96,6 +99,9 @@ typedef struct {
 
 mtg_label_box_t mtg_label_box(lv_obj_t *parent, int x, int y, int width, int height, unsigned max_px);
 void mtg_label_box_set_text(const mtg_label_box_t *box, const char *text);
+void mtg_label_box_refit(const mtg_label_box_t *box);
+void mtg_label_box_set_family_text(const mtg_label_box_t *box, const char *text, uint8_t id);
+void mtg_refit_actions(lv_obj_t *page);
 // Center three fitted P/T pairs vertically with equal gaps between the visible numerals.
 void mtg_center_stat_rows(const mtg_label_box_t rows[3]);
 
@@ -110,6 +116,8 @@ void mtg_label_box_style(mtg_label_box_t *box, mtg_text_role_t role, bool expand
 
 mtg_label_box_t mtg_page_caption(lv_obj_t *parent, int y, int height, mtg_text_role_t role,
                                  const char *text);
+mtg_label_box_t mtg_dialog_message(lv_obj_t *parent, const char *text);
+lv_obj_t *mtg_page_heading(lv_obj_t *parent, const char *text);
 
 // An empty value leaves its title centered across the two stacked boxes.
 typedef struct {
@@ -120,6 +128,17 @@ void mtg_titled_value_set_text(const mtg_titled_value_t *boxes, const char *titl
 
 lv_obj_t *mtg_action(lv_obj_t *parent, const char *text, int x, int y, int width, int height,
                      mtg_action_style_t style, lv_event_cb_t cb, intptr_t value);
+// A lone action fills the same span as a pair, including on narrower editors.
+typedef enum { MTG_SLOT_FULL, MTG_SLOT_LEFT, MTG_SLOT_RIGHT } mtg_action_slot_t;
+static inline int mtg_action_inset(int width)
+{
+    return LV_MIN(width / 12, MTG_SPACE_LG);
+}
+lv_obj_t *mtg_row_action(lv_obj_t *parent, const char *text, int y, mtg_action_slot_t slot,
+                         mtg_action_style_t style, lv_event_cb_t cb, intptr_t value);
+lv_obj_t *mtg_footer_action(lv_obj_t *parent, const char *text, mtg_action_slot_t slot,
+                            mtg_action_style_t style, lv_event_cb_t cb, intptr_t value);
+void mtg_style_step_symbol(lv_obj_t *button);
 // For a combined action label that overflows even at the minimum font,
 // scroll just the name and keep its amount centered on a separate line.
 void mtg_action_keep_amount_visible(lv_obj_t *button, mtg_action_style_t style,
@@ -128,5 +147,5 @@ void mtg_action_keep_amount_visible(lv_obj_t *button, mtg_action_style_t style,
 // the pointer to lift over the same action where the press began.
 void mtg_guard_action_pair(lv_obj_t *left, lv_obj_t *right);
 
-// Give letter buttons a common face sized to the actual glyphs and touch targets.
-void mtg_style_keyboard_letters(lv_obj_t *const buttons[], size_t count);
+// Fit all single-character keys in the newly created grid to one common face.
+void mtg_style_keyboard_keys(lv_obj_t *parent, unsigned first);

@@ -111,6 +111,10 @@ class FactoryTests(ReleaseFixture):
         self.assertIn(b"../validation/17/", distribution.validation_pointer(17))
         for notice in (b"Waveshare", b"Apache License", b"Metamorphous", b"LVGL", b"pako", b"Scryfall"):
             self.assertIn(notice, root["NOTICES.txt"])
+        for family in ("Metamorphous", "Crimson Pro", "Monaspace Krypton", "Monospace"):
+            license_file = rel.ROOT / "assets/fonts" / f"OFL-{family.replace(' ', '')}.txt"
+            self.assertIn(f"based on {family}\n".encode(), root["NOTICES.txt"])
+            self.assertIn(license_file.read_bytes().strip(), root["NOTICES.txt"])
 
         bundle = self.path / site.BUNDLE
         bundle.write_bytes(b"// inert test module")

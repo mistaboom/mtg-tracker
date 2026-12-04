@@ -11,6 +11,12 @@ add_subdirectory(../../managed_components/lvgl__lvgl lvgl)
 # Match sdkconfig.defaults and let native sanitizers track LVGL allocations.
 target_compile_definitions(lvgl PUBLIC LV_USE_STDLIB_MALLOC=LV_STDLIB_CLIB)
 set(MAIN ../../main)
+include(${MAIN}/fonts/font_sources.cmake)
+add_library(mtg_fonts STATIC ${MTG_FONT_SOURCES})
+target_include_directories(mtg_fonts PUBLIC ${MAIN})
+target_link_libraries(mtg_fonts PUBLIC lvgl)
+add_executable(mtg_font_test test_font_faces.c)
+target_link_libraries(mtg_font_test PRIVATE mtg_fonts lvgl m)
 set(TRANSFER ${MAIN}/counter_inventory.c ${MAIN}/counter_transfer.c ${MAIN}/transfer_codec.c
     ${MAIN}/keyboard.c ${MAIN}/tracker_state.c)
 add_executable(mtg_ui_smoke ui_smoke.c settings_backend.c ${TRANSFER} ${MAIN}/device_transfers.c ${MAIN}/transfer_ui.c ${MAIN}/update_ui.c
@@ -18,11 +24,9 @@ add_executable(mtg_ui_smoke ui_smoke.c settings_backend.c ${TRANSFER} ${MAIN}/de
     ${MAIN}/device_settings.c ${MAIN}/settings_ui.c ${MAIN}/theme_catalog.c
     ${MAIN}/keyboard_ui.c ${MAIN}/tracker_ui.c ${MAIN}/section_stack.c ${MAIN}/play_gesture.c ${MAIN}/page_slide.c ${MAIN}/play_markers.c
     ${MAIN}/ui_theme.c ${MAIN}/ui_palette.c ${MAIN}/number_picker.c
-    ${MAIN}/dice_screen.c ${MAIN}/dice_catalog.c ${MAIN}/dice_roll.c ${MAIN}/dice_render.c ${MAIN}/dice_motion.c
-    ${MAIN}/fonts/mtg_font_16.c ${MAIN}/fonts/mtg_font_24.c ${MAIN}/fonts/mtg_font_32.c
-    ${MAIN}/fonts/mtg_font_40.c ${MAIN}/fonts/mtg_font_48.c ${MAIN}/fonts/mtg_font_64.c ${MAIN}/fonts/mtg_font_80.c ${MAIN}/fonts/mtg_font_88.c ${MAIN}/fonts/mtg_font_136.c)
+    ${MAIN}/dice_screen.c ${MAIN}/dice_catalog.c ${MAIN}/dice_roll.c ${MAIN}/dice_render.c ${MAIN}/dice_motion.c)
 target_include_directories(mtg_ui_smoke PRIVATE stubs ${MAIN})
-target_link_libraries(mtg_ui_smoke PRIVATE lvgl m)
+target_link_libraries(mtg_ui_smoke PRIVATE mtg_fonts lvgl m)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(mtg_ui_smoke PRIVATE ui_alloc_faults.c)
     target_compile_definitions(mtg_ui_smoke PRIVATE MTG_UI_ALLOC_FAULTS MTG_TEST_THEME_SEEDS)
@@ -77,7 +81,7 @@ add_executable(mtg_entropy_test test_dice_entropy.c ${MAIN}/dice_entropy.c)
 target_include_directories(mtg_entropy_test PRIVATE stubs)
 
 enable_testing()
-foreach(suite mtg_inventory_test mtg_transfer_test mtg_schema_test mtg_group_radio_test mtg_group_test mtg_entropy_test mtg_state_test mtg_keyboard_test mtg_motion_test mtg_motion_worker_test mtg_restart_test mtg_journal_test mtg_power_log_test mtg_display_test mtg_touch_test mtg_cst_report_test mtg_ui_smoke)
+foreach(suite mtg_inventory_test mtg_transfer_test mtg_schema_test mtg_group_radio_test mtg_group_test mtg_entropy_test mtg_state_test mtg_keyboard_test mtg_motion_test mtg_motion_worker_test mtg_restart_test mtg_journal_test mtg_power_log_test mtg_display_test mtg_touch_test mtg_cst_report_test mtg_ui_smoke mtg_font_test)
     target_include_directories(${suite} PRIVATE ${MAIN})
     # These test programs use C assertions, including in optimized builds.
     if(MSVC)

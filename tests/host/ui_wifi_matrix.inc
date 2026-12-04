@@ -11,6 +11,7 @@ static void tap_private(char c)
 
 static void check_keys(bool seen[128])
 {
+    assert_keyboard_grid(lv_obj_get_parent(button("Erase")), false);
     for (int c = ' '; c <= '~'; ++c) {
         char text[] = {(char)c, 0};
         lv_obj_t *b = button(c == ' ' ? "Space" : text);
@@ -38,6 +39,11 @@ static void wifi_keyboard(void)
     check_keys(seen);
     for (int i = ' '; i <= '~'; ++i) assert(seen[i]);
     press("abc");
+    assert(lv_obj_has_state(button("Erase"), LV_STATE_DISABLED));
+    tap_private('x');
+    assert(!lv_obj_has_state(button("Erase"), LV_STATE_DISABLED));
+    press("Erase");
+    assert(lv_obj_has_state(button("Erase"), LV_STATE_DISABLED));
     tap_private('x');
     press("Connect");
     assert(label_on(settings_screen, "Enter at least 8 characters"));
@@ -49,19 +55,24 @@ static void wifi_standalone(void)
 {
     press_side(1150);
     assert(!private_touch && label_on(button("Groups"), "Standalone"));
-    press("Wi-Fi");
+    open_wifi_settings();
     press("Back");
     press("Done");
     assert_fresh();
     press_side(1150);
-    press("Wi-Fi");
+    open_wifi_settings();
     press("Find network");
     assert(label_on(settings_screen, "Searching..."));
+    settings_matrix_navigation("2.4 GHz networks", "Back");
+    assert_footer_button("Scan again");
+    assert(lv_obj_has_state(button("Scan again"), LV_STATE_DISABLED));
     wifi_status_t *s = test_wifi_radio();
     test_wifi_finish(NET_OFF);
     step(120);
     assert(label_on(settings_screen, "No networks detected"));
     assert_inside_display(button("Hidden network"));
+    assert_settings_row(button("Hidden network"));
+    assert(lv_obj_get_height(button("Hidden network")) == MTG_MIN_TOUCH);
     screenshot_pixels("wifi-scan-empty.ppm", framebuffer);
     press("Scan again");
     s->unnamed_count = 4;
@@ -73,7 +84,8 @@ static void wifi_standalone(void)
     assert(private_touch && label_on(settings_screen, "Enter the exact name (SSID)"));
     press("Cancel");
     assert(!private_touch && !device_wifi_saved());
-    press("Find network");
+    assert(label_on(settings_screen, "Only hidden networks found"));
+    press("Scan again");
     s->unsupported_count = 2;
     s->unnamed_count = 4;
     test_wifi_finish(NET_OFF);
@@ -101,6 +113,7 @@ static void wifi_standalone(void)
     step(120);
     const char *a = "Channel 1   010203   Password", *b = "Channel 11   040506   Password";
     assert(button(a) && button(b) && button(a) != button(b));
+    assert_settings_row(button(a));
     screenshot_pixels("wifi-networks.ppm", framebuffer);
     // A changed scan must not redirect a held press to a different AP.
     lv_point_t hit = center(button(a));
@@ -112,17 +125,32 @@ static void wifi_standalone(void)
     step(120);
     finger_up();
     assert(button(b) && !private_touch);
-    press("Lobby");
-    assert(button("Connect") && !private_touch);
-    press("Cancel");
-    press("Find network");
-    test_wifi_finish(NET_OFF);
+    // Cancel from a scrolled result should return to that same place.
+    for (unsigned i = 3; i < 7; ++i) {
+        s->aps[i] = s->aps[2];
+        s->aps[i].bssid[5] = i;
+        snprintf(s->aps[i].ssid, sizeof(s->aps[i].ssid), "Lobby %u", i);
+    }
+    s->count = 7;
+    ++s->generation;
     step(120);
+    lv_obj_scroll_to_view(button("Lobby 6"), LV_ANIM_OFF);
+    lv_point_t last = center(button("Lobby 6"));
+    press("Lobby 6");
+    assert(button("Connect") && !private_touch);
+    lv_obj_t *warning = label_on(settings_screen, "No password or\nWi-Fi encryption");
+    assert(warning && lv_obj_get_style_text_font(warning, 0) == MTG_FONT_BODY);
+    test_settings_write_error = ESP_FAIL;
+    press("Connect");
+    test_settings_write_error = ESP_OK;
+    assert(label_on(settings_screen, "Could not save network") && button("Connect") && !device_wifi_saved());
+    press("Cancel");
+    assert(button("Scan again") && button(b));
+    assert(center(button("Lobby 6")).y == last.y);
+    lv_obj_scroll_to_view(button(b), LV_ANIM_OFF);
     press(b);
     wifi_keyboard();
-    press("Find network");
-    test_wifi_finish(NET_OFF);
-    step(120);
+    assert(button("Scan again") && button(b));
     press(b);
     assert(label_on(settings_screen, "8-63 characters or 64 hex digits"));
     tap_private('x');
@@ -153,6 +181,10 @@ static void wifi_standalone(void)
     step(120);
     assert(label_on(settings_screen, "Check password"));
     press("Change password");
+    tap_private('x');
+    press("Cancel");
+    assert(!private_touch && button("Change password") && test_wifi_matches(draft));
+    press("Change password");
     assert(label_on(settings_screen, "8-63 characters or 64 hex digits"));
     char hex[65];
     memset(hex, 'a', 64);
@@ -182,7 +214,7 @@ static void wifi_standalone(void)
     reboot();
     assert(!device_wifi_enabled());
     press_side(1150);
-    press("Wi-Fi");
+    open_wifi_settings();
     press("Resume Wi-Fi");
     step(120);
     assert(device_wifi_enabled() && test_wifi_matches(hex));
@@ -193,18 +225,26 @@ static void wifi_standalone(void)
 static void wifi_hidden(void)
 {
     press_side(1150);
-    press("Wi-Fi");
+    open_wifi_settings();
     assert_inside_display(button("Find network"));
     assert_inside_display(button("Hidden network"));
+    assert_settings_row(button("Find network"));
+    assert_settings_row(button("Hidden network"));
+    assert_footer_button("Back");
     screenshot_pixels("wifi-choices.ppm", framebuffer);
     press("Hidden network");
     assert(private_touch && label_on(settings_screen, "2.4 GHz   WPA2 Personal"));
+    assert_footer_button("Cancel");
+    assert_footer_button("Next");
+    assert_keyboard_grid(lv_obj_get_parent(button("Erase")), false);
     screenshot_pixels("wifi-hidden-empty.ppm", framebuffer);
     press("Next");
     assert(label_on(settings_screen, "Enter the network name"));
     tap_private('a');
     press("Next");
     assert(label_on(settings_screen, "Password"));
+    assert_footer_button("Back");
+    assert_footer_button("Connect");
     tap_private('z');
     press("Back");
     assert(label_on(settings_screen, "\"a\""));
@@ -259,7 +299,7 @@ static void wifi_hidden(void)
     assert(!saved->channel && !memcmp(saved->bssid, (uint8_t[6]){0}, 6));
     assert(test_wifi_matches(draft));
     press_side(1150);
-    press("Wi-Fi");
+    open_wifi_settings();
     test_wifi_finish(NET_ONLINE);
     test_wifi_radio()->channel = 6;
     step(120);
@@ -315,6 +355,9 @@ static void wifi_member(bool approve_request)
     press("Groups");
     press("Join");
     assert(button("Deny") && button("Enter code") && !g->saved.id);
+    lv_obj_t *warning = label_on(settings_screen,
+        "Only approve a tracker\nyou trust. It gets group\nWi-Fi passwords and can\napprove other trackers.");
+    assert(warning && lv_obj_get_style_text_font(warning, 0) == MTG_FONT_BODY);
     if (!approve_request) {
         press("Deny");
         step(2000);
@@ -322,6 +365,12 @@ static void wifi_member(bool approve_request)
     } else {
         press("Enter code");
         assert(private_touch && strlen(test_pair_code()) == 8);
+        tap_private('1');
+        press("Cancel");
+        assert(!private_touch && button("Enter code") && button("Deny"));
+        press("Enter code");
+        assert(label_on(settings_screen, "0 of 8 digits"));
+        assert_keyboard_grid(lv_obj_get_parent(button("Erase")), true);
         for (unsigned i = 0; i < 8; ++i) tap_private(test_pair_code()[i]);
         assert(!label_on(settings_screen, test_pair_code()));
         // Expire this request during a press. Even a renewed request from
@@ -355,7 +404,7 @@ static void wifi_transfer_priority(void)
     assert(transfer_edit(&peer.tx, false));
     advance_transfers(3000);
     press_side(1150);
-    press("Wi-Fi");
+    open_wifi_settings();
     press("Find network");
     wifi_status_t *s = test_wifi_radio();
     s->count = 1;

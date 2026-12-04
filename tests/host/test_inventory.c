@@ -51,6 +51,29 @@ static void keywords(void)
     assert(tracker_valid(&destination) && tracker_valid(&r));
 }
 
+static void ability_copies(void)
+{
+    tracker_record_t r = {0};
+    assert(tracker_add_marker(&r, "Ward", MARK_ABILITY));
+    assert(tracker_set_marker_value(&r, 0, 5));
+    assert(!counter_available(&r, "Ward"));
+    assert(tracker_add_marker(&r, "Flying", MARK_ABILITY));
+    assert(tracker_set_marker_value(&r, 1, 4));
+    assert(tracker_add_numbered_ability(&r, "Flying", 7));
+    assert(tracker_add_counters(&r, "Flying", 2));
+    counter_list_t list;
+    counter_inventory(&r, &list);
+    assert(list.used == 1 && !strcmp(list.items[0].name, "Flying") && list.items[0].amount == 7);
+    list.items[0].amount = 3;
+    assert(counter_take(&r, &list) == COUNTER_OK);
+    assert(r.used == 3 && r.markers[1].kind == MARK_ABILITY && r.markers[1].amount == 3);
+    assert(r.markers[2].kind == MARK_NUMBERED_ABILITY && r.markers[2].amount == 7);
+    assert(counter_available(&r, "Flying") == 4);
+    list.items[0].amount = 4;
+    assert(counter_take(&r, &list) == COUNTER_OK);
+    assert(r.used == 1 && r.markers[0].amount == 5 && tracker_valid(&r));
+}
+
 static void modifiers_and_stacks(void)
 {
     tracker_record_t r = {.base_power = 9, .base_toughness = 12};
@@ -160,6 +183,7 @@ static void invalid_selections(void)
 int main(void)
 {
     keywords();
+    ability_copies();
     modifiers_and_stacks();
     quantities();
     limits();

@@ -9,3 +9,4 @@ bool transfer_ui_can_leave(void);
 // Service on every screen, including Settings and Dice.
 bool transfer_ui_overlay_active(void);
 void transfer_ui_refresh(void);
+void transfer_ui_refit(void);

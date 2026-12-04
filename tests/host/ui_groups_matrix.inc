@@ -73,8 +73,9 @@ static void groups_menu(bool member)
         lv_obj_t *b = button(actions[i]);
         assert(b && lv_obj_has_state(b, LV_STATE_DISABLED) == (i == 2 ? !member : member));
         assert_inside_display(b);
+        assert_settings_row(b);
     }
-    assert_footer_button("Back");
+    settings_matrix_navigation("Groups", "Back");
 }
 
 static void groups_previews(tracker_group_t *peer)
@@ -190,8 +191,8 @@ static void groups_migrate(void)
     assert(test_settings_commits == commits);
     assert(mtg_theme_current() == theme_named("Izzet") && test_panel_brightness == 36);
     press_side(1150);
-    assert(lv_obj_get_child_count_by_type(settings_screen, &lv_button_class) == 5);
-    assert(button("Wi-Fi"));
+    assert(lv_obj_get_child_count_by_type(lv_obj_get_parent(button("Brightness")), &lv_button_class) == 5);
+    assert(button("Wi-Fi") && button("Font"));
     assert(button("Theme") && button("Brightness") && button("Done"));
     assert(label_on(button("Groups"), "Standalone"));
     assert_inside_display(button("Groups"));
@@ -293,7 +294,7 @@ static void groups_wake_after_change(tracker_group_t *trusted)
     reboot();
     assert(test_wifi_matches(first));
     press_side(1150);
-    press("Wi-Fi");
+    open_wifi_settings();
     test_radio_connect(trusted);
     step(4000);
     assert(test_wifi_matches(next) && device_wifi_saved()->channel == 1);
@@ -322,6 +323,7 @@ static void test_groups_matrix(void)
 
     press("Join");
     assert(label_on(settings_screen, "Nearby groups"));
+    settings_matrix_navigation("Nearby groups", "Back");
     assert(label_on(settings_screen, "Searching for groups..."));
     press("Back");
     assert(!group_active(device_group()));
@@ -338,6 +340,16 @@ static void test_groups_matrix(void)
     assert(label_on(button(first), "Table") && label_on(button(second), "Table"));
     assert_inside_display(button(first));
     assert_inside_display(button(second));
+    assert_settings_row(button(first));
+    test_settings_write_error = ESP_FAIL;
+    press(first);
+    test_settings_write_error = ESP_OK;
+    lv_obj_t *error = label_on(settings_screen, "Group unavailable. Try again");
+    assert(error && button(first));
+    lv_area_t notice, results;
+    lv_obj_get_coords(error, &notice);
+    lv_obj_get_coords(lv_obj_get_parent(button(first)), &results);
+    assert(notice.y2 < results.y1);
 
     // Let both rows expire under a held finger. When only the second table
     // returns it takes the first free slot. Release must not select it.

@@ -9,6 +9,8 @@ import json
 from pathlib import Path
 import re
 
+from font_sources import FAMILIES
+
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "tools/distribution_data"
 SOURCE = ROOT / "installer"
@@ -67,9 +69,13 @@ esptool-js, including its bundled RAM flasher support
 Copyright (c) 2023 Espressif Systems (Shanghai) Co. Ltd.
 """
     sections = [intro, (SOURCE / "notices.txt").read_text(),
-                "Tracker bitmap fonts are subsets derived from Metamorphous.\n\n"
-                + (ROOT / "assets/fonts/OFL-Metamorphous.txt").read_text(),
-                (DATA / "component-notices.txt").read_text()]
+                "Tracker bitmap fonts\n\n"
+                "Each set is a subset of the credited source design, rasterized for the display "
+                "with aligned digits. The bitmap sets retain the SIL Open Font License below."]
+    for family, _, subset, _ in FAMILIES:
+        license_file = ROOT / "assets/fonts" / f"OFL-{family.replace(' ', '')}.txt"
+        sections.append(f"{subset}, based on {family}\n\n" + license_file.read_text())
+    sections.append((DATA / "component-notices.txt").read_text())
     return ("\n\n".join(s.strip() for s in sections) + "\n").encode()
 
 

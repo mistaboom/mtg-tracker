@@ -20,7 +20,7 @@ static struct {
     entry_kind_t kind;
     password_submit_t submit;
     mtg_label_box_t subject, status;
-    lv_obj_t *keys;
+    lv_obj_t *keys, *erase;
 } editor;
 
 void password_ui_clear(void)
@@ -60,6 +60,7 @@ static void type(lv_event_t *event)
         mtg_label_box_set_text(&editor.status, "Full. Erase to change");
         return;
     }
+    lv_obj_set_state(editor.erase, LV_STATE_DISABLED, !editor.length);
     show_length();
 }
 
@@ -96,27 +97,21 @@ static void draw_keys(void)
     lv_obj_t *keys = editor.keys;
     bool code = editor.kind == ENTRY_JOIN_CODE;
     lv_obj_clean(keys);
-    int y = lv_obj_get_height(keys) - MTG_MIN_TOUCH;
-    keyboard_key_grid(keys, 0, y - MTG_KEY_GAP, rows[code ? 4 : editor.layout], 3, type);
-    int width = MTG_SCREEN_SIZE - 2 * MTG_KEY_MARGIN;
-    int step = width / (code ? 3 : 4);
-    int x = MTG_KEY_MARGIN;
-    int w = step - MTG_KEY_GAP;
-    if (code) {
-        x += step;
-        mtg_action(keys, "0", x, y, w, MTG_MIN_TOUCH, MTG_ACTION_PLAIN, type, '0');
-    } else {
-        static const char *const alternate[] = {"ABC", "abc", "More", "Less"};
-        mtg_action(keys, alternate[editor.layout], x, y, w, MTG_MIN_TOUCH,
-                   MTG_ACTION_ACCENT_TEXT, change, editor.layout ^ 1);
-        x += step;
-        bool symbols = editor.layout >= 2;
-        mtg_action(keys, symbols ? "abc" : "123", x, y, w, MTG_MIN_TOUCH,
-                   MTG_ACTION_ACCENT_TEXT, change, symbols ? 0 : 2);
-        x += step;
-        mtg_action(keys, "Space", x, y, w, MTG_MIN_TOUCH, MTG_ACTION_PLAIN, type, ' ');
-    }
-    mtg_action(keys, "Erase", x + step, y, w, MTG_MIN_TOUCH, MTG_ACTION_ACCENT_TEXT, type, 0);
+    static const char *const alternate[] = {"ABC", "abc", "More", "Less"};
+    bool symbols = editor.layout >= 2;
+    const keyboard_key_t controls[] = {
+        {alternate[editor.layout], change, editor.layout ^ 1},
+        {symbols ? "abc" : "123", change, symbols ? 0 : 2},
+        {"Space", type, ' '},
+        {"Erase", type, 0},
+    };
+    const keyboard_key_t keypad[] = {{0}, {"0", type, '0'}, {"Erase", type, 0}};
+    keyboard_key_grid(keys, 0, lv_obj_get_height(keys), rows[code ? 4 : editor.layout], 3,
+                      type, code ? keypad : controls, code ? 3 : 4);
+    // Both layouts put Erase last. Install the shared disabled appearance once per redraw.
+    editor.erase = lv_obj_get_child(keys, -1);
+    mtg_button_disable(editor.erase);
+    lv_obj_set_state(editor.erase, LV_STATE_DISABLED, !editor.length);
     lv_obj_update_layout(keys);
 }
 
@@ -131,7 +126,7 @@ void password_ui_draw(lv_obj_t *screen, entry_kind_t kind, const char *subject,
     editor.kind = kind;
     editor.submit = callback;
     int footer = mtg_footer_y(lv_obj_get_content_height(screen), MTG_MIN_TOUCH);
-    int y = MTG_SPACE_SM;
+    int y = MTG_KEY_MARGIN;
     mtg_page_caption(screen, y, MTG_SPACE_LG, MTG_SECTION_TITLE, fields[kind].title);
     y += MTG_SPACE_LG;
     editor.subject = mtg_page_caption(screen, y, MTG_SPACE_LG, MTG_HEADING, subject);
@@ -143,12 +138,9 @@ void password_ui_draw(lv_obj_t *screen, entry_kind_t kind, const char *subject,
     lv_obj_remove_style_all(editor.keys);
     lv_obj_set_scrollable(editor.keys, false);
     lv_obj_set_pos(editor.keys, 0, y);
-    lv_obj_set_size(editor.keys, MTG_SCREEN_SIZE, footer - MTG_SPACE_XS - y);
+    lv_obj_set_size(editor.keys, MTG_SCREEN_SIZE, footer - MTG_SPACE_SM - y);
     lv_obj_update_layout(editor.keys);
     draw_keys();
-    lv_obj_t *left = mtg_action(screen, back_label, MTG_SPACE_LG, footer, MTG_PAIR_WIDTH,
-                                MTG_MIN_TOUCH, MTG_ACTION_PLAIN, back, 0);
-    lv_obj_t *right = mtg_action(screen, fields[kind].action, MTG_SPACE_LG + MTG_PAIR_WIDTH + MTG_SPACE_SM,
-                                 footer, MTG_PAIR_WIDTH, MTG_MIN_TOUCH, MTG_ACTION_PRIMARY, submit, 0);
-    mtg_guard_action_pair(left, right);
+    mtg_footer_action(screen, back_label, MTG_SLOT_LEFT, MTG_ACTION_PLAIN, back, 0);
+    mtg_footer_action(screen, fields[kind].action, MTG_SLOT_RIGHT, MTG_ACTION_PRIMARY, submit, 0);
 }

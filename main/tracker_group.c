@@ -114,13 +114,20 @@ static bool decode_records(group_saved_t *s, const uint8_t *p, size_t len, bool 
     bool seen[PREF_COUNT] = {false};
     for (; count; --count, p += RECORD) {
         unsigned i = slot(read16(p));
-        if (i == PREF_COUNT || (wire && !pref_at(i)->shared)) continue;
+        const preference_t *def = pref_at(i);
+        if (!def || (wire && !def->shared)) continue;
         group_pref_t v = {.value = p[2], .counter = read64(p + 3), .writer = read64(p + 11)};
-        if (seen[i] || !pref_at(i)->valid(v.value) || (wire && !v.counter) ||
+        if (seen[i] || (wire && !v.counter) ||
             ((v.counter == 0) != (v.writer == 0)) || v.counter == UINT64_MAX) return false;
         seen[i] = true;
-        if (!wire && (v.counter > s->clock || (v.counter && (!s->id || !pref_at(i)->shared))))
+        if (!wire && (v.counter > s->clock || (v.counter && (!s->id || !def->shared))))
             return false;
+        if (!def->valid(v.value)) {
+            // A newer local option (such as an unfamiliar font) must not
+            // prevent restoring the rest of the device's settings.
+            if (def->shared) return false;
+            v.value = def->default_value;
+        }
         if (!wire || newer(v, s->prefs[i])) {
             s->prefs[i] = v;
             if (v.counter > s->clock) s->clock = v.counter;

@@ -1,5 +1,13 @@
 // Driven through the firmware's LVGL pointer and side-key input, with its NVS
 // and panel backends fault-injected by the host. Each run starts at factory state.
+#include "fonts/font_faces.h"
+
+static void open_wifi_settings(void)
+{
+    lv_obj_scroll_to_view(button("Wi-Fi"), LV_ANIM_OFF);
+    press("Wi-Fi");
+}
+
 static void settings_matrix_row(mtg_theme_id_t theme)
 {
     const char *name = mtg_theme_name(theme);
@@ -49,6 +57,8 @@ static void settings_matrix_preview(mtg_theme_family_t family, unsigned index)
     assert_inside_display(label_on(settings_screen, position));
     assert_inside_display(button("<"));
     assert_inside_display(button(">"));
+    assert(lv_obj_get_style_text_font(label_on(button("<"), "<"), 0) == &mtg_font_40);
+    assert(lv_obj_get_style_text_font(label_on(button(">"), ">"), 0) == &mtg_font_40);
     const struct { const char *text; lv_color_t ink; } labels[] = {
         {mtg_theme_name(id), palette.title}, {mtg_theme_detail(id), palette.muted}, {position, palette.muted},
         {"<", palette.text}, {">", palette.text}, {"Cancel", palette.text}, {"Save", palette.on_accent}
@@ -72,13 +82,286 @@ static void settings_matrix_preview(mtg_theme_family_t family, unsigned index)
 
 static void settings_matrix_navigation(const char *title, const char *action)
 {
-    mtg_palette_t palette = mtg_palette();
     lv_obj_t *heading = label_on(settings_screen, title);
-    lv_obj_t *footer = button(action);
-    assert(heading && footer);
-    assert(lv_color_eq(lv_obj_get_style_text_color(heading, 0), palette.title));
-    assert(lv_color_eq(lv_obj_get_style_text_color(label_on(footer, action), 0), palette.action_ink));
-    assert(lv_color_eq(lv_obj_get_style_bg_color(footer, 0), palette.surface));
+    assert(heading);
+    assert_footer_button(action);
+    assert(lv_obj_get_style_text_font(heading, 0) == mtg_font_face(mtg_font_current(), 32));
+    assert(lv_color_eq(lv_obj_get_style_text_color(heading, 0), mtg_palette().title));
+}
+
+static void assert_settings_row(lv_obj_t *row)
+{
+    lv_area_t bounds;
+    lv_obj_get_coords(row, &bounds);
+    assert(bounds.x1 == MTG_SPACE_LG && bounds.x2 == MTG_SCREEN_SIZE - MTG_SPACE_LG - 1);
+    assert(lv_area_get_height(&bounds) >= MTG_MIN_TOUCH);
+}
+
+static int distance_from_background(uint16_t pixel)
+{
+    uint16_t bg = lv_color_to_u16(mtg_palette().background);
+    return abs((pixel >> 11) - (bg >> 11)) +
+           abs(((pixel >> 5) & 63) - ((bg >> 5) & 63)) +
+           abs((pixel & 31) - (bg & 31));
+}
+
+static void check_settings_edge(const lv_area_t *viewport, bool top, bool clipped)
+{
+    lv_obj_t *button_at_edge = button(top ? "Brightness" : "Wi-Fi");
+    assert(lv_obj_is_visible(button_at_edge));
+    lv_area_t row;
+    lv_obj_get_coords(button_at_edge, &row);
+    int edge = top ? viewport->y1 : viewport->y2;
+    int visible = top ? row.y2 - edge + 1 : edge - row.y1 + 1;
+    assert(visible > 2 && visible <= lv_area_get_height(&row));
+    assert((visible < lv_area_get_height(&row)) == clipped);
+
+    // Sample the flat part of the button, clear of its rounded ends and text.
+    // At an open edge the surface should fade toward the page background.
+    int x = row.x1 + MTG_MIN_TOUCH, direction = top ? 1 : -1;
+    uint16_t outer_pixel = framebuffer[(edge + direction) * MTG_SCREEN_SIZE + x];
+    if (clipped) {
+        int depth = LV_MIN(lv_area_get_height(&row) - visible, MTG_SPACE_MD);
+        int middle = edge + direction * (depth / 2);
+        uint16_t middle_pixel = framebuffer[middle * MTG_SCREEN_SIZE + x];
+        int inner = edge + direction * depth;
+        uint16_t inner_pixel = framebuffer[inner * MTG_SCREEN_SIZE + x];
+        assert(distance_from_background(outer_pixel) < distance_from_background(middle_pixel));
+        assert(distance_from_background(middle_pixel) < distance_from_background(inner_pixel));
+        assert(inner_pixel == lv_color_to_u16(mtg_palette().surface));
+    } else {
+        assert(outer_pixel == lv_color_to_u16(mtg_palette().surface));
+    }
+}
+
+static void check_settings_viewport(bool more_above, bool more_below)
+{
+    lv_refr_now(display);
+    lv_area_t viewport, done;
+    lv_obj_get_coords(lv_obj_get_parent(button("Brightness")), &viewport);
+    lv_obj_get_coords(button("Done"), &done);
+    assert(viewport.y1 == MTG_SCREEN_SIZE - 1 - viewport.y2);
+    assert(done.y1 - viewport.y2 - 1 == MTG_SPACE_XS);
+    assert_settings_row(button("Brightness"));
+    assert_settings_row(button("Wi-Fi"));
+    check_settings_edge(&viewport, true, more_above);
+    check_settings_edge(&viewport, false, more_below);
+}
+
+static void settings_matrix_scroll(void)
+{
+    press_side(1150);
+    assert_footer_button("Done");
+    int pinned = center(button("Done")).y;
+    assert(center(button("Theme")).y < center(button("Font")).y);
+    assert(center(button("Font")).y < center(button("Groups")).y);
+    check_settings_viewport(false, true);
+    swipe(240, 320, 240, 170);
+    step(500);
+    check_settings_viewport(true, false);
+    int bottom = center(button("Wi-Fi")).y;
+    assert(bottom < pinned && center(button("Done")).y == pinned);
+    ++test_wifi_radio()->generation;
+    update.progress = 31;
+    step(150);
+    assert_label_shown(settings_screen, "Firmware update 31%", true);
+    lv_obj_t *progress = label_on(settings_screen, "Firmware update 31%");
+    lv_obj_t *list = lv_obj_get_parent(button("Wi-Fi"));
+    lv_area_t title_bounds, progress_bounds, list_bounds;
+    lv_obj_get_coords(label_on(settings_screen, "Settings"), &title_bounds);
+    lv_obj_get_coords(progress, &progress_bounds);
+    lv_obj_get_coords(list, &list_bounds);
+    assert(title_bounds.y2 < progress_bounds.y1 && progress_bounds.y2 < list_bounds.y1);
+    check_settings_viewport(true, false);
+    assert(center(button("Wi-Fi")).y == bottom && center(button("Done")).y == pinned);
+    screenshot_pixels("settings-menu-progress.ppm", framebuffer);
+    update.progress = -1;
+    press("Wi-Fi");
+    press("Back");
+    assert(center(button("Wi-Fi")).y == bottom);
+    press("Font");
+    press("Cancel");
+    assert(center(button("Wi-Fi")).y == bottom);
+    press("Done");
+    press_side(1150);
+    assert(center(button("Wi-Fi")).y == bottom);
+    check_settings_viewport(true, false);
+    list = lv_obj_get_parent(button("Wi-Fi"));
+    lv_obj_scroll_to_y(list, lv_obj_get_scroll_y(list) / 2, LV_ANIM_OFF);
+    check_settings_viewport(true, true);
+    screenshot_pixels("settings-menu-middle.ppm", framebuffer);
+    swipe(240, 170, 240, 320);
+    step(500);
+    check_settings_viewport(false, true);
+    assert(center(button("Done")).y == pinned);
+    press("Done");
+}
+
+static void assert_font_choices(uint8_t selected)
+{
+    assert_footer_button("Cancel");
+    assert_footer_button("Save");
+    mtg_palette_t palette = mtg_palette();
+    for (uint8_t id = 0; id < MTG_FONT_COUNT; ++id) {
+        const char *name = mtg_font_name(id);
+        lv_obj_t *row = button(name);
+        assert(row && lv_obj_is_visible(row));
+        assert_settings_row(row);
+        assert(lv_color_eq(lv_obj_get_style_bg_color(row, 0),
+                           id == selected ? palette.accent : palette.surface));
+        lv_obj_t *labels[] = {label_on(row, name), label_on(row, "0123456789")};
+        for (unsigned i = 0; i < 2; ++i) {
+            lv_obj_t *label = labels[i];
+            assert(label && lv_obj_is_visible(label));
+            const lv_font_t *face = lv_obj_get_style_text_font(label, 0);
+            assert(face == mtg_font_face(id, 24) || face == mtg_font_face(id, 32));
+            lv_point_t size;
+            lv_text_get_size(&size, lv_label_get_text(label), face, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_EXPAND);
+            assert(size.x <= lv_obj_get_width(label) && size.y <= lv_obj_get_height(row) / 2);
+        }
+    }
+}
+
+static void check_font_sizing(uint8_t id)
+{
+    press_edit(QUANTITY);
+    assert(lv_obj_get_style_text_font(label_on(button("W"), "W"), 0) == mtg_font_face(id, 32));
+    // Heart-Piercer Manticore and Heartwood leave a tall grid with a hyphen
+    // and a letter. The numeric face lacks W.
+    press("H");
+    while (strcmp(picker_heading(), "Heart")) {
+        size_t n = strlen(picker_heading());
+        assert(n < 5);
+        char key[2] = {"HEART"[n], 0};
+        press(key);
+    }
+    const lv_font_t *letter = lv_obj_get_style_text_font(label_on(button("W"), "W"), 0);
+    assert(letter == lv_obj_get_style_text_font(label_on(button("-"), "-"), 0));
+    lv_font_glyph_dsc_t glyph;
+    assert(lv_font_get_glyph_dsc(letter, &glyph, 'W', 0) && !glyph.is_placeholder);
+    press("Cancel");
+
+    assert(tracker_set_base_stats(&tracker.active, 1, 1));
+    assert(tracker_shift_stats(&tracker.active, 2, 2));
+    tracker_ui_refresh();
+    focus(STATS);
+    assert(lv_obj_get_style_text_font(label_on(panel(STATS), "3/3"), 0) == mtg_font_face(id, 136));
+    reset_tracker();
+}
+
+static void settings_matrix_fonts(void)
+{
+    // Visit every face and leave the default active for the palette matrix.
+    assert(device_settings_get().font_id == MTG_FONT_DEFAULT);
+    for (unsigned i = 1; i <= MTG_FONT_COUNT; ++i) {
+        uint8_t id = (MTG_FONT_DEFAULT + i) % MTG_FONT_COUNT;
+        uint8_t saved = device_settings_get().font_id;
+        press_side(1150);
+        assert(label_on(button("Font"), mtg_font_name(saved)));
+        press("Font");
+        assert_font_choices(saved);
+        if (i == 1) screenshot_pixels("settings-fonts.ppm", framebuffer);
+        unsigned commits = test_settings_commits;
+        press(mtg_font_name(id));
+        assert_font_choices(id);
+        press("Cancel");
+        assert(test_settings_commits == commits && device_settings_get().font_id == saved);
+        press("Font");
+        assert_font_choices(saved);
+        press(mtg_font_name(id));
+        test_settings_write_error = ESP_FAIL;
+        press("Save");
+        assert_label_shown(settings_screen, "Could not save font", true);
+        assert_font_choices(id);
+        assert(device_settings_get().font_id == saved && mtg_font_current() == saved);
+        test_settings_write_error = ESP_OK;
+        press("Save");
+        assert(label_on(button("Font"), mtg_font_name(id)));
+        assert(device_settings_get().font_id == id && mtg_font_current() == id);
+        press("Done");
+        reboot();
+        assert(device_settings_get().font_id == id && mtg_font_current() == id);
+        check_font_sizing(id);
+    }
+    puts("Settings scrolling and all font previews, cancellation, failed writes, retry and reload passed");
+}
+
+static void change_font_over_current_page(uint8_t id)
+{
+    lv_obj_t *page = lv_screen_active();
+    press_side(1150);
+    press("Font");
+    press(mtg_font_name(id));
+    press("Save");
+    press("Done");
+    assert(lv_screen_active() == page && mtg_font_current() == id);
+}
+
+static void assert_current_family(lv_obj_t *label)
+{
+    assert(label && lv_obj_is_visible(label));
+    const lv_font_t *font = lv_obj_get_style_text_font(label, 0);
+    const unsigned sizes[] = {16, 24, 32, 40, 48, 64, 80, 88, 136};
+    for (unsigned i = 0; i < sizeof(sizes) / sizeof(*sizes); ++i)
+        if (font == mtg_font_face(mtg_font_current(), sizes[i])) return;
+    assert(false);
+}
+
+static void settings_matrix_font_returns(void)
+{
+    press_edit(QUANTITY);
+    press("G");
+    change_font_over_current_page(MTG_FONT_CRIMSON_PRO);
+    assert(!strcmp(picker_heading(), "G"));
+    assert_current_family(label_on(play_screen, "G"));
+    assert_current_family(label_on(button("O"), "O"));
+    assert_footer_button("Cancel");
+    press("O");
+    press("B");
+    assert(!strcmp(picker_heading(), "Goblin"));
+    press("Cancel");
+
+    press_edit(ABILITIES);
+    select_suggestion("Absorb");
+    tap(240, 140);
+    change_font_over_current_page(MTG_FONT_MONASPACE_KRYPTON);
+    assert_current_family(label_on(play_screen, "Absorb"));
+    assert_current_family(label_on(play_screen, "2"));
+    assert_footer_button("Add");
+    assert(!tracker.active.used);
+    tap(240, 140);
+    press("Add");
+    assert_current_family(label_on(play_screen, "Absorb 3"));
+
+    press_edit(STATS);
+    tap(140, 140);
+    change_font_over_current_page(MTG_FONT_MONOSPACE);
+    assert_current_family(label_on(play_screen, "Base power / toughness"));
+    assert_current_family(label_on(play_screen, "1/1"));
+    assert_footer_button("Save");
+    assert(!tracker.active.base_power && !tracker.active.base_toughness);
+    press("Save");
+    assert(tracker.active.base_power == 1 && tracker.active.base_toughness == 1);
+
+    press_side(180);
+    change_font_over_current_page(MTG_FONT_CRIMSON_PRO);
+    assert_current_family(label_on(reset_screen, "Reset tracker?"));
+    assert_footer_button("Reset");
+    press("Cancel");
+    assert(tracker.active.used && tracker.active.base_power == 1);
+
+    // The tray lettering is part of the artwork. Every pixel should survive
+    // a font save, even when the selected face changes under Settings.
+    swipe_to_dice(panel_point(STATS, 65, 50), "Coin");
+    step(300);
+    static uint16_t coin[MTG_SCREEN_SIZE * MTG_SCREEN_SIZE];
+    memcpy(coin, framebuffer, sizeof(coin));
+    change_font_over_current_page(MTG_FONT_DEFAULT);
+    lv_refr_now(display);
+    assert_dice("Coin");
+    assert(!memcmp(coin, framebuffer, sizeof(coin)));
+    swipe(75, 240, 340, 240);
+    reset_tracker();
 }
 
 static void settings_matrix_slots(void)
@@ -128,6 +411,7 @@ static void settings_matrix_slots(void)
             press("Cancel");
             settings_matrix_navigation(mtg_theme_family_name(family), "Back");
             lv_obj_t *selected = button(mtg_theme_name(id));
+            assert_settings_row(selected);
             assert(lv_color_eq(lv_obj_get_style_bg_color(selected, 0), mtg_palette().accent));
             press("Back");
             mtg_theme_group_t group = mtg_theme_family_group(family);
@@ -331,16 +615,16 @@ static lv_obj_t *settings_matrix_origin(settings_origin_t origin)
     case SETTINGS_FROM_BASE_EDIT:
         press_edit(STATS); tap(200, 140); return label_on(play_screen, "1/1");
     case SETTINGS_FROM_ADD_NUMBER:
-        press_edit(ABILITIES); select_suggestion("Absorb"); press("+"); return label_on(play_screen, "2");
+        press_edit(ABILITIES); select_suggestion("Absorb"); tap(240, 140); return label_on(play_screen, "2");
     case SETTINGS_FROM_OPTIONAL_NUMBER:
         press_edit(QUANTITY); select_suggestion("Rabbit"); press_edit(ABILITIES);
-        select_suggestion("Vanishing"); press("+"); assert(button("No number")); return label_on(play_screen, "2");
+        select_suggestion("Vanishing"); tap(240, 140); assert(button("No number")); return label_on(play_screen, "2");
     case SETTINGS_FROM_MARKER:
         press_edit(QUANTITY); select_suggestion("Rabbit"); press_edit(ABILITIES);
-        select_suggestion("Flying"); press("Flying"); return button("Add one");
+        select_suggestion("Flying"); press("Flying"); tap(240, 140); return label_on(play_screen, "2");
     case SETTINGS_FROM_EDIT_NUMBER:
         press_edit(ABILITIES); select_suggestion("Absorb"); press("Add"); press("Absorb 1");
-        press("Edit number"); press("+"); return label_on(play_screen, "2");
+        tap(240, 140); return label_on(play_screen, "2");
     case SETTINGS_FROM_RESET: press_side(180); return button("Reset");
     case SETTINGS_FROM_COIN:
     case SETTINGS_FROM_D4:
@@ -443,6 +727,9 @@ static void settings_matrix_origins(void)
 static void test_settings_matrix(void)
 {
     assert_fresh();
+    settings_matrix_scroll();
+    settings_matrix_fonts();
+    settings_matrix_font_returns();
     settings_matrix_immediate_footer();
     settings_matrix_reset_drag();
     settings_matrix_slots();

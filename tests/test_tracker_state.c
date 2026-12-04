@@ -99,7 +99,7 @@ static void test_markers(void)
     assert(tracker_add_marker(record, "Deathtouch", MARK_COUNTER));
     assert(tracker_find_marker(record, "Deathtouch", MARK_COUNTER) == 1);
     assert(tracker_add_marker(record, record->markers[0].name, MARK_COUNTER));
-    assert(record->used == 2 && record->markers[1].amount == 2 && record->markers[0].amount == 1);
+    assert(record->used == 2 && record->markers[1].amount == 2 && record->markers[0].amount == 2);
     tracker_remove_marker(record, 0);
     assert(tracker_find_marker(record, "Deathtouch", MARK_COUNTER) == 0);
     assert(tracker_find_marker(record, "Deathtouch", MARK_ABILITY) < 0);
@@ -117,6 +117,41 @@ static void test_markers(void)
     // A full marker list cannot interfere with direct P/T adjustments.
     assert(tracker_shift_stats(record, 1, 1) && record->power_modifier == 1 && record->toughness_modifier == 1);
     assert(tracker_valid(record));
+}
+
+static void test_marker_values(void)
+{
+    tracker_record_t r = {0};
+    assert(!tracker_set_marker_value(&r, 0, 1) && !tracker_marker_value(&r, 0));
+    assert(tracker_add_counters(&r, "Flying", UINT16_MAX));
+    assert(tracker_add_numbered_ability(&r, "Flying", 7));
+    assert(tracker_add_marker(&r, "Flying", MARK_ABILITY));
+    // A legacy counter plus an ability can exceed the storage width of one slot.
+    assert(tracker_marker_value(&r, 0) == UINT16_MAX + 1u);
+    assert(tracker_marker_value(&r, 2) == UINT16_MAX + 1u);
+    assert(tracker_set_marker_value(&r, 0, UINT16_MAX + 1u));
+    assert(!tracker_set_marker_value(&r, 0, UINT32_MAX));
+    assert(tracker_marker_value(&r, 0) == UINT16_MAX + 1u);
+    assert(tracker_set_marker_value(&r, 2, 3) && r.markers[0].amount == 2);
+    assert(tracker_set_marker_value(&r, 2, 9) && r.markers[0].amount == 8);
+    assert(tracker_marker_value(&r, 1) == 7 && r.markers[2].amount == 1);
+    assert(tracker_set_marker_value(&r, 0, 1));
+    assert(r.used == 2 && r.markers[1].kind == MARK_ABILITY && r.markers[1].amount == 1);
+    assert(tracker_add_counters(&r, "Flying", 2));
+    assert(tracker_set_marker_value(&r, 2, 0));
+    assert(r.used == 1 && r.markers[0].kind == MARK_NUMBERED_ABILITY && r.markers[0].amount == 7);
+
+    assert(tracker_add_marker(&r, "Ward", MARK_ABILITY));
+    while (r.used < TRACKER_MARKERS) assert(tracker_add_numbered_ability(&r, "Absorb", 1));
+    assert(tracker_set_marker_value(&r, 1, UINT16_MAX) && tracker_valid(&r));
+    assert(r.markers[1].kind == MARK_ABILITY && tracker_marker_value(&r, 1) == UINT16_MAX);
+    assert(!tracker_add_marker(&r, "Ward", MARK_ABILITY));
+    assert(!tracker_set_marker_value(&r, 1, UINT16_MAX + 1u));
+    assert(tracker_set_marker_value(&r, 1, 5) && tracker_marker_value(&r, 1) == 5);
+    assert(tracker_set_marker_value(&r, 1, 0) && r.used == TRACKER_MARKERS - 1 && tracker_valid(&r));
+    assert(tracker_add_marker(&r, "Ward", MARK_ABILITY));
+    r.markers[r.used - 1].amount = 0;
+    assert(!tracker_valid(&r));
 }
 
 static void test_invalid_entries(void)
@@ -165,18 +200,20 @@ static void test_numbered_abilities(void)
     assert(tracker_add_numbered_ability(record, "Absorb", 1));
     assert(record->used == 4 && record->markers[0].kind == MARK_ABILITY);
     assert(record->markers[1].kind == MARK_NUMBERED_ABILITY && record->markers[1].amount == 2);
-    assert(!tracker_set_ability_number(record, 0, 0));
-    assert(!tracker_set_ability_number(record, record->used, 0));
-    assert(tracker_set_ability_number(record, 3, 0));
-    assert(record->markers[0].amount == 1 && record->markers[2].amount == 1 && record->markers[3].amount == 0);
+    assert(!tracker_set_marker_value(record, record->used, 0));
+    assert(!tracker_set_marker_value(record, 3, UINT16_MAX + 1u));
+    assert(tracker_set_marker_value(record, 3, 0));
+    assert(record->used == 3 && record->markers[0].amount == 1 && record->markers[2].amount == 1);
+    // Previously saved zero parameters remain readable and can be removed.
+    assert(tracker_add_numbered_ability(record, "Absorb", 0));
     assert(tracker_confirm_name(record, "Rabbit", TRACK_CREATURE) && tracker_valid(record));
-    tracker_remove_marker(record, 2);
-    assert(record->used == 3 && record->markers[1].amount == 2 && record->markers[2].amount == 0);
+    assert(tracker_set_marker_value(record, 3, 0));
+    assert(record->used == 3 && record->markers[1].amount == 2 && record->markers[2].amount == 1);
 
     for (unsigned i = record->used; i < TRACKER_MARKERS; ++i)
         assert(tracker_add_numbered_ability(record, "Absorb", UINT16_MAX));
     assert(!tracker_add_numbered_ability(record, "Absorb", 1));
-    assert(tracker_set_ability_number(record, 2, UINT16_MAX));
+    assert(tracker_set_marker_value(record, 2, UINT16_MAX));
     assert(record->markers[2].amount == UINT16_MAX && tracker_valid(record));
 }
 
@@ -224,6 +261,7 @@ int main(void)
     test_noncreature();
     test_numeric_bounds();
     test_markers();
+    test_marker_values();
     test_numbered_abilities();
     test_invalid_entries();
     test_button();

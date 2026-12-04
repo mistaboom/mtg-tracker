@@ -133,6 +133,7 @@ static void two_claims(void)
     assert(tracker_add_marker(card(0), "Flying", MARK_ABILITY));
     assert(tracker_add_marker(card(0), "Flying", MARK_COUNTER));
     assert(tracker_add_marker(card(0), "Ward", MARK_ABILITY));
+    assert(tracker_set_marker_value(card(0), tracker_find_marker(card(0), "Ward", MARK_ABILITY), 3));
     assert(tracker_set_base_stats(card(0), 2, 4));
     assert(tracker_shift_stats(card(0), 3, 1));
     assert(transfer_edit(tx(0), true));
@@ -168,7 +169,7 @@ static void two_claims(void)
     finished(2);
     assert(phase(1) == TRANSFER_DECLINED && !offer(1));
     for (unsigned i = 0; i < 3; ++i) sim_boot(&node[i]);
-    assert(card(0)->used == 1 && copies(0, "Ward", MARK_ABILITY) == 1);
+    assert(card(0)->used == 1 && copies(0, "Ward", MARK_ABILITY) == 3);
     assert(card(0)->base_power == 2 && card(0)->base_toughness == 4);
     assert(card(0)->power_modifier == 2 && card(0)->toughness_modifier == 0);
     assert(!card(1)->used && !card(1)->power_modifier && !card(1)->toughness_modifier);

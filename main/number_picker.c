@@ -9,9 +9,8 @@ typedef struct {
     int32_t minimum, maximum, value;
     number_picker_result_cb_t on_result;
     void *context;
-    mtg_label_box_t number;
-    lv_obj_t *decrease, *increase;
-    bool hold_pending, held, resumed_this_scan;
+    number_editor_t editor;
+    mtg_label_box_t hint;
 } number_picker_t;
 
 static number_picker_t *event_picker(lv_event_t *event)
@@ -24,10 +23,10 @@ static void refresh(number_picker_t *picker)
 {
     char text[sizeof("-2147483648")];
     snprintf(text, sizeof(text), "%" PRId32, picker->value);
-    mtg_label_box_set_text(&picker->number, text);
-    if (!picker->decrease) return;
-    lv_obj_set_state(picker->decrease, LV_STATE_DISABLED, picker->value == picker->minimum);
-    lv_obj_set_state(picker->increase, LV_STATE_DISABLED, picker->value == picker->maximum);
+    mtg_label_box_set_text(&picker->editor.number, text);
+    if (picker->hint.label)
+        mtg_label_box_set_text(&picker->hint, !picker->value ? "Save to remove" :
+                               picker->value == picker->maximum ? "Limit reached" : "");
 }
 
 static void adjust(number_picker_t *picker, int step)
@@ -44,46 +43,6 @@ static void adjust_surface(lv_obj_t *surface, int step)
     adjust(lv_obj_get_user_data(lv_obj_get_parent(surface)), step);
 }
 
-static void step_event(lv_event_t *event)
-{
-    lv_event_code_t code = lv_event_get_code(event);
-    if (code != LV_EVENT_PRESSED && code != LV_EVENT_PRESSING && code != LV_EVENT_CLICKED &&
-        code != LV_EVENT_LONG_PRESSED && code != LV_EVENT_LONG_PRESSED_REPEAT) return;
-    number_picker_t *picker = event_picker(event);
-    int step = (intptr_t)lv_event_get_user_data(event);
-    if (code == LV_EVENT_PRESSED) {
-        picker->held = picker->hold_pending = picker->resumed_this_scan = false;
-        return;
-    }
-    if (code == LV_EVENT_CLICKED) {
-        if (picker->held) return;
-    } else {
-        if (code == LV_EVENT_PRESSING) {
-            picker->resumed_this_scan = false;
-            if (!picker->hold_pending) return;
-        } else if (picker->resumed_this_scan) {
-            return; // This pointer scan already fulfilled the overdue step.
-        }
-        // LVGL may report the hold threshold while the touch driver is
-        // bridging a bad packet. A subsequent fresh down can apply it once.
-        picker->hold_pending = !play_gesture_sample_confirmed(lv_event_get_indev(event));
-        if (picker->hold_pending) return;
-        picker->held = true;
-        picker->resumed_this_scan = code == LV_EVENT_PRESSING;
-        step *= 10;
-    }
-    adjust(picker, step);
-}
-
-static lv_obj_t *step_button(lv_obj_t *page, const char *label, int step, int x, int y, int width)
-{
-    lv_obj_t *button = mtg_action(page, label, x, y, width, MTG_MIN_TOUCH, MTG_ACTION_PLAIN, NULL, 0);
-    // A short release adjusts by one. Holding applies tens and repeats until release.
-    lv_obj_add_event_cb(button, step_event, LV_EVENT_ALL, (void *)(intptr_t)step);
-    mtg_button_disable(button); // Install the theme's disabled state before refresh.
-    return button;
-}
-
 static void finish(lv_event_t *event)
 {
     number_picker_t *picker = event_picker(event);
@@ -91,70 +50,64 @@ static void finish(lv_event_t *event)
     picker->on_result(result, picker->value, picker->context);
 }
 
-// The base P/T pair and a single transfer amount use the same fitted title,
-// adjustment surface and paired footer. Other pickers use explicit step buttons.
+// All numeric editors use the same upper/lower adjustment surface.
 static lv_obj_t *editor_layout(lv_obj_t *page, const char *title, const char *confirm_label,
-                               const char *alternate_label, lv_event_cb_t done,
-                               mtg_label_box_t *number, number_picker_t *steps)
+                               const char *alternate_label, lv_event_cb_t done, number_editor_t *editor)
 {
     int width = lv_obj_get_content_width(page);
-    int height = lv_obj_get_content_height(page);
-    int margin = LV_MIN(width / 12, MTG_SPACE_LG);
+    int margin = mtg_action_inset(width);
     int inner_width = width - 2 * margin;
-    int button_width = (inner_width - MTG_SPACE_SM) / 2;
-    int right = width - margin - button_width;
-    int row_step = MTG_MIN_TOUCH + MTG_SPACE_SM;
-    int footer_y = mtg_footer_y(height, MTG_MIN_TOUCH);
-    int alternate_y = footer_y - row_step;
-    int adjust_y = (alternate_label ? alternate_y : footer_y) - (steps ? row_step : 0);
-    int title_height = MTG_FONT_HEADING->line_height;
-    int top = MTG_SPACE_MD + (steps ? MTG_MIN_TOUCH : title_height);
-    int value_height = adjust_y - top - (steps ? MTG_SPACE_XS : 0);
-    int minimum_height = steps ? MTG_FONT_BODY->line_height : 2 * MTG_MIN_TOUCH;
-    if (button_width < MTG_MIN_TOUCH || value_height < minimum_height) return NULL;
+    int footer = mtg_footer_y(lv_obj_get_content_height(page), MTG_MIN_TOUCH);
+    int bottom = alternate_label ? footer - MTG_MIN_TOUCH - MTG_SPACE_SM : footer;
+    int height = bottom - MTG_PAGE_TITLE_BOTTOM;
+    if (inner_width < 2 * MTG_MIN_TOUCH + MTG_SPACE_SM || height < 2 * MTG_MIN_TOUCH) return NULL;
 
-    mtg_label_box_t heading = mtg_label_box(page, margin, MTG_SPACE_MD, inner_width, title_height, 0);
-    mtg_label_box_style(&heading, MTG_SECTION_TITLE, true);
-    mtg_label_box_set_text(&heading, title);
-    lv_obj_t *surface = page;
-    if (steps) {
-        steps->decrease = step_button(page, "-", -1, margin, adjust_y, button_width);
-        steps->increase = step_button(page, "+",  1, right, adjust_y, button_width);
-    } else {
-        surface = lv_obj_create(page);
-        if (!surface) return NULL;
-        lv_obj_remove_style_all(surface);
-        lv_obj_set_pos(surface, 0, top);
-        lv_obj_set_size(surface, width, value_height);
-        top = 0;
-    }
-    *number = mtg_label_box(surface, margin, top, inner_width, value_height, 0);
-    mtg_label_box_style(number, MTG_SECTION_NUMBER, true);
+    editor->title = mtg_page_caption(page, MTG_SPACE_MD, MTG_MIN_TOUCH, MTG_SECTION_TITLE, title);
+    lv_obj_t *surface = lv_obj_create(page);
+    if (!surface) return NULL;
+    lv_obj_remove_style_all(surface);
+    lv_obj_set_pos(surface, 0, MTG_PAGE_TITLE_BOTTOM);
+    lv_obj_set_size(surface, width, height);
+    editor->number = mtg_label_box(surface, margin, 0, inner_width, height, 0);
+    mtg_label_box_style(&editor->number, MTG_SECTION_NUMBER, true);
 
     if (alternate_label)
-        mtg_action(page, alternate_label, margin, alternate_y, inner_width, MTG_MIN_TOUCH,
-                   MTG_ACTION_PLAIN, done, NUMBER_PICKER_ALTERNATE);
-    lv_obj_t *cancel = mtg_action(page, "Cancel", margin, footer_y, button_width, MTG_MIN_TOUCH,
-                                  MTG_ACTION_PLAIN, done, NUMBER_PICKER_CANCEL);
-    lv_obj_t *accept = mtg_action(page, confirm_label, right, footer_y, button_width, MTG_MIN_TOUCH,
-                                  MTG_ACTION_PRIMARY, done, NUMBER_PICKER_CONFIRM);
-    mtg_guard_action_pair(cancel, accept);
+        mtg_row_action(page, alternate_label, bottom, MTG_SLOT_FULL,
+                       MTG_ACTION_PLAIN, done, NUMBER_PICKER_ALTERNATE);
+    mtg_footer_action(page, "Cancel", MTG_SLOT_LEFT, MTG_ACTION_PLAIN, done, NUMBER_PICKER_CANCEL);
+    mtg_footer_action(page, confirm_label, MTG_SLOT_RIGHT, MTG_ACTION_PRIMARY, done, NUMBER_PICKER_CONFIRM);
     return surface;
 }
 
 lv_obj_t *number_editor_create(lv_obj_t *parent, const char *title, const char *confirm_label,
-                               lv_event_cb_t done, mtg_label_box_t *number)
+                               lv_event_cb_t done, number_editor_t *editor)
 {
-    return editor_layout(parent, title, confirm_label, NULL, done, number, NULL);
+    return editor_layout(parent, title, confirm_label, NULL, done, editor);
 }
 
-void number_picker_set_maximum(lv_obj_t *parent, int32_t maximum)
+void number_editor_refit(const number_editor_t *editor)
+{
+    mtg_label_box_refit(&editor->title);
+    mtg_label_box_refit(&editor->number);
+    mtg_refit_actions(lv_obj_get_parent(editor->title.label));
+}
+
+void number_picker_refit(lv_obj_t *parent)
+{
+    number_picker_t *picker = lv_obj_get_user_data(lv_obj_get_child(parent, 0));
+    number_editor_refit(&picker->editor);
+    if (picker->hint.label)
+        mtg_label_box_refit(&picker->hint);
+}
+
+void number_picker_update(lv_obj_t *parent, int32_t maximum, int32_t delta)
 {
     lv_obj_t *page = lv_obj_get_child(parent, 0);
     number_picker_t *picker = page ? lv_obj_get_user_data(page) : NULL;
-    if (!picker || maximum < picker->minimum || maximum == picker->maximum) return;
+    if (!picker || maximum < picker->minimum || (maximum == picker->maximum && !delta)) return;
     picker->maximum = maximum;
-    picker->value = LV_MIN(picker->value, maximum);
+    int64_t next = (int64_t)picker->value + delta;
+    picker->value = (int32_t)LV_CLAMP(picker->minimum, next, maximum);
     refresh(picker);
 }
 
@@ -182,11 +135,20 @@ bool number_picker_open(lv_obj_t *parent, const number_picker_config_t *config)
     lv_obj_update_layout(page);
 
     lv_obj_t *surface = editor_layout(page, config->title, config->confirm_label,
-                                      config->alternate_label, finish, &picker->number,
-                                      config->tap_adjust ? NULL : picker);
-    if (!surface || (config->tap_adjust && !play_gesture_attach_count_editor(surface, adjust_surface))) {
+                                      config->alternate_label, finish, &picker->editor);
+    if (!surface || !play_gesture_attach_count_editor(surface, adjust_surface)) {
         lv_obj_delete(page);
         return false;
+    }
+    if (config->remove_at_zero) {
+        // The hint is inside the lower tap target. Reserve equal space above
+        // the value so its center always marks the split between + and -.
+        int height = picker->editor.number.height;
+        int inset = LV_MIN(MTG_SPACE_LG, height / 4);
+        picker->editor.number.top += inset;
+        picker->editor.number.height -= 2 * inset;
+        lv_obj_update_layout(page);
+        picker->hint = mtg_page_caption(surface, height - inset, inset, MTG_CAPTION, "");
     }
     refresh(picker);
 

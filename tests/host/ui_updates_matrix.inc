@@ -26,7 +26,17 @@ static void test_updates_matrix(void)
     step(120);
     finger_up();
     assert(!update.choices && device_settings_get().brightness != 71);
-    assert_label_shown(lv_layer_top(), "Firmware 4294967295 ready", true);
+    assert_label_shown(lv_layer_top(), "Firmware ready", true);
+    assert_label_shown(lv_layer_top(), "Version 4294967295", true);
+    assert(lv_obj_get_style_text_font(label_on(lv_layer_top(), "Version 4294967295"), 0) == MTG_FONT_BODY);
+    lv_obj_t *later = offer_button("Next power-on"), *now = offer_button("Restart now");
+    lv_obj_t *warning = label_on(lv_layer_top(),
+        "Restarting may clear\nyour unsaved game.\nTo keep playing, choose\nNext power-on.");
+    assert(warning && lv_obj_get_style_text_font(warning, 0) == MTG_FONT_BODY);
+    assert(lv_obj_get_y(warning) + lv_obj_get_height(warning) < lv_obj_get_y(now));
+    assert_footer_edges(later, later);
+    assert(lv_obj_get_x(now) == lv_obj_get_x(later) && lv_obj_get_width(now) == lv_obj_get_width(later));
+    assert(lv_obj_get_y(later) - lv_obj_get_y(now) - lv_obj_get_height(now) == MTG_SPACE_SM);
     screenshot_pixels("firmware-ready.ppm", framebuffer);
 
     // A new transfer cancels a held restart. On dismissal the unanswered

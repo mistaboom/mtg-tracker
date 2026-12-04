@@ -15,12 +15,13 @@ typedef enum { SECTION_QUANTITY, SECTION_ABILITIES, SECTION_STATS, SECTION_COUNT
 static tracker_state_t *state;
 static lv_obj_t *screen;
 static tracker_section_t focused;
-static bool editing;
+static enum { PLAY_VIEW, SEARCH_VIEW, BASE_VIEW, NUMBER_VIEW, ERROR_VIEW } view_kind;
+static mtg_label_box_t error_message;
 static lv_obj_t *marker_list;
 static mtg_titled_value_t quantity_boxes;
 static struct {
     int32_t power, toughness;
-    mtg_label_box_t pair;
+    number_editor_t editor;
 } base_editor;
 enum { STAT_BASE, STAT_COUNTERS, STAT_TOTAL, STAT_ROWS };
 static mtg_label_box_t stat_rows[STAT_ROWS];
@@ -40,14 +41,12 @@ static bool persist(bool new_object)
     if (device_tracker_save(new_object)) return true;
     play_gesture_cancel();
     lv_obj_clean(screen);
-    int width = lv_obj_get_content_width(screen), height = lv_obj_get_content_height(screen);
     transfer_t *t = device_transfers();
     const char *message = !t || t->uncertain ? "Storage uncertain. Restart to check."
                                              : "Could not save this change";
-    mtg_title(screen, message, MTG_FONT_BODY, MTG_SPACE_LG,
-              height / 2, width - 2 * MTG_SPACE_LG);
-    mtg_action(screen, "Back", MTG_SPACE_LG, mtg_footer_y(height, MTG_MIN_TOUCH),
-               width - 2 * MTG_SPACE_LG, MTG_MIN_TOUCH, MTG_ACTION_PLAIN, dismiss_save_error, 0);
+    view_kind = ERROR_VIEW;
+    error_message = mtg_dialog_message(screen, message);
+    mtg_footer_action(screen, "Back", MTG_SLOT_FULL, MTG_ACTION_PLAIN, dismiss_save_error, 0);
     return false;
 }
 
@@ -135,7 +134,7 @@ static void refresh_base_editor(void)
 {
     char text[32];
     snprintf(text, sizeof(text), "%" PRId32 "/%" PRId32, base_editor.power, base_editor.toughness);
-    mtg_label_box_set_text(&base_editor.pair, text);
+    mtg_label_box_set_text(&base_editor.editor.number, text);
 }
 
 static void adjust(play_gesture_action_t action, int delta)
@@ -147,7 +146,7 @@ static void adjust(play_gesture_action_t action, int delta)
     } else {
         int power = action == PLAY_ADJUST_TOUGHNESS ? 0 : delta;
         int toughness = action == PLAY_ADJUST_POWER ? 0 : delta;
-        if (base_editor.pair.label) {
+        if (view_kind == BASE_VIEW) {
             if (tracker_shift_pair(&base_editor.power, &base_editor.toughness, power, toughness))
                 refresh_base_editor();
         } else if (tracker_shift_stats(&state->active, power, toughness) && persist(false)) {
@@ -160,6 +159,7 @@ static const char marker_limit[] = "Marker limit reached";
 
 static void finish_ability_number(number_picker_result_t result, int32_t value, void *context)
 {
+    view_kind = SEARCH_VIEW;
     if (result == NUMBER_PICKER_CANCEL) {
         keyboard_draw();
         return;
@@ -177,11 +177,13 @@ static const char *apply_entry(const vocabulary_t *entry, unsigned action)
     const char *name = entry->name;
     if (action == VOC_ABILITY && (entry->actions & VOC_ABILITY_NUMBER)) {
         number_picker_config_t picker = {
-            .title = name, .confirm_label = "Add", .minimum = 0, .maximum = UINT16_MAX, .initial = 1,
+            .title = name, .confirm_label = "Add", .minimum = 1, .maximum = UINT16_MAX, .initial = 1,
             .alternate_label = entry->actions & VOC_ABILITY_OPTIONAL_NUMBER ? "No number" : NULL,
             .on_result = finish_ability_number, .context = (void *)entry
         };
-        return number_picker_open(screen, &picker) ? NULL : "Unable to open number picker";
+        if (!number_picker_open(screen, &picker)) return "Unable to open number picker";
+        view_kind = NUMBER_VIEW;
+        return NULL;
     }
     switch (action) {
     case VOC_CREATURE:
@@ -211,14 +213,17 @@ static void search(lv_event_t *event)
     bool naming = focused == SECTION_QUANTITY;
     keyboard_pool_t pool = naming ? keyboard_names() : keyboard_abilities(state->active.mode == TRACK_CREATURE);
     play_gesture_cancel();
-    editing = true;
+    view_kind = SEARCH_VIEW;
     keyboard_open(screen, naming ? "Choose name" : "Add ability", pool, apply_entry, play);
 }
 
 static void finish_base_edit(lv_event_t *event)
 {
-    if ((uintptr_t)lv_event_get_user_data(event) == NUMBER_PICKER_CONFIRM)
-        tracker_set_base_stats(&state->active, base_editor.power, base_editor.toughness);
+    if ((uintptr_t)lv_event_get_user_data(event) != NUMBER_PICKER_CONFIRM) {
+        play();
+        return;
+    }
+    tracker_set_base_stats(&state->active, base_editor.power, base_editor.toughness);
     finish_edit();
 }
 
@@ -226,14 +231,14 @@ static void edit_base_stats(lv_event_t *event)
 {
     (void)event;
     play_gesture_cancel();
-    editing = true;
+    view_kind = BASE_VIEW;
     board_diagnostics_page(DIAG_BASE);
     focused = SECTION_STATS;
     base_editor.power = state->active.base_power;
     base_editor.toughness = state->active.base_toughness;
     lv_obj_clean(screen);
 
-    lv_obj_t *body = number_editor_create(screen, "Base power", "Save", finish_base_edit, &base_editor.pair);
+    lv_obj_t *body = number_editor_create(screen, "Base power / toughness", "Save", finish_base_edit, &base_editor.editor);
     if (!body) {
         play();
         return;
@@ -244,16 +249,39 @@ static void edit_base_stats(lv_event_t *event)
     lv_obj_update_layout(screen);
 }
 
+static struct {
+    lv_obj_t *page;
+    unsigned index;
+    int32_t saved;
+} marker_editor;
+
+static void finish_marker(number_picker_result_t result, int32_t value, void *context)
+{
+    (void)context;
+    if (result == NUMBER_PICKER_CANCEL) {
+        play();
+        return;
+    }
+    if (tracker_set_marker_value(&state->active, marker_editor.index, value)) finish_edit();
+}
+
 static void choose_marker(lv_event_t *event)
 {
     unsigned index = (uintptr_t)lv_event_get_user_data(event);
     const tracker_record_t *r = &state->active;
     if (index >= r->used) return;
-    unsigned actions = keyboard_actions_for_name(keyboard_abilities(r->mode == TRACK_CREATURE),
-                                                r->markers[index].name);
-    lv_obj_clean(screen);
-    editing = true;
-    play_keyword_menu(screen, state, index, (actions & VOC_COUNTER) != 0, finish_edit);
+    int32_t value = tracker_marker_value(r, index);
+    number_picker_config_t picker = {
+        .title = r->markers[index].name, .confirm_label = "Save", .remove_at_zero = true,
+        .minimum = 0, .maximum = LV_MAX(UINT16_MAX, value), .initial = value, .on_result = finish_marker
+    };
+    if (!number_picker_open(screen, &picker)) return;
+    view_kind = NUMBER_VIEW;
+    marker_editor.index = index;
+    marker_editor.saved = value;
+    marker_editor.page = lv_obj_get_child(screen, 0);
+    lv_obj_null_on_delete(&marker_editor.page);
+    board_diagnostics_page(DIAG_MARKER);
 }
 
 static void expand_section(lv_event_t *event)
@@ -321,8 +349,7 @@ static void play(void)
 // leave the current gesture and diagnostic page alone.
 void tracker_ui_refresh(void)
 {
-    editing = false;
-    base_editor.pair.label = NULL;
+    view_kind = PLAY_VIEW;
     bool creature_sections = tracker_has_creature_sections(&state->active);
     const section_item_t sections[SECTION_COUNT] = {
         [SECTION_QUANTITY] = {true, draw_quantity},
@@ -333,17 +360,43 @@ void tracker_ui_refresh(void)
     section_stack_draw(screen, sections, SECTION_COUNT, focused, expand_section);
 }
 
+static void refresh_play_in_place(void)
+{
+    int y = marker_list ? lv_obj_get_scroll_y(marker_list) : 0;
+    tracker_ui_refresh();
+    if (marker_list) lv_obj_scroll_to_y(marker_list, y, LV_ANIM_OFF);
+}
+
 // A credit can arrive while a keyboard, number picker or base edit is open.
 // Those editors apply their draft to the live record when the player finishes.
 void tracker_ui_balance_changed(void)
 {
-    if (editing) {
-        play_keyword_refresh(screen);
+    if (view_kind != PLAY_VIEW) {
+        // Incoming credits only append or increase markers. Carry the change
+        // into the open draft exactly once, even behind Settings or Receive.
+        if (marker_editor.page) {
+            int32_t value = tracker_marker_value(&state->active, marker_editor.index);
+            number_picker_update(screen, LV_MAX(UINT16_MAX, value), value - marker_editor.saved);
+            marker_editor.saved = value;
+        }
         return;
     }
-    int y = marker_list ? lv_obj_get_scroll_y(marker_list) : 0;
-    tracker_ui_refresh();
-    if (marker_list) lv_obj_scroll_to_y(marker_list, y, LV_ANIM_OFF);
+    refresh_play_in_place();
+}
+
+void tracker_ui_refit(void)
+{
+    // Settings can cover any editor. Preserve its draft and navigation state.
+    switch (view_kind) {
+    case PLAY_VIEW: refresh_play_in_place(); break;
+    case SEARCH_VIEW: keyboard_refit(); break;
+    case BASE_VIEW: number_editor_refit(&base_editor.editor); break;
+    case NUMBER_VIEW: number_picker_refit(screen); break;
+    case ERROR_VIEW:
+        mtg_label_box_refit(&error_message);
+        mtg_refit_actions(screen);
+        break;
+    }
 }
 
 void tracker_ui_reset(void)
