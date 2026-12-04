@@ -1,0 +1,49 @@
+// Each row defines one preset. Give new presets the next unused numeric ID;
+// existing IDs are stored in NVS and exchanged by group members. Never reuse
+// a retired ID. Rows appear in this order within each family.
+// Colors are 0xRRGGBB values or named swatches from theme_catalog.c.
+// MTG_PRESET(id, families, name, description, accent, title, surface tint, background)
+
+MTG_PRESET(1, IN(MONO) | IN(MANA_MONO), "Plains", "White", IVORY, IVORY, IVORY, IVORY_GROUND)
+MTG_PRESET(2, IN(MONO) | IN(MANA_MONO), "Island", "Blue", BLUE, BLUE, BLUE, BLUE_GROUND)
+MTG_PRESET(3, IN(MONO) | IN(MANA_MONO), "Swamp", "Black", ASH, ASH, ASH, ASH_GROUND)
+MTG_PRESET(4, IN(MONO) | IN(MANA_MONO), "Mountain", "Red", RED, RED, RED, RED_GROUND)
+MTG_PRESET(0, IN(MONO) | IN(MANA_MONO), "Forest", "Green", GREEN, GREEN, GREEN, GREEN_GROUND)
+
+MTG_PRESET(5, IN(MONO), "Colorless", "Silver", SILVER, SILVER, SILVER, SILVER_GROUND)
+MTG_PRESET(6, IN(MONO), "Amber", "Golden amber", GOLD, GOLD, GOLD, GOLD_GROUND)
+MTG_PRESET(7, IN(MONO), "Violet", "Soft violet", PURPLE, PURPLE, PURPLE, PURPLE_GROUND)
+
+MTG_PRESET(8, IN(GUILDS), "Azorius", "White / Blue", IVORY, BLUE, BLUE, BLUE_GROUND)
+MTG_PRESET(9, IN(GUILDS), "Dimir", "Blue / Black", BLUE, ASH, ASH, ASH_GROUND)
+MTG_PRESET(10, IN(GUILDS), "Rakdos", "Black / Red", RED, ASH, ASH, ASH_GROUND)
+MTG_PRESET(11, IN(GUILDS), "Gruul", "Red / Green", RED, GREEN, GREEN, GREEN_GROUND)
+MTG_PRESET(12, IN(GUILDS), "Selesnya", "Green / White", GREEN, IVORY, IVORY, IVORY_GROUND)
+MTG_PRESET(13, IN(GUILDS), "Orzhov", "White / Black", IVORY, ASH, ASH, ASH_GROUND)
+MTG_PRESET(14, IN(GUILDS), "Izzet", "Blue / Red", RED, BLUE, BLUE, BLUE_GROUND)
+MTG_PRESET(15, IN(GUILDS), "Golgari", "Black / Green", GREEN, ASH, ASH, ASH_GROUND)
+MTG_PRESET(16, IN(GUILDS), "Boros", "Red / White", RED, IVORY, IVORY, IVORY_GROUND)
+MTG_PRESET(17, IN(GUILDS), "Simic", "Green / Blue", GREEN, BLUE, BLUE, BLUE_GROUND)
+
+MTG_PRESET(18, IN(TRIOS), "Bant", "Green / White / Blue", GREEN, IVORY, BLUE, BLUE_GROUND)
+MTG_PRESET(19, IN(TRIOS), "Esper", "White / Blue / Black", IVORY, BLUE, ASH, ASH_GROUND)
+MTG_PRESET(20, IN(TRIOS), "Grixis", "Blue / Black / Red", RED, BLUE, ASH, ASH_GROUND)
+MTG_PRESET(21, IN(TRIOS), "Jund", "Black / Red / Green", RED, GREEN, ASH, ASH_GROUND)
+MTG_PRESET(22, IN(TRIOS), "Naya", "Red / Green / White", GREEN, RED, IVORY, IVORY_GROUND)
+MTG_PRESET(23, IN(TRIOS), "Abzan", "White / Black / Green", GREEN, IVORY, ASH, ASH_GROUND)
+MTG_PRESET(24, IN(TRIOS), "Jeskai", "Blue / Red / White", RED, BLUE, IVORY, IVORY_GROUND)
+MTG_PRESET(25, IN(TRIOS), "Sultai", "Black / Green / Blue", BLUE, ASH, GREEN, GREEN_GROUND)
+MTG_PRESET(26, IN(TRIOS), "Mardu", "Red / White / Black", RED, ASH, IVORY, IVORY_GROUND)
+MTG_PRESET(27, IN(TRIOS), "Temur", "Green / Blue / Red", GREEN, BLUE, RED, RED_GROUND)
+
+MTG_PRESET(28, IN(ANALOGOUS), "Lagoon", "Turquoise / Cyan", TURQUOISE, CYAN, CYAN, CYAN_GROUND)
+MTG_PRESET(29, IN(ANALOGOUS), "Afterglow", "Coral / Tangerine", RED, ORANGE, ORANGE, ORANGE_GROUND)
+MTG_PRESET(30, IN(ANALOGOUS), "Twilight", "Indigo / Violet", INDIGO, PURPLE, PURPLE, PURPLE_GROUND)
+
+MTG_PRESET(31, IN(SPLIT), "Kingfisher", "Blue / Lemon / Coral", BLUE, YELLOW, RED, RED_GROUND)
+MTG_PRESET(32, IN(SPLIT), "Orchid", "Violet / Lemon / Leaf", PURPLE, YELLOW, LEAF, LEAF_GROUND)
+MTG_PRESET(33, IN(SPLIT), "Emberglass", "Tangerine / Indigo / Aqua", ORANGE, INDIGO, AQUA, AQUA_GROUND)
+
+MTG_PRESET(34, IN(TRIADIC), "Carnival", "Coral / Leaf / Iris", RED, LEAF, IRIS, IRIS_GROUND)
+MTG_PRESET(35, IN(TRIADIC), "Citrus", "Tangerine / Mint / Violet", ORANGE, GREEN, PURPLE, PURPLE_GROUND)
+MTG_PRESET(36, IN(TRIADIC), "Prism", "Pink / Sky / Lime", PINK, BLUE, LIME, LIME_GROUND)

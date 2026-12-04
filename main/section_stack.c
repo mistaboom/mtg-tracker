@@ -1,0 +1,74 @@
+#include "section_stack.h"
+#include "play_gesture.h"
+#include "ui_theme.h"
+
+struct section_navigation {
+    lv_event_cb_t expand;
+    size_t previous, next;
+};
+
+static void bind_section_swipes(lv_obj_t *surface, const struct section_navigation *navigation)
+{
+    if (!navigation) return;
+    if (navigation->previous != SIZE_MAX)
+        play_gesture_on(surface, PLAY_INPUT_SWIPE_DOWN, navigation->expand, (intptr_t)navigation->previous);
+    if (navigation->next != SIZE_MAX)
+        play_gesture_on(surface, PLAY_INPUT_SWIPE_UP, navigation->expand, (intptr_t)navigation->next);
+}
+
+int section_edit_button(const section_view_t *view, lv_event_cb_t on_edit)
+{
+    lv_obj_update_layout(view->panel);
+    int size = MTG_MIN_TOUCH;
+    int y = (lv_obj_get_content_height(view->panel) - size) / 2;
+    int x = view->width - MTG_SPACE_SM - size;
+    lv_obj_t *button = mtg_edit_button_create(view->panel);
+    lv_obj_set_pos(button, x, y);
+    play_gesture_on(button, PLAY_INPUT_TAP, on_edit, (intptr_t)view->index);
+    bind_section_swipes(button, view->navigation);
+    return x - MTG_SPACE_SM;
+}
+
+void section_stack_draw(lv_obj_t *parent, const section_item_t *items, size_t count,
+                        size_t active, lv_event_cb_t expand)
+{
+    size_t visible = 0;
+    struct section_navigation navigation = {.expand = expand, .previous = SIZE_MAX, .next = SIZE_MAX};
+    for (size_t i = 0; i < count; ++i) {
+        if (!items[i].visible) continue;
+        if (active >= count || !items[active].visible) active = i;
+        if (i < active) navigation.previous = i;
+        if (i > active && navigation.next == SIZE_MAX) navigation.next = i;
+        ++visible;
+    }
+    if (!visible) return;
+    lv_obj_update_layout(parent);
+    int width = lv_obj_get_content_width(parent);
+    int height = lv_obj_get_content_height(parent);
+    int compact = visible == 1 ? 0 : (height - MTG_MIN_TOUCH) / (2 * (int)(visible - 1));
+    int expanded = height - compact * (int)(visible - 1);
+    int y = 0;
+    for (size_t i = 0; i < count; ++i) {
+        if (!items[i].visible) continue;
+        bool selected = i == active;
+        int h = selected ? expanded : compact;
+        lv_obj_t *panel = lv_obj_create(parent);
+        lv_obj_remove_style_all(panel);
+        lv_obj_set_scrollable(panel, false);
+        lv_obj_set_size(panel, width, h);
+        lv_obj_set_y(panel, y);
+        mtg_style_section(panel, selected, y != 0);
+        section_view_t view = {
+            .panel = panel, .width = width, .expanded = selected, .index = i,
+            .navigation = selected ? NULL : &navigation,
+            .top = y ? MTG_SPACE_XS : MTG_SPACE_MD,
+            .bottom = h - (y + h == height ? MTG_SPACE_MD : MTG_SPACE_XS)
+        };
+        if (!selected) {
+            play_gesture_on(panel, PLAY_INPUT_TAP, expand, (intptr_t)i);
+            bind_section_swipes(panel, view.navigation);
+        }
+        items[i].draw(&view);
+        y += h;
+    }
+}

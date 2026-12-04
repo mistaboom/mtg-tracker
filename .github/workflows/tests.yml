@@ -1,0 +1,41 @@
+name: Firmware tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ESP32-S3 build and host tests
+    # Always use a fresh hosted runner. No deployment environment, shared
+    # release cache, retained checkout credential or release artifacts.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install ESP-IDF 5.5.5 and pinned release dependencies
+        run: bash tools/ci_install_idf.sh
+      - name: Install Chromium for loopback installer checks
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-audit --no-fund playwright@1.62.1
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps chromium --only-shell
+      - name: Test release archives and publication without credentials
+        env:
+          TEST_PAGES_BROWSER: '1'
+          NODE_PATH: ${{ runner.temp }}/browser/node_modules
+        shell: bash
+        run: |
+          source "$RUNNER_TEMP/esp-idf/export.sh"
+          python -m unittest discover -s tests/host -p 'test_release_*.py'
+      - name: Build the unsigned target and run the host suite
+        shell: bash
+        run: |
+          source "$RUNNER_TEMP/esp-idf/export.sh"
+          python tools/release_build.py test "$RUNNER_TEMP/firmware-test"
+          tail -n 8 "$RUNNER_TEMP/firmware-test/evidence/ctest.log"

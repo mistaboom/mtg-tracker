@@ -1,0 +1,8 @@
+#pragma once
+#include "tracker_state.h"
+#include "lvgl.h"
+
+lv_obj_t *tracker_ui_create(tracker_state_t *state);
+void tracker_ui_reset(void);
+void tracker_ui_refresh(void);
+void tracker_ui_balance_changed(void);

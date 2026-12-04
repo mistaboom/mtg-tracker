@@ -1,0 +1,254 @@
+// Native touches exercise the real Settings UI and pairing engine. Association
+// and DHCP are injected by the board adapter. Never print drafts or Join codes.
+static void tap_private(char c)
+{
+    char key[] = {c, 0};
+    lv_obj_t *b = button(c == ' ' ? "Space" : key);
+    assert(b && private_touch);
+    lv_point_t p = center(b);
+    tap(p.x, p.y);
+}
+
+static void check_keys(bool seen[128])
+{
+    for (int c = ' '; c <= '~'; ++c) {
+        char text[] = {(char)c, 0};
+        lv_obj_t *b = button(c == ' ' ? "Space" : text);
+        if (!b) continue;
+        assert_inside_display(b);
+        lv_obj_t *label = lv_obj_get_child(b, 0);
+        lv_font_glyph_dsc_t glyph;
+        assert(lv_font_get_glyph_dsc(lv_obj_get_style_text_font(label, 0), &glyph, c, 0));
+        assert(!glyph.is_placeholder);
+        seen[c] = true;
+    }
+}
+
+static void wifi_keyboard(void)
+{
+    assert(private_touch && button("Connect"));
+    screenshot_pixels("wifi-keyboard.ppm", framebuffer);
+    bool seen[128] = {0};
+    check_keys(seen);
+    press("ABC");
+    check_keys(seen);
+    press("123");
+    check_keys(seen);
+    press("More");
+    check_keys(seen);
+    for (int i = ' '; i <= '~'; ++i) assert(seen[i]);
+    press("abc");
+    tap_private('x');
+    press("Connect");
+    assert(label_on(settings_screen, "Enter at least 8 characters"));
+    press("Cancel");
+    assert(!private_touch && !device_wifi_saved());
+}
+
+static void wifi_standalone(void)
+{
+    press_side(1150);
+    assert(!private_touch && label_on(button("Groups"), "Standalone"));
+    press("Wi-Fi");
+    press("Back");
+    press("Done");
+    assert_fresh();
+    press_side(1150);
+    press("Wi-Fi");
+    press("Find network");
+    assert(label_on(settings_screen, "Searching..."));
+    wifi_status_t *s = test_wifi_radio();
+    test_wifi_finish(NET_OFF);
+    step(120);
+    assert(label_on(settings_screen, "No supported networks found"));
+    press("Scan again");
+    s->count = 3;
+    s->aps[0] = (wifi_network_t){.ssid = "Table", .bssid = {2,0,0,1,2,3}, .channel = 1};
+    s->aps[1] = (wifi_network_t){.ssid = "Table", .bssid = {2,0,0,4,5,6}, .channel = 11};
+    s->aps[2] = (wifi_network_t){.ssid = "Lobby", .bssid = {2,0,0,7,8,9}, .channel = 6, .open = true};
+    test_wifi_finish(NET_OFF);
+    step(120);
+    const char *a = "Channel 1   010203   Password", *b = "Channel 11   040506   Password";
+    assert(button(a) && button(b) && button(a) != button(b));
+    screenshot_pixels("wifi-networks.ppm", framebuffer);
+    // A changed scan must not redirect a held press to a different AP.
+    lv_point_t hit = center(button(a));
+    finger_down(hit.x, hit.y);
+    wifi_network_t swap = s->aps[0];
+    s->aps[0] = s->aps[1];
+    s->aps[1] = swap;
+    ++s->generation;
+    step(120);
+    finger_up();
+    assert(button(b) && !private_touch);
+    press("Lobby");
+    assert(button("Connect") && !private_touch);
+    press("Cancel");
+    press("Find network");
+    test_wifi_finish(NET_OFF);
+    step(120);
+    press(b);
+    wifi_keyboard();
+    press("Find network");
+    test_wifi_finish(NET_OFF);
+    step(120);
+    press(b);
+    assert(label_on(settings_screen, "8-63 characters or 64 hex digits"));
+    tap_private('x');
+    tap_private('x');
+    press("Erase");
+    press("ABC");
+    tap_private('Q');
+    tap_private(' ');
+    press("123");
+    tap_private('7');
+    tap_private('#');
+    tap_private('"');
+    press("More");
+    tap_private('~');
+    tap_private('\\');
+    const char *draft = "xQ 7#\"~\\";
+    assert(!label_on(settings_screen, draft) && label_on(settings_screen, "8 characters entered"));
+    test_settings_write_error = ESP_FAIL;
+    press("Connect");
+    assert(private_touch && label_on(settings_screen, "Could not save network"));
+    test_settings_write_error = ESP_OK;
+    press("Connect");
+    step(120);
+    assert(!private_touch && test_wifi_matches(draft));
+    assert(device_wifi_saved()->channel == 11 && device_wifi_saved()->bssid[5] == 6);
+    assert(label_on(settings_screen, "Connecting..."));
+    test_wifi_finish(NET_BAD_PASSWORD);
+    step(120);
+    assert(label_on(settings_screen, "Check password"));
+    press("Change password");
+    assert(label_on(settings_screen, "8-63 characters or 64 hex digits"));
+    char hex[65];
+    memset(hex, 'a', 64);
+    hex[64] = 0;
+    for (unsigned i = 0; i < 63; ++i) tap_private(hex[i]);
+    tap_private('z');
+    press("Connect");
+    assert(private_touch && label_on(settings_screen, "64 characters must be hexadecimal"));
+    press("Erase");
+    tap_private('a');
+    press("Connect");
+    step(120);
+    assert(!private_touch && test_wifi_matches(hex));
+    test_wifi_finish(NET_ASSOCIATED);
+    step(120);
+    assert(label_on(settings_screen, "Connected, waiting for IP"));
+    test_wifi_finish(NET_ONLINE);
+    step(120);
+    assert(label_on(settings_screen, "IP 192.0.2.8   Channel 11"));
+    s->channel = 1;
+    ++s->generation;
+    step(120);
+    assert(label_on(settings_screen, "IP 192.0.2.8   Channel 1"));
+    assert(label_on(settings_screen, "MAC 02:88:AA:BB:CC:DD"));
+    screenshot_pixels("wifi-connected.ppm", framebuffer);
+    press("Turn off Wi-Fi");
+    reboot();
+    assert(!device_wifi_enabled());
+    press_side(1150);
+    press("Wi-Fi");
+    press("Resume Wi-Fi");
+    step(120);
+    assert(device_wifi_enabled() && test_wifi_matches(hex));
+    test_settings_backend_reset();
+    reboot();
+}
+
+static void wifi_member(bool approve_request)
+{
+    press_side(1150);
+    press("Groups");
+    press("Create");
+    press("Back");
+    ui_peer_t joiner = {0};
+    tracker_group_t *g = &joiner.group;
+    group_io_t io = {.ctx = g, .send = test_radio_broadcast, .store = ui_peer_store};
+    assert(group_init(g, 0x321abc, io, NULL, NULL, NULL, 0));
+    test_radio_connect(g);
+    group_discover(g, true);
+    step(3000);
+    assert(group_join(g, device_group()->saved.id));
+    test_pair_guest(g);
+    step(1200);
+    assert(label_on(button("Groups"), "Join request"));
+    press("Groups");
+    press("Join");
+    assert(button("Deny") && button("Enter code") && !g->saved.id);
+    if (!approve_request) {
+        press("Deny");
+        step(2000);
+        assert(!g->saved.id && device_pair_status()->state == PAIR_TRUSTED);
+    } else {
+        press("Enter code");
+        assert(private_touch && strlen(test_pair_code()) == 8);
+        for (unsigned i = 0; i < 8; ++i) tap_private(test_pair_code()[i]);
+        assert(!label_on(settings_screen, test_pair_code()));
+        // Expire this request during a press. Even a renewed request from
+        // the same device may not inherit the approval or the typed digits.
+        lv_point_t held = center(button("Approve"));
+        finger_down(held.x, held.y);
+        test_radio_disconnect();
+        step(5500);
+        test_radio_connect(g);
+        step(1200);
+        finger_up();
+        step(120);
+        assert(!private_touch && !g->saved.id && device_pair_status()->state == PAIR_REQUEST);
+        press("Join");
+        press("Enter code");
+        assert(label_on(settings_screen, "0 of 8 digits"));
+        for (unsigned i = 0; i < 8; ++i) tap_private(test_pair_code()[i]);
+        press("Approve");
+        step(6000);
+        assert(!private_touch && g->saved.id == device_group()->saved.id);
+    }
+    test_settings_backend_reset();
+    reboot();
+}
+
+static void wifi_transfer_priority(void)
+{
+    assert(device_group_create());
+    connect_transfer_peer(&peer, 0x123456);
+    assert(tracker_add_marker(&peer.model.active, "Stun", MARK_COUNTER));
+    assert(transfer_edit(&peer.tx, false));
+    advance_transfers(3000);
+    press_side(1150);
+    press("Wi-Fi");
+    press("Find network");
+    wifi_status_t *s = test_wifi_radio();
+    s->count = 1;
+    s->aps[0] = (wifi_network_t){.ssid = "Table", .bssid = {2,0,0,1,2,3}, .channel = 1};
+    test_wifi_finish(NET_OFF);
+    step(120);
+    press("Table");
+    tap_private('q');
+    lv_point_t key = center(button("w"));
+    finger_down(key.x, key.y);
+    assert(transfer_send(&peer.tx, &stun) == TX_OK);
+    advance_transfers(500);
+    finger_up();
+    assert_offer("From 000000123456", "Stun ×1");
+    tap_offer("Receive");
+    advance_transfers(3000);
+    assert_offer_closed(settings_screen);
+    assert(private_touch && label_on(settings_screen, "1 character entered"));
+    press("Cancel");
+    assert(!private_touch && !device_wifi_saved());
+    test_settings_backend_reset();
+}
+
+static void test_wifi_matrix(void)
+{
+    assert_fresh();
+    wifi_standalone();
+    wifi_member(false);
+    wifi_member(true);
+    wifi_transfer_priority();
+    puts("Wi-Fi discovery, private entry, connection states, Join decisions and Receive passed");
+}

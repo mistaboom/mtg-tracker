@@ -1,0 +1,5 @@
+// Only the native compatibility test builds this extended registry.
+// Reuse existing byte validation and output hooks. No board output is driven.
+#include "preferences.def"
+PREFERENCE(OPTIONAL, 0x110, "optional", 30, pref_brightness_valid, true,  false, set_brightness)
+PREFERENCE(PRIVATE,  0x220, "private",  40, pref_brightness_valid, false, false, set_brightness)

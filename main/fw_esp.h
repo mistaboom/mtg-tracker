@@ -1,0 +1,6 @@
+#pragma once
+#include "fw_install.h"
+
+// Arm a deadline before starting peripherals on a pending first boot.
+void fw_esp_watch_boot(void);
+bool fw_esp_start(fw_install_t *f, bool self_test_ok, bool safe);

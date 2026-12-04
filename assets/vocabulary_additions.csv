@@ -1,0 +1,57 @@
+name,role
+Art,COUNTER
+Chip,COUNTER
+City's Blessing,QUANTITY
+Commander damage,QUANTITY
+Commander tax,QUANTITY
+Curse,COUNTER
+Day,COUNTER
+Day,QUANTITY
+Deathtouch,COUNTER
+Decayed,COUNTER
+Deceit,COUNTER
+Defender,COUNTER
+Double strike,COUNTER
+Energy,QUANTITY
+Exalted,COUNTER
+Experience,QUANTITY
+First strike,COUNTER
+Flying,COUNTER
+Globe,COUNTER
+Goblin Warrior,CREATURE
+Gravy,COUNTER
+Haste,COUNTER
+Hexproof,COUNTER
+Hole,COUNTER
+Indestructible,COUNTER
+Initiative,QUANTITY
+Life,QUANTITY
+Lifelink,COUNTER
+Menace,COUNTER
+Milk,COUNTER
+Monarch,QUANTITY
+Night,QUANTITY
+Poison,QUANTITY
+Pop!,COUNTER
+Primeval,COUNTER
+Rad,QUANTITY
+Reach,COUNTER
+Rebuilding,COUNTER
+Recording,COUNTER
+Resonance,COUNTER
+Ring temptations,QUANTITY
+Scrap,QUANTITY
+Shadow,COUNTER
+Shoe,COUNTER
+Speed,QUANTITY
+Stall,COUNTER
+Storm count,QUANTITY
+Stroopwafel,COUNTER
+Style,COUNTER
+Third-degree-burn,COUNTER
+Ticket,QUANTITY
+Token,COUNTER
+Traffic,COUNTER
+Trample,COUNTER
+Transformation,COUNTER
+Vigilance,COUNTER

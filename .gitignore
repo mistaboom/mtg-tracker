@@ -1,0 +1,13 @@
+/build/
+/managed_components/
+/sdkconfig
+/sdkconfig.old
+
+# Offline signing material and private flash backups
+*.pem
+!main/fw_public.pem
+*.key
+*.p12
+*.pfx
+*.flash-backup.bin
+__pycache__/

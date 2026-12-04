@@ -1,0 +1,364 @@
+#include "tracker_ui.h"
+#include "board_diagnostics.h"
+#include "device_settings.h"
+#include "keyboard_ui.h"
+#include "number_picker.h"
+#include "play_gesture.h"
+#include "play_markers.h"
+#include "section_stack.h"
+#include "ui_theme.h"
+#include <inttypes.h>
+#include <stdio.h>
+
+typedef enum { SECTION_QUANTITY, SECTION_ABILITIES, SECTION_STATS, SECTION_COUNT } tracker_section_t;
+
+static tracker_state_t *state;
+static lv_obj_t *screen;
+static tracker_section_t focused;
+static bool editing;
+static lv_obj_t *marker_list;
+static mtg_titled_value_t quantity_boxes;
+static struct {
+    int32_t power, toughness;
+    mtg_label_box_t pair;
+} base_editor;
+enum { STAT_BASE, STAT_COUNTERS, STAT_TOTAL, STAT_ROWS };
+static mtg_label_box_t stat_rows[STAT_ROWS];
+
+static void play(void);
+
+static void dismiss_save_error(lv_event_t *event)
+{
+    (void)event;
+    play();
+}
+
+// Device storage restores the previous model on failure. Discard editors
+// referencing the attempted change, and tell the player to retry it.
+static bool persist(bool new_object)
+{
+    if (device_tracker_save(new_object)) return true;
+    play_gesture_cancel();
+    lv_obj_clean(screen);
+    int width = lv_obj_get_content_width(screen), height = lv_obj_get_content_height(screen);
+    transfer_t *t = device_transfers();
+    const char *message = !t || t->uncertain ? "Storage uncertain. Restart to check."
+                                             : "Could not save this change";
+    mtg_title(screen, message, MTG_FONT_BODY, MTG_SPACE_LG,
+              height / 2, width - 2 * MTG_SPACE_LG);
+    mtg_action(screen, "Back", MTG_SPACE_LG, mtg_footer_y(height, MTG_MIN_TOUCH),
+               width - 2 * MTG_SPACE_LG, MTG_MIN_TOUCH, MTG_ACTION_PLAIN, dismiss_save_error, 0);
+    return false;
+}
+
+static void finish_edit(void)
+{
+    if (persist(false)) play();
+}
+
+static mtg_label_box_t text_box(const section_view_t *view, int right, int top, int bottom,
+                                mtg_text_role_t role)
+{
+    // Reserve matching space on both sides so a trailing action never moves
+    // the center of the section's text.
+    int inset = LV_MAX(MTG_SPACE_LG, view->width - right);
+    mtg_label_box_t box = mtg_label_box(view->panel, inset, top, view->width - 2 * inset, bottom - top, 0);
+    mtg_label_box_style(&box, role, view->expanded);
+    return box;
+}
+
+static bool show_section_value(tracker_section_t section, bool has_value)
+{
+    return focused == section || has_value;
+}
+
+static void refresh_quantity(bool draw_title)
+{
+    const tracker_record_t *r = &state->active;
+    char number[16] = "";
+    if (show_section_value(SECTION_QUANTITY, r->quantity != 0)) {
+        const char *prefix = focused == SECTION_QUANTITY ? "" : "×";
+        snprintf(number, sizeof(number), "%s%" PRId32, prefix, r->quantity);
+    }
+    if (draw_title) mtg_titled_value_set_text(&quantity_boxes, r->name[0] ? r->name : "Name", number);
+    else mtg_label_box_set_text(&quantity_boxes.value, number);
+}
+
+static bool has_base_stats(const tracker_record_t *record)
+{
+    return record->base_power != 0 || record->base_toughness != 0;
+}
+
+static void refresh_stats(bool draw_base)
+{
+    const tracker_record_t *record = &state->active;
+    bool expanded = focused == SECTION_STATS;
+    bool has_base = has_base_stats(record);
+    bool has_modifiers = record->power_modifier || record->toughness_modifier;
+    if (!expanded && !has_base && !has_modifiers) {
+        mtg_label_box_set_text(&stat_rows[STAT_TOTAL], "Power / Toughness");
+        return;
+    }
+    char pair[32];
+    snprintf(pair, sizeof(pair), "%" PRId64 "/%" PRId64,
+             tracker_total_power(record), tracker_total_toughness(record));
+    mtg_label_box_t total = stat_rows[STAT_TOTAL];
+    if (expanded && has_base) {
+        // Keep the labels and the active gesture in place as modifiers cross zero.
+        draw_base = draw_base || lv_obj_is_hidden(stat_rows[STAT_BASE].label);
+        lv_obj_set_hidden(stat_rows[STAT_BASE].label, !has_modifiers);
+        lv_obj_set_hidden(stat_rows[STAT_COUNTERS].label, !has_modifiers);
+        if (has_modifiers) total.height /= 2;
+    }
+    const lv_font_t *previous_font = lv_obj_get_style_text_font(total.label, 0);
+    mtg_label_box_set_text(&total, pair);
+    if (!expanded || !has_base || !has_modifiers) return;
+
+    char base[32], counters[32];
+    snprintf(base, sizeof(base), "%" PRId32 "/%" PRId32, record->base_power, record->base_toughness);
+    snprintf(counters, sizeof(counters), "%+" PRId32 "/%+" PRId32,
+             record->power_modifier, record->toughness_modifier);
+    const char *details[] = {base, counters};
+    const lv_font_t *total_font = lv_obj_get_style_text_font(total.label, 0);
+    // Counter adjustments leave the base unchanged. Its font can still need
+    // refitting when a wider or narrower total changes the space for details.
+    unsigned first = draw_base || previous_font != total_font ? STAT_BASE : STAT_COUNTERS;
+    for (unsigned i = first; i <= STAT_COUNTERS; ++i) {
+        mtg_label_box_t box = stat_rows[i];
+        box.height = LV_MIN(box.height, total_font->line_height - 1);
+        mtg_label_box_set_text(&box, details[i]);
+    }
+    mtg_center_stat_rows(stat_rows);
+}
+
+static void refresh_base_editor(void)
+{
+    char text[32];
+    snprintf(text, sizeof(text), "%" PRId32 "/%" PRId32, base_editor.power, base_editor.toughness);
+    mtg_label_box_set_text(&base_editor.pair, text);
+}
+
+static void adjust(play_gesture_action_t action, int delta)
+{
+    // Updating labels in place keeps a hold active even when the pair crosses zero.
+    if (action == PLAY_ADJUST_COUNT) {
+        // The expanded count always has a value. Its title keeps the same bounds.
+        if (tracker_adjust(state, delta) && persist(false)) refresh_quantity(false);
+    } else {
+        int power = action == PLAY_ADJUST_TOUGHNESS ? 0 : delta;
+        int toughness = action == PLAY_ADJUST_POWER ? 0 : delta;
+        if (base_editor.pair.label) {
+            if (tracker_shift_pair(&base_editor.power, &base_editor.toughness, power, toughness))
+                refresh_base_editor();
+        } else if (tracker_shift_stats(&state->active, power, toughness) && persist(false)) {
+            refresh_stats(false);
+        }
+    }
+}
+
+static const char marker_limit[] = "Marker limit reached";
+
+static void finish_ability_number(number_picker_result_t result, int32_t value, void *context)
+{
+    if (result == NUMBER_PICKER_CANCEL) {
+        keyboard_draw();
+        return;
+    }
+    const vocabulary_t *entry = context;
+    bool added = result == NUMBER_PICKER_ALTERNATE
+               ? tracker_add_marker(&state->active, entry->name, MARK_ABILITY)
+               : tracker_add_numbered_ability(&state->active, entry->name, (uint16_t)value);
+    if (added) finish_edit();
+    else keyboard_show_error(marker_limit);
+}
+
+static const char *apply_entry(const vocabulary_t *entry, unsigned action)
+{
+    const char *name = entry->name;
+    if (action == VOC_ABILITY && (entry->actions & VOC_ABILITY_NUMBER)) {
+        number_picker_config_t picker = {
+            .title = name, .confirm_label = "Add", .minimum = 0, .maximum = UINT16_MAX, .initial = 1,
+            .alternate_label = entry->actions & VOC_ABILITY_OPTIONAL_NUMBER ? "No number" : NULL,
+            .on_result = finish_ability_number, .context = (void *)entry
+        };
+        return number_picker_open(screen, &picker) ? NULL : "Unable to open number picker";
+    }
+    switch (action) {
+    case VOC_CREATURE:
+    case VOC_QUANTITY:
+        if (!tracker_confirm_name(&state->active, name,
+                                  action == VOC_CREATURE ? TRACK_CREATURE : TRACK_NONCREATURE))
+            return "Name already set";
+        break;
+    case VOC_ABILITY:
+    case VOC_COUNTER:
+        if (!tracker_add_marker(&state->active, name, action == VOC_ABILITY ? MARK_ABILITY : MARK_COUNTER)) {
+            if (action == VOC_COUNTER && tracker_find_marker(&state->active, name, MARK_COUNTER) >= 0)
+                return "Counter limit reached";
+            return marker_limit;
+        }
+        break;
+    default:
+        return "Unknown entry";
+    }
+    if (persist(action == VOC_CREATURE || action == VOC_QUANTITY)) play();
+    return NULL;
+}
+
+static void search(lv_event_t *event)
+{
+    focused = (tracker_section_t)(uintptr_t)lv_event_get_user_data(event);
+    bool naming = focused == SECTION_QUANTITY;
+    keyboard_pool_t pool = naming ? keyboard_names() : keyboard_abilities(state->active.mode == TRACK_CREATURE);
+    play_gesture_cancel();
+    editing = true;
+    keyboard_open(screen, naming ? "Choose name" : "Add ability", pool, apply_entry, play);
+}
+
+static void finish_base_edit(lv_event_t *event)
+{
+    if ((uintptr_t)lv_event_get_user_data(event) == NUMBER_PICKER_CONFIRM)
+        tracker_set_base_stats(&state->active, base_editor.power, base_editor.toughness);
+    finish_edit();
+}
+
+static void edit_base_stats(lv_event_t *event)
+{
+    (void)event;
+    play_gesture_cancel();
+    editing = true;
+    board_diagnostics_page(DIAG_BASE);
+    focused = SECTION_STATS;
+    base_editor.power = state->active.base_power;
+    base_editor.toughness = state->active.base_toughness;
+    lv_obj_clean(screen);
+
+    lv_obj_t *body = number_editor_create(screen, "Base power", "Save", finish_base_edit, &base_editor.pair);
+    if (!body) {
+        play();
+        return;
+    }
+    play_gesture_attach(body, PLAY_GESTURE_STAT_EDITOR, adjust);
+    refresh_base_editor();
+    // Another touch sample can arrive before LVGL's next display refresh.
+    lv_obj_update_layout(screen);
+}
+
+static void choose_marker(lv_event_t *event)
+{
+    unsigned index = (uintptr_t)lv_event_get_user_data(event);
+    const tracker_record_t *r = &state->active;
+    if (index >= r->used) return;
+    unsigned actions = keyboard_actions_for_name(keyboard_abilities(r->mode == TRACK_CREATURE),
+                                                r->markers[index].name);
+    lv_obj_clean(screen);
+    editing = true;
+    play_keyword_menu(screen, state, index, (actions & VOC_COUNTER) != 0, finish_edit);
+}
+
+static void expand_section(lv_event_t *event)
+{
+    focused = (tracker_section_t)(uintptr_t)lv_event_get_user_data(event);
+    play();
+}
+
+static void draw_quantity(const section_view_t *view)
+{
+    bool unnamed = state->active.mode == TRACK_UNNAMED;
+    int right = unnamed ? section_edit_button(view, search) : view->width - MTG_SPACE_LG;
+    int height = view->bottom - view->top;
+    int name_height = view->expanded ? LV_MIN(height / 3, MTG_FONT_VALUE->line_height) : height / 2;
+    int split = view->top + name_height;
+    quantity_boxes.title = text_box(view, right, view->top, split, unnamed ? MTG_SECTION_TITLE : MTG_SECTION_NAME);
+    quantity_boxes.value = text_box(view, right, split, view->bottom, MTG_SECTION_NUMBER);
+    refresh_quantity(true);
+    if (view->expanded) play_gesture_attach(view->panel, PLAY_GESTURE_COUNT, adjust);
+}
+
+static void draw_abilities(const section_view_t *view)
+{
+    const tracker_record_t *record = &state->active;
+    int right = section_edit_button(view, search);
+    if (view->expanded && record->used) {
+        marker_list = play_marker_list(view->panel, record, MTG_SPACE_LG, view->top,
+                                       right - MTG_SPACE_LG, view->bottom - view->top, choose_marker);
+        lv_obj_null_on_delete(&marker_list);
+    } else {
+        // The label copies the text. Keep the full roster off the UI task stack.
+        static char summary[PLAY_MARKER_SUMMARY_SIZE];
+        play_marker_summary(record, summary, sizeof(summary));
+        mtg_label_box_t box = text_box(view, right, view->top, view->bottom,
+                                       summary[0] ? MTG_SECTION_SUMMARY : MTG_SECTION_TITLE);
+        mtg_label_box_set_text(&box, summary[0] ? summary : "Abilities");
+    }
+    if (view->expanded) play_gesture_on(view->panel, PLAY_INPUT_TAP, search, (intptr_t)view->index);
+}
+
+static void draw_stats(const section_view_t *view)
+{
+    int right = section_edit_button(view, edit_base_stats);
+    int height = view->bottom - view->top;
+    if (view->expanded && has_base_stats(&state->active)) {
+        for (unsigned i = STAT_BASE; i <= STAT_COUNTERS; ++i)
+            stat_rows[i] = text_box(view, right, view->top, view->top + height / 4, MTG_SECTION_TITLE);
+    }
+    const tracker_record_t *record = &state->active;
+    bool numbered = view->expanded || has_base_stats(record) || record->power_modifier || record->toughness_modifier;
+    stat_rows[STAT_TOTAL] = text_box(view, right, view->top, view->top + height,
+                                    numbered ? MTG_SECTION_NUMBER : MTG_SECTION_TITLE);
+    refresh_stats(true);
+    if (view->expanded) play_gesture_attach(view->panel, PLAY_GESTURE_STATS, adjust);
+}
+
+static void play(void)
+{
+    board_diagnostics_page(DIAG_PLAY);
+    play_gesture_cancel();
+    tracker_ui_refresh();
+}
+
+// Also used while Transfers is active. Updating the inactive screen must
+// leave the current gesture and diagnostic page alone.
+void tracker_ui_refresh(void)
+{
+    editing = false;
+    base_editor.pair.label = NULL;
+    bool creature_sections = tracker_has_creature_sections(&state->active);
+    const section_item_t sections[SECTION_COUNT] = {
+        [SECTION_QUANTITY] = {true, draw_quantity},
+        [SECTION_ABILITIES] = {creature_sections, draw_abilities},
+        [SECTION_STATS] = {creature_sections, draw_stats}
+    };
+    lv_obj_clean(screen);
+    section_stack_draw(screen, sections, SECTION_COUNT, focused, expand_section);
+}
+
+// A credit can arrive while a keyboard, number picker or base edit is open.
+// Those editors apply their draft to the live record when the player finishes.
+void tracker_ui_balance_changed(void)
+{
+    if (editing) {
+        play_keyword_refresh(screen);
+        return;
+    }
+    int y = marker_list ? lv_obj_get_scroll_y(marker_list) : 0;
+    tracker_ui_refresh();
+    if (marker_list) lv_obj_scroll_to_y(marker_list, y, LV_ANIM_OFF);
+}
+
+void tracker_ui_reset(void)
+{
+    if (transfer_locked(device_transfers())) return;
+    tracker_reset(state);
+    focused = SECTION_QUANTITY;
+    if (persist(true)) play();
+}
+
+lv_obj_t *tracker_ui_create(tracker_state_t *model)
+{
+    state = model;
+    focused = SECTION_QUANTITY;
+    screen = mtg_screen_create();
+    play();
+    return screen;
+}

@@ -1,0 +1,747 @@
+#include "ui_theme.h"
+#include <string.h>
+#include <math.h>
+#include <stdlib.h>
+#include "src/misc/lv_area_private.h"
+#include "src/misc/cache/instance/lv_image_cache.h"
+#include "src/core/lv_obj_event_private.h"
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+#endif
+
+// LVGL controls refer to these shared styles by purpose. Two roles can have
+// exactly the same RGB in one theme and diverge on the next theme change.
+typedef enum {
+    FILL_PAGE, FILL_FOCUS, FILL_SURFACE, FILL_PRESSED, FILL_ACCENT, FILL_ACCENT_PRESSED,
+    BORDER_ACCENT,
+    FILL_BODY, FILL_ON_ACCENT, FILL_MUTED, FILL_TRAY_WALL, BORDER_TITLE,
+    INK_TEXT, INK_MUTED, INK_TITLE, INK_ACCENT, INK_ACTION, INK_ON_ACCENT, STYLE_COUNT
+} color_style_t;
+
+typedef struct { lv_style_prop_t property; size_t offset; } style_source_t;
+#define COLOR(prop, role) {LV_STYLE_##prop##_COLOR, offsetof(mtg_palette_t, role)}
+static const style_source_t sources[STYLE_COUNT] = {
+    [FILL_PAGE] = COLOR(BG, background), [FILL_FOCUS] = COLOR(BG, focused),
+    [FILL_SURFACE] = COLOR(BG, surface), [FILL_PRESSED] = COLOR(BG, surface_pressed),
+    [FILL_ACCENT] = COLOR(BG, accent), [FILL_ACCENT_PRESSED] = COLOR(BG, accent_pressed),
+    [FILL_BODY] = COLOR(BG, text), [FILL_ON_ACCENT] = COLOR(BG, on_accent),
+    [FILL_MUTED] = COLOR(BG, muted), [FILL_TRAY_WALL] = COLOR(BG, tray_wall),
+    [BORDER_ACCENT] = COLOR(BORDER, accent), [BORDER_TITLE] = COLOR(BORDER, title),
+    [INK_TEXT] = COLOR(TEXT, text), [INK_MUTED] = COLOR(TEXT, muted),
+    [INK_TITLE] = COLOR(TEXT, title), [INK_ACCENT] = COLOR(TEXT, accent),
+    [INK_ACTION] = COLOR(TEXT, action_ink), [INK_ON_ACCENT] = COLOR(TEXT, on_accent),
+};
+#undef COLOR
+
+static lv_style_t shared_styles[STYLE_COUNT];
+static mtg_theme_id_t current_theme = MTG_THEME_INVALID;
+static mtg_palette_t active_palette, preview_palette;
+static bool building_preview;
+
+static lv_color_t style_color(const mtg_palette_t *palette, color_style_t style)
+{
+    return *(const lv_color_t *)((const char *)palette + sources[style].offset);
+}
+
+static void bind_color(lv_obj_t *obj, color_style_t style, lv_style_selector_t selector)
+{
+    if (building_preview) {
+        // A candidate stays visible while off-screen game controls use the saved theme.
+        lv_style_value_t value = {.color = style_color(&preview_palette, style)};
+        lv_obj_set_local_style_prop(obj, sources[style].property, value, selector);
+    } else {
+        lv_obj_add_style(obj, &shared_styles[style], selector);
+    }
+}
+
+void mtg_theme_select(mtg_theme_id_t id)
+{
+    if (!mtg_theme_valid(id)) id = MTG_THEME_DEFAULT;
+    if (id == current_theme) return;
+    bool first = current_theme == MTG_THEME_INVALID;
+    current_theme = id;
+    active_palette = mtg_palette_for(id);
+    for (unsigned i = 0; i < STYLE_COUNT; ++i) {
+        if (first) lv_style_init(&shared_styles[i]);
+        lv_style_value_t value = {.color = style_color(&active_palette, i)};
+        lv_style_set_prop(&shared_styles[i], sources[i].property, value);
+    }
+    if (!first) lv_obj_report_style_change(NULL);
+}
+
+void mtg_theme_preview(mtg_theme_id_t id)
+{
+    building_preview = mtg_theme_valid(id);
+    if (building_preview) preview_palette = id == current_theme ? active_palette : mtg_palette_for(id);
+}
+
+mtg_theme_id_t mtg_theme_current(void)
+{
+    return current_theme;
+}
+
+mtg_palette_t mtg_palette(void)
+{
+    return active_palette;
+}
+
+typedef struct {
+    color_style_t ink;
+    lv_text_align_t align;
+    unsigned compact_px, expanded_px;
+} text_style_t;
+
+// Tracker typography. Each row styles every use of its role. Zero lets the
+// shared font fitter choose the largest face that fits the available space.
+static const text_style_t section_styles[] = {
+    [MTG_SECTION_TITLE]   = {INK_TITLE,  LV_TEXT_ALIGN_CENTER, 24, 32},
+    [MTG_SECTION_NAME]    = {INK_TITLE,  LV_TEXT_ALIGN_CENTER, 24, 64},
+    [MTG_SECTION_NUMBER]  = {INK_ACCENT, LV_TEXT_ALIGN_CENTER, 40,  0},
+    [MTG_SECTION_SUMMARY] = {INK_TITLE,  LV_TEXT_ALIGN_CENTER, 32, 32},
+    [MTG_HEADING]         = {INK_TEXT,   LV_TEXT_ALIGN_CENTER, 24, 64},
+    [MTG_CAPTION]         = {INK_MUTED,  LV_TEXT_ALIGN_CENTER, 24, 32}
+};
+
+void mtg_label_box_style(mtg_label_box_t *box, mtg_text_role_t role, bool expanded)
+{
+    const text_style_t *style = &section_styles[role];
+    box->max_px = expanded ? style->expanded_px : style->compact_px;
+    bind_color(box->label, style->ink, 0);
+    lv_obj_set_style_text_align(box->label, style->align, 0);
+}
+
+lv_obj_t *mtg_divider_create(lv_obj_t *parent, int width)
+{
+    lv_obj_t *line = lv_obj_create(parent);
+    lv_obj_remove_style_all(line);
+    lv_obj_set_clickable(line, false);
+    lv_obj_set_scrollable(line, false);
+    lv_obj_set_size(line, width, 2);
+    bind_color(line, FILL_ACCENT, 0);
+    lv_obj_set_style_bg_opa(line, LV_OPA_80, 0);
+    return line;
+}
+
+typedef enum {
+    GRADIENT_FLOOR, GRADIENT_TOP_WALL, GRADIENT_BOTTOM_WALL,
+    GRADIENT_COUNT
+} gradient_role_t;
+
+// Repeat a narrow strip across the surface. Each row holds eight copies of a
+// 4-pixel Bayer pattern, so the renderer can copy whole runs in panel byte order.
+enum { GRADIENT_TILE_WIDTH = 32, DITHER_SIDE = 4 };
+
+typedef struct {
+    lv_image_dsc_t image;
+    lv_color_t top, bottom;
+    uint16_t *pixels;
+    int capacity, tried_height;
+} gradient_tile_t;
+
+static gradient_tile_t gradient_tiles[GRADIENT_COUNT];
+
+static uint16_t dithered_rgb565(lv_color_t color, unsigned threshold)
+{
+    // Choose neighboring panel levels in proportion to the 8-bit channel.
+    unsigned r = (color.red * 31 * 16 + threshold * 255) / (255 * 16);
+    unsigned g = (color.green * 63 * 16 + threshold * 255) / (255 * 16);
+    unsigned b = (color.blue * 31 * 16 + threshold * 255) / (255 * 16);
+    return (r << 11) | (g << 5) | b;
+}
+
+static bool prepare_gradient_tile(gradient_tile_t *tile, int h, lv_color_format_t cf,
+                                  lv_color_t top, lv_color_t bottom)
+{
+    if (tile->image.header.h == h && tile->image.header.cf == cf &&
+        lv_color_eq(tile->top, top) && lv_color_eq(tile->bottom, bottom)) return true;
+    if (h > tile->capacity && h == tile->tried_height) return false;
+    if (tile->image.data) lv_image_cache_drop(&tile->image);
+    if (h > tile->capacity) {
+        size_t bytes = (size_t)h * GRADIENT_TILE_WIDTH * sizeof(uint16_t);
+#ifdef ESP_PLATFORM
+        uint16_t *pixels = heap_caps_realloc(tile->pixels, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#else
+        uint16_t *pixels = realloc(tile->pixels, bytes);
+#endif
+        tile->tried_height = h;
+        if (!pixels) return false;
+        tile->pixels = pixels;
+        tile->capacity = h;
+    }
+    static const uint8_t bayer[DITHER_SIDE][DITHER_SIDE] = {
+        { 0,  8,  2, 10}, {12,  4, 14,  6}, { 3, 11,  1,  9}, {15,  7, 13,  5}
+    };
+    for (int y = 0; y < h; ++y) {
+        lv_color_t color = lv_color_mix(bottom, top, y * 255 / LV_MAX(1, h - 1));
+        uint16_t *row = tile->pixels + y * GRADIENT_TILE_WIDTH;
+        for (int x = 0; x < DITHER_SIDE; ++x) {
+            uint16_t pixel = dithered_rgb565(color, bayer[y % DITHER_SIDE][x]);
+            row[x] = cf == LV_COLOR_FORMAT_RGB565_SWAPPED ? __builtin_bswap16(pixel) : pixel;
+        }
+        for (int x = DITHER_SIDE; x < GRADIENT_TILE_WIDTH; x += DITHER_SIDE)
+            memcpy(row + x, row, DITHER_SIDE * sizeof(*row));
+    }
+    tile->image = (lv_image_dsc_t){
+        .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = cf, .w = GRADIENT_TILE_WIDTH, .h = h,
+                   .stride = GRADIENT_TILE_WIDTH * sizeof(uint16_t)},
+        .data = (uint8_t *)tile->pixels, .data_size = h * GRADIENT_TILE_WIDTH * sizeof(uint16_t)
+    };
+    tile->top = top;
+    tile->bottom = bottom;
+    return true;
+}
+
+static void draw_material_gradient(lv_layer_t *layer, const lv_area_t *area, gradient_role_t role,
+                                   lv_color_t top, lv_color_t bottom)
+{
+    int h = lv_area_get_height(area);
+    if (h <= 0 || !lv_area_is_on(area, &layer->_clip_area)) return;
+    gradient_tile_t *tile = &gradient_tiles[role];
+    lv_color_format_t cf = layer->color_format == LV_COLOR_FORMAT_RGB565_SWAPPED ?
+                           LV_COLOR_FORMAT_RGB565_SWAPPED : LV_COLOR_FORMAT_RGB565;
+    if (prepare_gradient_tile(tile, h, cf, top, bottom)) {
+        lv_draw_image_dsc_t image;
+        lv_draw_image_dsc_init(&image);
+        image.src = &tile->image;
+        image.tile = true;
+        lv_draw_image(layer, &image, area);
+    } else {
+        lv_draw_fill_dsc_t fill;
+        lv_draw_fill_dsc_init(&fill);
+        lv_color_t stops[] = {top, bottom};
+        lv_grad_init_stops(&fill.grad, stops, NULL, NULL, 2);
+        lv_grad_vertical_init(&fill.grad);
+        lv_draw_fill(layer, &fill, area);
+    }
+}
+
+static void check_opaque_rect(lv_event_t *event)
+{
+    lv_cover_check_info_t *info = lv_event_get_param(event);
+    if (info->res == LV_COVER_RES_MASKED) return;
+    lv_area_t bounds;
+    lv_obj_get_coords(lv_event_get_current_target(event), &bounds);
+    if (lv_area_is_in(info->area, &bounds, 0)) info->res = LV_COVER_RES_COVER;
+}
+
+void mtg_mark_opaque_rect(lv_obj_t *obj)
+{
+    lv_obj_add_event_cb(obj, check_opaque_rect, LV_EVENT_COVER_CHECK, NULL);
+}
+
+void mtg_style_section(lv_obj_t *panel, bool expanded, bool divider)
+{
+    bind_color(panel, expanded ? FILL_FOCUS : FILL_PAGE, 0);
+    lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, 0);
+    if (divider) mtg_divider_create(panel, lv_pct(100));
+}
+
+void mtg_style_on_accent(lv_obj_t *label)
+{
+    bind_color(label, INK_ON_ACCENT, 0);
+}
+
+void mtg_style_overlay_label(lv_obj_t *label)
+{
+    bind_color(label, FILL_TRAY_WALL, 0);
+    lv_obj_set_style_bg_opa(label, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(label, MTG_SPACE_SM, 0);
+}
+
+void mtg_draw_tray_floor(lv_layer_t *layer, const lv_area_t *floor)
+{
+    mtg_palette_t p = mtg_palette();
+    // The upper wall casts shade onto the floor, which opens into light below.
+    draw_material_gradient(layer, floor, GRADIENT_FLOOR,
+                           mtg_material_shade(&p, 10),
+                           mtg_material_shade(&p, 54));
+}
+
+static void tray_side_wall(lv_layer_t *layer, const lv_area_t *opening, const lv_area_t *floor,
+                           bool right, lv_color_t shade)
+{
+    int outer_x = right ? opening->x2 + 1 : opening->x1;
+    int inner_x = right ? floor->x2 + 1 : floor->x1;
+    lv_area_t middle = {LV_MIN(outer_x, inner_x), floor->y1,
+                        LV_MAX(outer_x, inner_x) - 1, floor->y2};
+    lv_draw_fill_dsc_t fill;
+    lv_draw_fill_dsc_init(&fill);
+    fill.color = shade;
+    lv_draw_fill(layer, &fill, &middle);
+
+    // Only the corner wedges need polygon rasterization.
+    lv_draw_triangle_dsc_t tip;
+    lv_draw_triangle_dsc_init(&tip);
+    tip.color = shade;
+    tip.p[0] = (lv_point_precise_t){outer_x, opening->y1};
+    tip.p[1] = (lv_point_precise_t){outer_x, floor->y1};
+    tip.p[2] = (lv_point_precise_t){inner_x, floor->y1};
+    lv_draw_triangle(layer, &tip);
+    tip.p[0].y = opening->y2 + 1;
+    tip.p[1].y = tip.p[2].y = floor->y2 + 1;
+    lv_draw_triangle(layer, &tip);
+}
+
+void mtg_draw_tray(lv_layer_t *layer, const lv_area_t *opening, const lv_area_t *floor, bool top_divider)
+{
+    mtg_palette_t p = mtg_palette();
+    lv_color_t edge = lv_color_mix(p.title, p.background, LV_OPA_70);
+    // With upper-left light the top wall faces away, the bottom catches the
+    // most light, and the right wall sits between the two.
+    lv_area_t top = {opening->x1, opening->y1, opening->x2, floor->y1 - 1};
+    lv_area_t bottom = {opening->x1, floor->y2 + 1, opening->x2, opening->y2};
+    draw_material_gradient(layer, &top, GRADIENT_TOP_WALL,
+                           mtg_material_shade(&p, 31), mtg_material_shade(&p, 0));
+    draw_material_gradient(layer, &bottom, GRADIENT_BOTTOM_WALL,
+                           mtg_material_shade(&p, 59),
+                           mtg_material_shade(&p, 113));
+    tray_side_wall(layer, opening, floor, false, mtg_material_shade(&p, 32));
+    tray_side_wall(layer, opening, floor, true, p.tray_wall);
+    mtg_draw_tray_floor(layer, floor);
+
+    lv_draw_rect_dsc_t outline;
+    lv_draw_rect_dsc_init(&outline);
+    outline.bg_opa = LV_OPA_TRANSP;
+    outline.border_width = 2;
+    outline.border_color = edge;
+    lv_draw_rect(layer, &outline, floor);
+
+    // The lip casts a narrow contact shadow just inside the upper and left edges.
+    lv_area_t inset = *floor;
+    lv_area_increase(&inset, -outline.border_width, -outline.border_width);
+    outline.border_color = lv_color_darken(mtg_material_shade(&p, 0), LV_OPA_30);
+    outline.border_side = LV_BORDER_SIDE_TOP | LV_BORDER_SIDE_LEFT;
+    lv_draw_rect(layer, &outline, &inset);
+
+    lv_draw_line_dsc_t wall;
+    lv_draw_line_dsc_init(&wall);
+    wall.color = edge;
+    wall.width = outline.border_width;
+    if (top_divider) {
+        wall.p1 = (lv_point_precise_t){opening->x1, opening->y1 + 1};
+        wall.p2 = (lv_point_precise_t){opening->x2, opening->y1 + 1};
+        lv_draw_line(layer, &wall);
+    }
+    for (unsigned corner = 0; corner < 4; ++corner) {
+        bool right = corner & 1, bottom = corner & 2;
+        wall.p1 = (lv_point_precise_t){right ? opening->x2 : opening->x1, bottom ? opening->y2 : opening->y1};
+        wall.p2 = (lv_point_precise_t){right ? floor->x2 : floor->x1, bottom ? floor->y2 : floor->y1};
+        lv_draw_line(layer, &wall);
+    }
+}
+
+void mtg_style_scrollbar(lv_obj_t *list)
+{
+    bind_color(list, FILL_MUTED, LV_PART_SCROLLBAR);
+    lv_obj_set_style_bg_opa(list, LV_OPA_60, LV_PART_SCROLLBAR);
+    lv_obj_set_style_width(list, 3, LV_PART_SCROLLBAR);
+}
+
+void mtg_style_brightness_slider(lv_obj_t *slider)
+{
+    lv_obj_remove_style_all(slider);
+    const lv_style_selector_t parts[] = {LV_PART_MAIN, LV_PART_INDICATOR, LV_PART_KNOB};
+    const color_style_t colors[] = {FILL_SURFACE, FILL_ACCENT, FILL_BODY};
+    for (unsigned i = 0; i < sizeof(parts) / sizeof(parts[0]); ++i) {
+        bind_color(slider, colors[i], parts[i]);
+        lv_obj_set_style_bg_opa(slider, LV_OPA_COVER, parts[i]);
+        lv_obj_set_style_radius(slider, LV_RADIUS_CIRCLE, parts[i]);
+    }
+    lv_obj_set_style_pad_all(slider, MTG_SPACE_XS, LV_PART_KNOB);
+    lv_obj_set_ext_click_area(slider, MTG_SPACE_SM);
+}
+
+void mtg_button_disable(lv_obj_t *button)
+{
+    lv_obj_add_state(button, LV_STATE_DISABLED);
+    lv_obj_set_style_opa(button, LV_OPA_40, LV_STATE_DISABLED);
+}
+
+void mtg_style_screen(lv_obj_t *screen)
+{
+    bind_color(screen, FILL_PAGE, 0);
+    lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
+    bind_color(screen, INK_TEXT, 0);
+    lv_obj_set_style_text_font(screen, MTG_FONT_BODY, 0);
+}
+
+lv_obj_t *mtg_screen_create(void)
+{
+    lv_obj_t *screen = lv_obj_create(NULL);
+    lv_obj_remove_style_all(screen);
+    lv_obj_set_scrollable(screen, false);
+    mtg_style_screen(screen);
+    return screen;
+}
+
+static void overlay_painted(lv_event_t *event)
+{
+    bool *painted = lv_event_get_user_data(event);
+    *painted = true;
+}
+
+static void require_visible_overlay(lv_event_t *event)
+{
+    bool *painted = lv_event_get_user_data(event);
+    lv_indev_t *p = lv_event_get_indev(event);
+    if (p && !*painted) lv_indev_wait_release(p);
+}
+
+lv_obj_t *mtg_overlay_prepare(lv_obj_t *panel, bool *painted)
+{
+    if (!panel) {
+        panel = lv_obj_create(lv_layer_top());
+        if (!panel) return NULL;
+        lv_obj_remove_style_all(panel);
+        mtg_style_screen(panel);
+        lv_obj_add_event_cb(panel, overlay_painted, LV_EVENT_DRAW_POST, painted);
+        lv_obj_set_size(panel, lv_pct(100), lv_pct(100));
+        lv_obj_set_scrollable(panel, false);
+        lv_obj_set_clickable(panel, true);
+        lv_obj_update_layout(panel);
+    } else lv_obj_clean(panel);
+    *painted = false;
+    return panel;
+}
+
+void mtg_overlay_guard(lv_obj_t *button, bool *painted)
+{
+    lv_obj_add_event_cb(button, require_visible_overlay, LV_EVENT_PRESSED, painted);
+}
+
+lv_obj_t *mtg_label_create(lv_obj_t *parent, const char *text, const lv_font_t *font)
+{
+    lv_obj_t *label = lv_label_create(parent);
+    lv_obj_remove_style_all(label);
+    lv_obj_set_style_text_font(label, font, 0);
+    lv_label_set_text(label, text);
+    lv_obj_set_clickable(label, false);
+    lv_obj_set_scrollable(label, false);
+    return label;
+}
+
+static void check_button_release(lv_event_t *event)
+{
+    lv_indev_t *pointer = lv_event_get_indev(event);
+    if (!pointer || lv_indev_get_type(pointer) != LV_INDEV_TYPE_POINTER) return;
+    lv_point_t point;
+    lv_indev_get_point(pointer, &point);
+    if (!lv_obj_hit_test(lv_event_get_current_target(event), &point))
+        lv_event_stop_processing(event);
+}
+
+lv_obj_t *mtg_button_create(lv_obj_t *parent, int32_t width, int32_t height, bool primary)
+{
+    lv_obj_t *button = lv_button_create(parent);
+    lv_obj_remove_style_all(button);
+    lv_obj_set_scrollable(button, false);
+    lv_obj_set_size(button, LV_MAX(width, MTG_MIN_TOUCH), LV_MAX(height, MTG_MIN_TOUCH));
+    lv_obj_set_style_radius(button, MTG_BUTTON_RADIUS, 0);
+    lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
+    bind_color(button, primary ? FILL_ACCENT : FILL_SURFACE, 0);
+    bind_color(button, primary ? FILL_ACCENT_PRESSED : FILL_PRESSED, LV_STATE_PRESSED);
+    // LVGL keeps the original press owner even when the finger lifts on a neighbor.
+    lv_obj_add_event_cb(button, check_button_release, LV_EVENT_CLICKED | LV_EVENT_PREPROCESS, NULL);
+    return button;
+}
+
+static const color_style_t action_inks[] = {
+    [MTG_ACTION_PLAIN] = INK_TEXT, [MTG_ACTION_PRIMARY] = INK_ON_ACCENT, [MTG_ACTION_ACCENT_TEXT] = INK_ACTION,
+    [MTG_ACTION_ABILITY] = INK_TITLE
+};
+
+lv_obj_t *mtg_text_button(lv_obj_t *parent, const char *text, int32_t width, int32_t height, mtg_action_style_t style)
+{
+    lv_obj_t *button = mtg_button_create(parent, width, height, style == MTG_ACTION_PRIMARY);
+    if (style == MTG_ACTION_ABILITY) {
+        bind_color(button, FILL_PAGE, 0);
+        bind_color(button, FILL_PAGE, LV_STATE_PRESSED);
+        bind_color(button, BORDER_ACCENT, 0);
+        lv_obj_set_style_border_width(button, 2, 0);
+        lv_obj_set_style_border_width(button, 3, LV_STATE_PRESSED);
+    }
+    lv_obj_t *label = mtg_label_create(button, text, MTG_FONT_BODY);
+    bind_color(label, action_inks[style], 0);
+    lv_obj_center(label);
+    return button;
+}
+
+lv_obj_t *mtg_edit_button_create(lv_obj_t *parent)
+{
+    lv_obj_t *button = mtg_button_create(parent, MTG_MIN_TOUCH, MTG_MIN_TOUCH, false);
+    lv_obj_set_style_radius(button, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_border_width(button, 1, 0);
+    bind_color(button, BORDER_TITLE, 0);
+    lv_obj_set_style_border_opa(button, LV_OPA_50, 0);
+    lv_obj_t *icon = mtg_label_create(button, LV_SYMBOL_EDIT, LV_FONT_DEFAULT);
+    bind_color(icon, INK_TITLE, 0);
+    lv_obj_center(icon);
+    return button;
+}
+
+static void icon_bar(lv_obj_t *button, int32_t width, int32_t height, color_style_t color)
+{
+    lv_obj_t *bar = lv_obj_create(button);
+    lv_obj_remove_style_all(bar);
+    lv_obj_set_clickable(bar, false);
+    lv_obj_set_scrollable(bar, false);
+    lv_obj_set_size(bar, width, height);
+    bind_color(bar, color, 0);
+    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(bar, MTG_ICON_STROKE / 2, 0);
+    lv_obj_center(bar);
+}
+
+lv_obj_t *mtg_sign_button(lv_obj_t *parent, bool plus, int32_t width, int32_t height, bool primary)
+{
+    lv_obj_t *button = mtg_button_create(parent, width, height, primary);
+    color_style_t color = primary ? FILL_ON_ACCENT : FILL_BODY;
+    icon_bar(button, MTG_ICON_SIZE, MTG_ICON_STROKE, color);
+    if (plus) icon_bar(button, MTG_ICON_STROKE, MTG_ICON_SIZE, color);
+    return button;
+}
+
+// Horizontal and vertical clearance from a label's center to the display edges.
+typedef struct {
+    int side, end, corner_radius;
+} label_clearance_t;
+
+static label_clearance_t label_clearance(const mtg_label_box_t *box)
+{
+    lv_obj_t *parent = lv_obj_get_parent(box->label);
+    lv_obj_update_layout(parent);
+    lv_area_t area;
+    lv_obj_get_content_coords(parent, &area);
+    // A page can be partway through a drag when its title is refreshed.
+    // Fit against its settled corners so the text keeps its size as it moves.
+    lv_area_t page;
+    lv_obj_get_coords(lv_obj_get_screen(parent), &page);
+    int width = lv_area_get_width(&page);
+    int height = lv_area_get_height(&page);
+    int x = area.x1 - page.x1 + box->left + box->width / 2;
+    int y = area.y1 - page.y1 + box->top + box->height / 2;
+    return (label_clearance_t){
+        .side = LV_MIN(x, width - x),
+        .end = LV_MIN(y, height - y),
+        .corner_radius = LV_MIN(MTG_DISPLAY_CORNER_RADIUS, LV_MIN(width, height) / 2)
+    };
+}
+
+static int line_width(const label_clearance_t *room, int line_height, int width)
+{
+    int inset = 0;
+    int radius = room->corner_radius;
+    int edge = LV_MAX(0, room->end - (line_height + 1) / 2);
+    if (edge < radius) {
+        int dy = radius - edge;
+        inset = radius - (int)sqrtf((float)(radius * radius - dy * dy));
+    }
+    return LV_CLAMP(1, 2 * (room->side - inset) - MTG_SPACE_XS, width);
+}
+
+static const lv_font_t *fit_font(const char *text, int32_t width, int32_t height, unsigned max_px,
+                                 const label_clearance_t *room)
+{
+    static const struct {
+        const lv_font_t *font;
+        unsigned px;
+        bool numeric_only;
+    } faces[] = {
+        {&mtg_font_136, 136, true}, {&mtg_font_88, 88, true},
+        {&mtg_font_80, 80, false},  {&mtg_font_64, 64, false},
+        {&mtg_font_48, 48, false},  {&mtg_font_40, 40, false},
+        {&mtg_font_32, 32, false},  {&mtg_font_24, 24, false},
+        {&mtg_font_16, 16, false}
+    };
+    const char *number = text;
+    if (strncmp(number, "×", sizeof("×") - 1) == 0) number += sizeof("×") - 1;
+    bool numeric = number[strspn(number, "+-/0123456789")] == '\0';
+    for (unsigned i = 0; i < sizeof(faces) / sizeof(faces[0]); ++i) {
+        if ((max_px && faces[i].px > max_px) || (faces[i].numeric_only && !numeric) ||
+            faces[i].font->line_height > height) continue;
+        lv_point_t size;
+        lv_text_get_size(&size, text, faces[i].font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_EXPAND);
+        int available = room ? line_width(room, faces[i].font->line_height, width) : width;
+        if (size.x <= available && size.y <= height) return faces[i].font;
+    }
+    return &mtg_font_16;
+}
+
+const lv_font_t *mtg_fit_font(const char *text, int32_t width, int32_t height, unsigned max_px)
+{
+    return fit_font(text, width, height, max_px, NULL);
+}
+
+const lv_font_t *mtg_value_font(const char *text, int32_t width)
+{
+    return mtg_fit_font(text, width - MTG_SPACE_XS, LV_COORD_MAX, 0);
+}
+
+lv_obj_t *mtg_caption(lv_obj_t *parent, const char *text, const lv_font_t *font,
+                      int x, int y, int width)
+{
+    lv_obj_t *label = mtg_label_create(parent, text, font);
+    lv_obj_set_width(label, width);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
+    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(label, x, y);
+    return label;
+}
+
+lv_obj_t *mtg_title(lv_obj_t *parent, const char *text, const lv_font_t *font, int x, int y, int width)
+{
+    lv_obj_t *label = mtg_caption(parent, text, font, x, y, width);
+    bind_color(label, INK_TITLE, 0);
+    return label;
+}
+
+mtg_label_box_t mtg_label_box(lv_obj_t *parent, int x, int y, int width, int height, unsigned max_px)
+{
+    lv_obj_t *label = mtg_caption(parent, "", MTG_FONT_BODY, x, y, width);
+    return (mtg_label_box_t){
+        .label = label, .left = x, .top = y, .width = width, .height = height, .max_px = max_px
+    };
+}
+
+void mtg_label_box_set_text(const mtg_label_box_t *box, const char *text)
+{
+    label_clearance_t room = label_clearance(box);
+    const lv_font_t *font = fit_font(text, box->width, box->height, box->max_px, &room);
+    int width = line_width(&room, font->line_height, box->width);
+    lv_obj_set_width(box->label, width);
+    lv_obj_set_x(box->label, box->left + (box->width - width) / 2);
+    lv_obj_set_style_text_font(box->label, font, 0);
+    lv_label_set_text(box->label, text);
+    lv_obj_set_y(box->label, box->top + (box->height - lv_obj_get_self_height(box->label)) / 2);
+}
+
+void mtg_center_stat_rows(const mtg_label_box_t rows[3])
+{
+    enum { ROW_COUNT = 3, GAP = 6 };
+    int height[ROW_COUNT], bearing[ROW_COUNT];
+    int stack_height = (ROW_COUNT - 1) * GAP;
+    for (unsigned i = 0; i < ROW_COUNT; ++i) {
+        const lv_font_t *font = lv_obj_get_style_text_font(rows[i].label, 0);
+        // In every tracker face the slash spans the vertical ink of the signed digits.
+        // Its metrics give the visible row height even when the font fitter changes size.
+        lv_font_glyph_dsc_t slash;
+        lv_font_get_glyph_dsc(font, &slash, '/', 0);
+        height[i] = slash.box_h;
+        bearing[i] = font->line_height - font->base_line - slash.box_h - slash.ofs_y;
+        stack_height += height[i];
+    }
+    lv_obj_t *panel = lv_obj_get_parent(rows[0].label);
+    int y = (lv_obj_get_content_height(panel) - stack_height) / 2;
+    for (unsigned i = 0; i < ROW_COUNT; ++i) {
+        lv_obj_set_y(rows[i].label, y - bearing[i]);
+        y += height[i] + GAP;
+    }
+}
+
+void mtg_titled_value_set_text(const mtg_titled_value_t *boxes, const char *title, const char *value)
+{
+    mtg_label_box_t header = boxes->title;
+    if (*value) {
+        mtg_label_box_set_text(&boxes->value, value);
+    } else {
+        int height = boxes->value.top + boxes->value.height - header.top;
+        header.height = height;
+        lv_label_set_text(boxes->value.label, "");
+    }
+    mtg_label_box_set_text(&header, title);
+}
+
+mtg_label_box_t mtg_page_caption(lv_obj_t *parent, int y, int height, mtg_text_role_t role, const char *text)
+{
+    int width = lv_obj_get_content_width(parent) - 2 * MTG_SPACE_LG;
+    mtg_label_box_t box = mtg_label_box(parent, MTG_SPACE_LG, y, width, height, 0);
+    mtg_label_box_style(&box, role, role == MTG_SECTION_TITLE);
+    mtg_label_box_set_text(&box, text);
+    return box;
+}
+
+lv_obj_t *mtg_action(lv_obj_t *parent, const char *text, int x, int y, int width, int height,
+                     mtg_action_style_t style, lv_event_cb_t cb, intptr_t value)
+{
+    lv_obj_t *button = mtg_text_button(parent, text, width, height, style);
+    // Dense keys and suggestion rows share the normal palette, font and radius.
+    lv_obj_set_size(button, width, height);
+    lv_obj_set_pos(button, x, y);
+    lv_obj_t *label = lv_obj_get_child(button, 0);
+    lv_obj_set_width(label, width - MTG_SPACE_XS);
+    lv_obj_set_style_text_font(label, mtg_fit_font(text, width - MTG_SPACE_XS, height, 24), 0);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
+    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_center(label);
+    if (cb) lv_obj_add_event_cb(button, cb, LV_EVENT_CLICKED, (void *)value);
+    return button;
+}
+
+void mtg_action_keep_amount_visible(lv_obj_t *button, mtg_action_style_t style,
+                                    const char *name, const char *amount)
+{
+    lv_obj_t *label = lv_obj_get_child(button, 0);
+    const lv_font_t *font = lv_obj_get_style_text_font(label, 0);
+    int width = lv_obj_get_style_width(label, 0);
+    lv_point_t size;
+    lv_text_get_size(&size, lv_label_get_text(label), font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_EXPAND);
+    if (size.x <= width) return;
+
+    // The combined caption only overflows at the smallest face. Two lines
+    // then fit in a normal touch target, inset from the pill's rounded ends.
+    lv_label_set_text(label, name);
+    lv_obj_set_width(label, width - 2 * MTG_SPACE_SM);
+    lv_obj_align(label, LV_ALIGN_CENTER, 0, -font->line_height / 2);
+    lv_obj_t *value = mtg_label_create(button, amount, font);
+    bind_color(value, action_inks[style], 0);
+    lv_obj_align(value, LV_ALIGN_CENTER, 0, font->line_height / 2);
+}
+
+lv_obj_t *mtg_action_list(lv_obj_t *parent, int x, int y, int width, int height)
+{
+    lv_obj_t *list = lv_obj_create(parent);
+    lv_obj_remove_style_all(list);
+    lv_obj_set_pos(list, x, y);
+    lv_obj_set_size(list, width, height);
+    lv_obj_set_scroll_dir(list, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_AUTO);
+    mtg_style_scrollbar(list);
+    return list;
+}
+
+bool mtg_action_list_fit(lv_obj_t *list, int content_height)
+{
+    lv_obj_update_layout(list);
+    int height = lv_obj_get_height(list);
+    bool scroll = content_height > height;
+    if (!scroll) {
+        lv_obj_set_y(list, lv_obj_get_y(list) + (height - content_height) / 2);
+        lv_obj_set_height(list, content_height);
+    }
+    lv_obj_set_scrollable(list, scroll);
+    lv_obj_set_clickable(list, scroll);
+    return scroll;
+}
+
+void mtg_guard_action_pair(lv_obj_t *left, lv_obj_t *right)
+{
+    lv_obj_set_ext_click_area(left, MTG_SPACE_SM / 2);
+    lv_obj_set_ext_click_area(right, MTG_SPACE_SM / 2);
+}
+
+void mtg_style_keyboard_letters(lv_obj_t *const buttons[], size_t count)
+{
+    if (!count) return;
+    lv_obj_update_layout(buttons[0]);
+    const lv_font_t *shared = NULL;
+    for (size_t i = 0; i < count; ++i) {
+        lv_obj_t *label = lv_obj_get_child(buttons[i], 0);
+        int width = lv_obj_get_width(buttons[i]) - 2 * MTG_KEY_LETTER_INSET;
+        int height = lv_obj_get_height(buttons[i]) - 2 * MTG_KEY_LETTER_INSET;
+        const lv_font_t *fit = mtg_fit_font(lv_label_get_text(label), width, height, 0);
+        if (!shared || fit->line_height < shared->line_height) shared = fit;
+        lv_obj_set_width(label, width);
+    }
+    for (size_t i = 0; i < count; ++i)
+        lv_obj_set_style_text_font(lv_obj_get_child(buttons[i], 0), shared, 0);
+}

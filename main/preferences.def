@@ -1,0 +1,4 @@
+// Stable wire ID, legacy NVS key, factory value, validator, scope, required on join, output hook.
+// Never reuse an ID. Rows can be reordered. Values currently fit in one byte.
+PREFERENCE(THEME,      1, "theme",      MTG_THEME_DEFAULT,     mtg_theme_valid,     true, true, set_theme)
+PREFERENCE(BRIGHTNESS, 2, "brightness", DEVICE_BRIGHTNESS_MAX, pref_brightness_valid, true, true, set_brightness)

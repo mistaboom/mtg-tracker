@@ -1,0 +1,462 @@
+#include "transfer_ui.h"
+#include "device_settings.h"
+#include "number_picker.h"
+#include "play_gesture.h"
+#include "page_slide.h"
+#include "play_markers.h"
+#include "board_diagnostics.h"
+#include "ui_theme.h"
+#include <inttypes.h>
+#include <stdio.h>
+#include <string.h>
+
+enum { PICK, QUANTITY, STATUS, HISTORY };
+static lv_obj_t *screen, *list;
+static int page, scroll_y;
+static uint32_t generation;
+static unsigned editing;
+static counter_list_t available, draft;
+static const char *notice;
+static void draw(void);
+
+// Keep only handles. The service owns the lists and validates their lifetime.
+// A dismissed offer can still be opened locally on Transfers.
+static struct {
+    lv_obj_t *panel;
+    transfer_key_t queue[GROUP_PEERS], dismissed[GROUP_PEERS], shown;
+    unsigned count;
+    uint64_t group, object;
+    uint32_t generation;
+    bool claiming, storage_error, uncertain, painted;
+    transfer_phase_t phase;
+    const char *error;
+} inbox;
+
+static void refresh_inbox(transfer_t *t);
+
+static const char *message(transfer_result_t result)
+{
+    switch (result) {
+    case TX_OK: return NULL;
+    case TX_STACK: return "Separate one creature from\nthe stack before moving counters.";
+    case TX_FULL: return "No room for the whole selection.";
+    case TX_BUSY: return "Finish the current transfer first.";
+    case TX_STORAGE: return "Could not save. Check transfer status\nand try again.";
+    case TX_NO_GROUP: return "Join a group in Settings first.";
+    case TX_ALREADY_ACCEPTED: return "Already accepted. Waiting for\ndelivery confirmation.";
+    default: return "This selection is no longer available.";
+    }
+}
+
+static void done(lv_event_t *event)
+{
+    (void)event;
+    if (transfer_locked(device_transfers())) return;
+    page = PICK;
+    notice = NULL;
+    draw();
+}
+
+static void cancel(lv_event_t *event)
+{
+    (void)event;
+    transfer_t *t = device_transfers();
+    transfer_result_t result = transfer_cancel(t);
+    // A receipt can arrive while the finger is still on Cancel. In that
+    // case show the completed delivery status instead of a pending notice.
+    notice = result == TX_ALREADY_ACCEPTED && t->saved.phase == TRANSFER_SENT
+        ? NULL : message(result);
+    draw();
+}
+
+static void send(lv_event_t *event)
+{
+    (void)event;
+    notice = message(transfer_send(device_transfers(), &draft));
+    if (!notice) {
+        draft.used = 0;
+        page = STATUS;
+    }
+    draw();
+}
+
+static void history(lv_event_t *event)
+{
+    (void)event;
+    scroll_y = lv_obj_get_scroll_y(list);
+    page = HISTORY;
+    notice = NULL;
+    draw();
+}
+
+// Keep selections by name. Receiving can insert a new inventory row ahead
+// of a draft, including while its quantity editor is still open.
+static unsigned selected(const char *name)
+{
+    unsigned i = 0;
+    while (i < draft.used && strcmp(draft.items[i].name, name)) ++i;
+    return i;
+}
+
+static void select_amount(const counter_item_t *item, uint32_t amount)
+{
+    unsigned i = selected(item->name);
+    if (amount) {
+        if (i == draft.used) draft.items[draft.used++] = *item;
+        draft.items[i].amount = amount;
+    } else if (i < draft.used) {
+        draft.items[i] = draft.items[--draft.used];
+    }
+}
+
+static void set_amount(number_picker_result_t result, int32_t value, void *context)
+{
+    (void)context;
+    board_diagnostics_page(DIAG_TRANSFERS);
+    if (result == NUMBER_PICKER_CONFIRM) select_amount(&available.items[editing], value);
+    page = PICK;
+    draw();
+}
+
+static void choose(lv_event_t *event)
+{
+    editing = (uintptr_t)lv_event_get_user_data(event);
+    const counter_item_t *item = &available.items[editing];
+    unsigned i = selected(item->name);
+    scroll_y = lv_obj_get_scroll_y(list);
+    notice = NULL;
+    if (item->amount == 1) {
+        select_amount(item, i == draft.used);
+    } else {
+        number_picker_config_t config = {
+            .title = item->name, .tap_adjust = true, .confirm_label = "Accept",
+            .minimum = 0, .maximum = item->amount,
+            .initial = i < draft.used ? draft.items[i].amount : 1,
+            .on_result = set_amount,
+        };
+        if (number_picker_open(screen, &config)) {
+            page = QUANTITY;
+            return;
+        }
+        notice = "Could not open the number picker.";
+    }
+    draw();
+}
+
+static const char *status(transfer_phase_t phase)
+{
+    switch (phase) {
+    case TRANSFER_OFFERING: return "Waiting for a recipient.\nTap Receive on the destination tracker.";
+    case TRANSFER_CLAIMING: return "Claim requested. Outcome unknown.\nWaiting for the sender.";
+    case TRANSFER_ACCEPTED: return "Accepted. Waiting for the recipient\nto confirm delivery.";
+    case TRANSFER_CREDITED: return "Counters received. Waiting for\nthe sender to confirm the receipt.";
+    case TRANSFER_SENT: return "Accepted and delivered.";
+    case TRANSFER_RECEIVED: return "Counters received.";
+    case TRANSFER_CANCELLED: return "Cancelled. No counters moved.";
+    case TRANSFER_DECLINED: return "Offer closed. No counters received.";
+    default: return "No transfer pending.";
+    }
+}
+
+static bool pressed(void)
+{
+    for (lv_indev_t *p = lv_indev_get_next(NULL); p; p = lv_indev_get_next(p))
+        if (lv_indev_get_state(p) == LV_INDEV_STATE_PRESSED) return true;
+    return false;
+}
+
+static lv_obj_t *action(lv_obj_t *parent, const char *label, int x, int y, int width, int height,
+                        mtg_action_style_t style, lv_event_cb_t cb)
+{
+    lv_obj_t *button = mtg_action(parent, label, x, y, width, height, style, NULL, 0);
+    play_gesture_on_button(button, cb, 0);
+    return button;
+}
+
+static unsigned summary(lv_obj_t *rows, int width, const counter_list_t *items)
+{
+    for (unsigned i = 0; i < items->used; ++i) {
+        const counter_item_t *item = &items->items[i];
+        play_counter_row(rows, i, width, item->name, item->amount, 0, NULL, 0);
+    }
+    return items->used;
+}
+
+static const char *pending_status(const transfer_t *t)
+{
+    if (t->uncertain) return "Restart to check the saved decision.";
+    if (t->storage_error && transfer_locked(t))
+        return "Storage error. Confirmation pending.\nKeep both trackers connected.";
+    return status(t->saved.phase);
+}
+
+static void dismiss(lv_event_t *event)
+{
+    (void)event;
+    transfer_t *t = device_transfers();
+    // Keep one dismissal per sender. Never evict another live dismissal
+    // when a sender repeatedly offers a different selection.
+    if (transfer_offer_selection(t, &inbox.shown)) {
+        unsigned slot = 0;
+        for (unsigned i = 0; i < GROUP_PEERS; ++i) {
+            const transfer_key_t *old = &inbox.dismissed[i];
+            if (old->sender == inbox.shown.sender) { slot = i; break; }
+            bool live = false;
+            for (unsigned j = 0; j < inbox.count; ++j)
+                if (transfer_same_offer(old, &inbox.queue[j])) live = true;
+            if (!live) slot = i;
+        }
+        inbox.dismissed[slot] = inbox.shown;
+    }
+    refresh_inbox(t);
+}
+
+static void receive(lv_event_t *event)
+{
+    (void)event;
+    transfer_t *t = device_transfers();
+    // Use the full key we displayed, even if the slot was reused mid-touch.
+    transfer_result_t result = transfer_claim(t, &inbox.shown);
+    inbox.claiming = result == TX_OK || t->uncertain;
+    inbox.error = message(result);
+    refresh_inbox(t);
+}
+
+static void show_offer(transfer_t *t, const counter_list_t *items)
+{
+    // Keep the underlying screen loaded. Dice can finish its original roll,
+    // and Settings, keyboard and numeric drafts retain their actual widgets.
+    if (!inbox.panel) page_slide_interrupt();
+    inbox.panel = mtg_overlay_prepare(inbox.panel, &inbox.painted);
+    if (!inbox.panel) return;
+    lv_obj_t *panel = inbox.panel;
+    int width = lv_obj_get_content_width(panel) - 2 * MTG_SPACE_LG;
+    int height = lv_obj_get_content_height(panel);
+    int top = MTG_SPACE_MD + MTG_MIN_TOUCH;
+    int bottom = mtg_footer_y(height, MTG_PRIMARY_TOUCH_HEIGHT);
+    char identity[40];
+    snprintf(identity, sizeof(identity), "From %012" PRIX64, inbox.shown.sender);
+    mtg_page_caption(panel, MTG_SPACE_MD, MTG_MIN_TOUCH, MTG_SECTION_TITLE, identity);
+    if (!inbox.claiming) {
+        int left = width / 3;
+        lv_obj_t *dismiss_button = action(panel, "Dismiss", MTG_SPACE_LG, bottom, left,
+                                           MTG_PRIMARY_TOUCH_HEIGHT, MTG_ACTION_PLAIN, dismiss);
+        lv_obj_t *receive_button = action(panel, "Receive", MTG_SPACE_LG + left + MTG_SPACE_SM,
+                                           bottom, width - left - MTG_SPACE_SM,
+                                           MTG_PRIMARY_TOUCH_HEIGHT, MTG_ACTION_PRIMARY, receive);
+        mtg_guard_action_pair(dismiss_button, receive_button);
+        mtg_overlay_guard(dismiss_button, &inbox.painted);
+        mtg_overlay_guard(receive_button, &inbox.painted);
+    }
+    const char *hint = inbox.claiming ? pending_status(t) : inbox.error;
+    if (hint) {
+        int h = MTG_MIN_TOUCH + MTG_SPACE_SM;
+        bottom = inbox.claiming ? mtg_footer_y(height, h) : bottom - h - MTG_SPACE_XS;
+        mtg_page_caption(panel, bottom, h, MTG_CAPTION, hint);
+    }
+    lv_obj_t *rows = mtg_action_list(panel, MTG_SPACE_LG, top, width, bottom - top - MTG_SPACE_XS);
+    play_marker_list_fit(rows, items ? summary(rows, width, items) : 0);
+    lv_obj_update_layout(panel);
+    inbox.phase = t->saved.phase;
+    inbox.uncertain = t->uncertain;
+    inbox.storage_error = t->storage_error;
+}
+
+static transfer_key_t *dismissed(const transfer_key_t *key)
+{
+    for (unsigned i = 0; i < GROUP_PEERS; ++i)
+        if (transfer_same_offer(&inbox.dismissed[i], key)) return &inbox.dismissed[i];
+    return NULL;
+}
+
+static void sync_queue(const transfer_t *t)
+{
+    if (inbox.group != t->observed_group || inbox.object != t->saved.object) {
+        inbox.group = t->observed_group;
+        inbox.object = t->saved.object;
+        memset(inbox.dismissed, 0, sizeof(inbox.dismissed));
+    }
+    // Compact in place before appending newly confirmed handles. Slot reuse,
+    // unrelated beacons and late fragments cannot reorder a visible offer.
+    unsigned n = 0;
+    for (unsigned i = 0; i < inbox.count; ++i)
+        if (transfer_offer_selection(t, &inbox.queue[i])) inbox.queue[n++] = inbox.queue[i];
+    for (unsigned i = 0; i < GROUP_PEERS; ++i) {
+        const transfer_offer_t *o = &t->offers[i];
+        if (!o->ready) continue;
+        unsigned j = 0;
+        while (j < n && !transfer_same_key(&inbox.queue[j], &o->key)) ++j;
+        if (j == n) inbox.queue[n++] = o->key;
+    }
+    inbox.count = n;
+    inbox.generation = t->generation;
+}
+
+static void refresh_inbox(transfer_t *t)
+{
+    if (inbox.generation != t->generation) sync_queue(t);
+    if (inbox.claiming && (transfer_locked(t) || t->uncertain)) {
+        if (inbox.phase != t->saved.phase || inbox.uncertain != t->uncertain ||
+            inbox.storage_error != t->storage_error)
+            show_offer(t, t->uncertain && !transfer_locked(t)
+                       ? transfer_offer_selection(t, &inbox.shown) : &t->saved.selection);
+        return;
+    }
+    // Never replace the actions under a held finger. An obsolete release
+    // cannot claim anything because the service revalidates the shown key.
+    if (inbox.panel && pressed()) return;
+    inbox.claiming = false;
+    if (!transfer_locked(t) && !t->uncertain) {
+        for (unsigned i = 0; i < inbox.count; ++i) {
+            transfer_key_t *key = &inbox.queue[i];
+            if (dismissed(key)) continue;
+            bool same = inbox.panel && transfer_same_key(key, &inbox.shown);
+            if (same && !inbox.error) return;
+            if (!same) inbox.error = NULL;
+            inbox.shown = *key;
+            show_offer(t, transfer_offer_selection(t, key));
+            inbox.error = NULL;
+            return;
+        }
+    }
+    if (inbox.panel) {
+        lv_obj_delete(inbox.panel);
+        inbox.panel = NULL;
+    }
+}
+
+static void review(lv_event_t *event)
+{
+    unsigned i = (uintptr_t)lv_event_get_user_data(event);
+    transfer_t *t = device_transfers();
+    if (generation != t->generation || !t->offers[i].ready) return;
+    transfer_key_t *key = dismissed(&t->offers[i].key);
+    if (key) *key = (transfer_key_t){0};
+    refresh_inbox(t);
+}
+
+static unsigned choices(const transfer_t *t, int width, int bottom, const char **hint)
+{
+    unsigned count = 0;
+    counter_inventory(&t->model->active, &available);
+    for (unsigned i = 0; i < available.used; ++i) {
+        const counter_item_t *item = &available.items[i];
+        unsigned j = selected(item->name);
+        play_counter_row(list, count++, width, item->name, item->amount,
+                         j < draft.used ? draft.items[j].amount : 0, choose, i);
+    }
+    *hint = count ? "Tap a counter to select how many." : "No counters to send.\nWaiting for offers.";
+    for (unsigned i = 0; i < GROUP_PEERS; ++i) {
+        if (!t->offers[i].ready) continue;
+        char label[40];
+        snprintf(label, sizeof(label), "Offer from %012" PRIX64, t->offers[i].key.sender);
+        play_marker_row(list, count++, width, label, MTG_ACTION_PLAIN, review, i);
+    }
+    if (t->saved.phase != TRANSFER_IDLE)
+        play_marker_row(list, count++, width, "Last transfer", MTG_ACTION_PLAIN, history, 0);
+    if (draft.used) {
+        static char total[64];
+        uint64_t amount = 0;
+        for (unsigned i = 0; i < draft.used; ++i) amount += draft.items[i].amount;
+        snprintf(total, sizeof(total), "%" PRIu64 " %s selected", amount, amount == 1 ? "counter" : "counters");
+        *hint = total;
+    }
+    if (!transfer_has_group(t)) *hint = message(TX_NO_GROUP);
+    lv_obj_t *button = action(screen, "Send", MTG_SPACE_LG, bottom, width, MTG_MIN_TOUCH,
+                              MTG_ACTION_PRIMARY, send);
+    if (!draft.used || !transfer_has_group(t)) {
+        mtg_button_disable(button);
+        lv_obj_set_clickable(button, false);
+    }
+    return count;
+}
+
+static void draw(void)
+{
+    transfer_t *t = device_transfers();
+    generation = t ? t->generation : 0;
+    lv_obj_clean(screen);
+    int width = lv_obj_get_content_width(screen) - 2 * MTG_SPACE_LG;
+    int bottom = mtg_footer_y(lv_obj_get_content_height(screen), MTG_MIN_TOUCH);
+    int top = MTG_SPACE_MD + MTG_MIN_TOUCH;
+    int hint_height = MTG_MIN_TOUCH + MTG_SPACE_SM;
+    int hint_y = bottom - hint_height - MTG_SPACE_XS;
+    char identity[48];
+    const char *title = "Transfers", *hint;
+    unsigned count = 0;
+    list = mtg_action_list(screen, MTG_SPACE_LG, top, width, hint_y - top);
+    if (t && t->uncertain) {
+        title = "Outcome unknown";
+        if (transfer_locked(t)) count = summary(list, width, &t->saved.selection);
+        hint = pending_status(t);
+        notice = NULL;
+    } else if (!t) {
+        hint = "Transfer storage unavailable.\nRestart to check the last outcome.";
+    } else if (page == PICK) {
+        count = choices(t, width, bottom, &hint);
+    } else {
+        transfer_phase_t phase = t->saved.phase;
+        title = page == HISTORY ? "Last transfer" : "Transfer status";
+        hint = pending_status(t);
+        count = summary(list, width, &t->saved.selection);
+        if (phase == TRANSFER_OFFERING || phase == TRANSFER_ACCEPTED) {
+            snprintf(identity, sizeof(identity), "From %012" PRIX64, t->saved.key.sender);
+            title = identity;
+            action(screen, "Cancel", MTG_SPACE_LG, bottom, width, MTG_MIN_TOUCH, MTG_ACTION_PLAIN, cancel);
+        } else if (!transfer_locked(t)) {
+            action(screen, "Done", MTG_SPACE_LG, bottom, width, MTG_MIN_TOUCH, MTG_ACTION_PLAIN, done);
+        }
+    }
+    if (play_marker_list_fit(list, count)) {
+        play_gesture_enable(list);
+        if (page == PICK) lv_obj_scroll_to_y(list, scroll_y, LV_ANIM_OFF);
+    }
+    mtg_page_caption(screen, MTG_SPACE_MD, MTG_MIN_TOUCH, MTG_SECTION_TITLE, title);
+    mtg_page_caption(screen, hint_y, hint_height, MTG_CAPTION, notice ? notice : hint);
+    lv_obj_update_layout(screen);
+}
+
+lv_obj_t *transfer_ui_create(void)
+{
+    memset(&inbox, 0, sizeof(inbox));
+    screen = mtg_screen_create();
+    play_gesture_enable(screen);
+    return screen;
+}
+
+bool transfer_ui_overlay_active(void)
+{
+    return inbox.panel != NULL;
+}
+
+bool transfer_ui_can_leave(void)
+{
+    transfer_t *t = device_transfers();
+    return page != QUANTITY && !transfer_locked(t) && !(t && t->uncertain);
+}
+
+void transfer_ui_prepare(void)
+{
+    transfer_t *t = device_transfers();
+    page = transfer_locked(t) ? STATUS : PICK;
+    notice = NULL;
+    scroll_y = 0;
+    draft.used = 0;
+    draw();
+}
+
+void transfer_ui_refresh(void)
+{
+    transfer_t *t = device_transfers();
+    if (!t) return;
+    refresh_inbox(t);
+    if (lv_screen_active() != screen || generation == t->generation || pressed()) return;
+    if (page == QUANTITY) {
+        number_picker_set_maximum(screen, counter_available(&t->model->active, available.items[editing].name));
+        generation = t->generation;
+        return;
+    }
+    if (page == PICK) scroll_y = lv_obj_get_scroll_y(list);
+    if (page == STATUS) notice = NULL;
+    draw();
+}
