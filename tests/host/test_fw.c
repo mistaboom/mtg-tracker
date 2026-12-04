@@ -30,7 +30,8 @@ typedef struct {
 } device_t;
 
 static slot_t base, update;
-static device_t devices[3];
+enum { SEATS = GROUP_PEERS + 1 };
+static device_t devices[SEATS];
 static sim_t air;
 
 static slot_t *slot(void *ctx, bool running)
@@ -265,6 +266,7 @@ static void reject(void)
     puts("Rejected wrong key, signature, board, project, version, descriptor, digest and length. "
          "Interrupted staging recovered; corrupt flash could neither activate nor serve.");
 }
+#endif
 
 static void rollback_cases(void)
 {
@@ -283,22 +285,25 @@ static void rollback_cases(void)
         d->active = 0;
         assert(boot(d, false, true, false, true));
         assert(boot(d, false, true, true, true));
-        assert(d->saved.failed == 2 && d->saved.phase == FW_IDLE && !fw_offer(&d->f, &v2));
+        assert(d->f.healthy && d->saved.accepted == fw_version(&base.m));
+        assert(d->saved.failed == fw_version(&update.m) && d->saved.phase == FW_IDLE);
+        assert(!fw_offer(&d->f, &update.m));
+#ifndef FW_REAL_ASSETS
         assert(fw_offer(&d->f, &v3));
         fw_cancel(&d->f);
+#endif
     }
     fresh(d, &base);
-    assert(stream(d, &v2, update.image, update.len) && fw_choose(&d->f, true, true));
+    assert(stream(d, &update.m, update.image, update.len) && fw_choose(&d->f, true, true));
     d->active = 1;
     d->fail_save = true;
     assert(!boot(d, true, true, false, true) && d->confirms == 1);
     d->fail_save = false;
     assert(boot(d, false, true, false, true));
-    assert(!d->saved.failed && d->saved.accepted == 2);
+    assert(!d->saved.failed && d->saved.accepted == fw_version(&update.m));
     puts("USB seed, failed self-test, failed confirmation, pre-confirmation crash, "
          "failed-version suppression and post-confirmation recovery passed.");
 }
-#endif
 
 static void load(const char *path, void *dst, size_t n)
 {
@@ -340,7 +345,7 @@ static unsigned dropped, duplicated, frames;
 static void step(bool loss)
 {
     sim_tick(&air, 20);
-    for (unsigned j = 0; j < 3; ++j)
+    for (unsigned j = 0; j < SEATS; ++j)
         if (air.node[j].on)
             fw_peer_tick(&devices[j].peer, air.node[j].ms);
     while (air.pending) {
@@ -358,23 +363,29 @@ static void step(bool loss)
     }
 }
 
-static void table(bool second_source)
+static void members(unsigned count, bool second_source)
 {
-    sim_init(&air, 3);
+    assert(count >= 3 && count <= SEATS);
+    sim_init(&air, count);
     assert(group_create(&air.node[0].group, 1234, "Table"));
-    for (unsigned j = 1; j < 3; ++j) group_discover(&air.node[j].group, true);
+    for (unsigned j = 1; j < count; ++j) group_discover(&air.node[j].group, true);
     sim_run(&air, 3000);
-    for (unsigned j = 1; j < 3; ++j) assert(group_join(&air.node[j].group, 1234));
+    for (unsigned j = 1; j < count; ++j) assert(group_join(&air.node[j].group, 1234));
     sim_run(&air, 3000);
-    for (unsigned j = 0; j < 3; ++j) {
+    for (unsigned j = 0; j < count; ++j) {
         assert(air.node[j].group.saved.id == 1234);
         fresh(devices + j, j == 0 || (j == 2 && second_source) ? &update : &base);
         bind_peer(j);
         air.node[j].ms = UINT32_MAX - 800;
     }
+    dropped = duplicated = frames = 0;
+}
+
+static void table(bool second_source)
+{
+    members(3, second_source);
     sim_connect(&air, 0, 2, false);
     sim_connect(&air, 1, 2, false);
-    dropped = duplicated = frames = 0;
 }
 
 static void until_partial(void)
@@ -423,6 +434,54 @@ static void cascade(void)
     printf("A to B, then B to C without A: %u bytes each, %u dropped, %u duplicated, "
            "%zu-byte largest group frame, %zu-byte host peer state.\n",
            (unsigned)update.len, dropped, duplicated, air.largest_frame, sizeof(fw_peer_t));
+}
+
+static void full_table(void)
+{
+    members(SEATS, false);
+    // Only B can hear A. C through H miss both A's firmware and settings.
+    for (unsigned j = 2; j < SEATS; ++j) {
+        sim_connect(&air, 0, j, false);
+        sim_connect(&air, 1, j, false);
+    }
+    assert(group_save(&air.node[0].group, PREF_BRIGHTNESS, 56));
+    assert(group_save(&air.node[0].group, PREF_THEME, 19));
+    until_ready(1);
+    assert(!air.pending);
+    sim_off(&air.node[0]);
+    for (unsigned j = 2; j < SEATS; ++j) {
+        assert(!devices[j].begins);
+        assert(group_value(&air.node[j].group, PREF_BRIGHTNESS) != 56);
+        assert(group_value(&air.node[j].group, PREF_THEME) != 19);
+        sim_connect(&air, 1, j, true);
+    }
+    // All six can download concurrently, but none can serve the new
+    // image until its own trial boot succeeds.
+    for (unsigned j = 2; j < SEATS; ++j) until_ready(j);
+    for (unsigned j = 1; j < SEATS; ++j) {
+        device_t *d = &devices[j];
+        assert(d->active == 1 && d->confirms == 1);
+        assert(boot(d, false, true, true, true));
+        sim_boot(&air.node[j]);
+        bind_peer(j);
+        tracker_group_t *g = &air.node[j].group;
+        assert(g->saved.id == 1234 && group_value(g, PREF_BRIGHTNESS) == 56);
+        assert(group_value(g, PREF_THEME) == 19);
+    }
+    // Allow multiple offers after the reboot. No one starts another write.
+    for (unsigned t = 0; t < 1500; ++t) step(true);
+    assert(!air.node[0].on && dropped && duplicated);
+    for (unsigned j = 1; j < SEATS; ++j) {
+        device_t *d = &devices[j];
+        assert(d->begins == 1 && d->selections == 1 && d->confirms == 1);
+        assert(d->f.healthy && d->saved.phase == FW_IDLE && !d->f.writing);
+        assert(d->saved.accepted == fw_version(&update.m));
+    }
+    printf("%u members, v%u to v%u. A left after B confirmed. "
+           "All %u recipients kept settings and installed once. "
+           "%u frames dropped, %u duplicated.\n",
+           SEATS, (unsigned)fw_version(&base.m), (unsigned)fw_version(&update.m),
+           SEATS - 1, dropped, duplicated);
 }
 
 static void concurrent(void)
@@ -483,12 +542,13 @@ int main(int argc, char **argv)
     fixture(&base, v1);
     fixture(&update, v2);
     reject();
-    rollback_cases();
 #endif
+    rollback_cases();
     schedule_test();
     memory_source();
     cascade();
     switch_source();
     concurrent();
+    full_table();
     return 0;
 }

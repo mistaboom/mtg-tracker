@@ -267,7 +267,7 @@ static void cancel_first(void)
 
 static void lost_ack(void)
 {
-    table(2);
+    table(GROUP_PEERS + 1);
     stock(2);
     send(&shield);
     claim(1);
@@ -585,7 +585,7 @@ static unsigned draw(unsigned limit)
 
 static void stress(void)
 {
-    enum { PLAYERS = 4, UNITS = 200 };
+    enum { PLAYERS = GROUP_PEERS + 1, UNITS = 200 };
     table(PLAYERS);
     stock(UNITS);
     send(&shield);
@@ -630,7 +630,7 @@ static void stress(void)
         }
         unsigned total = 0;
         for (unsigned i = 0; i < PLAYERS; ++i) total += copies(i, "Shield", MARK_COUNTER);
-        // At most two disjoint pairs can have a unit in transit.
+        // At most PLAYERS / 2 disjoint pairs can have a unit in transit.
         assert(total <= UNITS && total >= UNITS - PLAYERS / 2);
     }
     for (unsigned i = 0; i < PLAYERS; ++i) {
