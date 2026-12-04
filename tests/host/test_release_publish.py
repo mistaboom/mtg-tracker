@@ -81,6 +81,7 @@ class Public:
             if method == "PATCH":
                 self.events.append("release")
                 release.update(data)
+                release["immutable"] = True
             return release
 
 
@@ -151,6 +152,14 @@ class Transaction(unittest.TestCase):
             self.assertEqual(api.call_args_list[0].args, ("/git/ref/heads/gh-pages",))
             self.assertEqual(api.call_args_list[-1].args,
                              ("/git/refs/heads/gh-pages", "PATCH", dict(sha="new", force=False)))
+
+    def test_unlocked_release_blocks_promotion(self):
+        with patch.object(p, "anonymous", side_effect=ValueError), self.assertRaises(ValueError):
+            self.publish()
+        self.gh.releases["0"]["immutable"] = False
+        with self.assertRaisesRegex(ValueError, "locked"):
+            self.publish()
+        self.assertNotIn("pointer", self.gh.events)
 
     def test_partial_draft_reuses_assets(self):
         original = self.gh.api

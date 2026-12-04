@@ -154,6 +154,7 @@ def release_pair(gh, tag, commit, validation, prefix, assets, existing):
     final = gh.api(f"/releases/{rid}")
     require(not final["draft"] and final["tag_name"] == tag and final["prerelease"] == validation,
             "release state changed")
+    require(final.get("immutable") is True, "GitHub has not locked the published tag and assets")
     check_assets(gh, final, assets)
 
 

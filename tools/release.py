@@ -149,6 +149,8 @@ def prepare(n, reviewed):
     receipt = BASE / f"{n}.reservation"
     if n in existing:
         entries = set(oid("ls-tree", "--name-only", f"{vault}:{n}").splitlines())
+        require(json.loads(read(vault, n, "reservation.json"))["source"] == reviewed,
+                "this number belongs to a different reviewed revision")
         if "archive.sig" in entries:
             restore(vault, n, out)
             return
@@ -158,8 +160,15 @@ def prepare(n, reviewed):
     else:
         require(not out.exists(), "unregistered output exists")
         ticket = reserve(n, reviewed, existing)
-        with receipt.open("xb") as f:
-            f.write(ticket)
+        if receipt.exists():
+            # The first push may have failed before the remote accepted it.
+            ticket = receipt.read_bytes()
+            old = json.loads(ticket)
+            require(old["version"] == n and old["source"] == reviewed
+                    and not (BASE / f"{n}.started").exists(), "conflicting local reservation")
+        else:
+            with receipt.open("xb") as f:
+                f.write(ticket)
         vault = append(vault, {f"{n}/reservation.json": ticket}, f"Reserve firmware {n} at {reviewed}", source=reviewed)
     if not out.exists():
         # A lost or partial build cannot silently yield a second image.
