@@ -2,9 +2,12 @@
 
 #include "lvgl.h"
 
-// No text widget ever receives the secret. The submit callback borrows the
-// draft synchronously, navigates on success and returns an error otherwise.
+typedef enum { ENTRY_NETWORK_NAME, ENTRY_PASSWORD, ENTRY_JOIN_CODE } entry_kind_t;
+
+// Only the network name is displayed. Passwords and Join codes stay out of
+// text widgets. The callback borrows the draft synchronously and navigates
+// on success or returns an error. Clear on transitions, preserve on redraw.
 typedef const char *(*password_submit_t)(const char *draft);
-void password_ui_draw(lv_obj_t *screen, const char *subject, bool join_code,
-                      password_submit_t submit, lv_event_cb_t cancel);
+void password_ui_draw(lv_obj_t *screen, entry_kind_t kind, const char *subject,
+                      const char *back_label, password_submit_t submit, lv_event_cb_t back);
 void password_ui_clear(void);

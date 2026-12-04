@@ -80,7 +80,8 @@ static void service(sim_node_t *n)
     if (!a.pause_station && profile && !w->saved.disabled) {
         station[i] = NET_NOT_FOUND;
         for (unsigned j = 0; j < 2; ++j) {
-            if (memcmp(profile->network.bssid, ap[j].bssid, 6)) continue;
+            if (profile->network.hidden ? strcmp(profile->network.ssid, ap[j].ssid) :
+                                          memcmp(profile->network.bssid, ap[j].bssid, 6)) continue;
             station[i] = !strcmp(profile->password, password[j]) ? NET_ONLINE : NET_BAD_PASSWORD;
             if (station[i] == NET_ONLINE) n->channel = ap[j].channel;
         }
@@ -194,6 +195,57 @@ static void offline_join(void)
     assert(wifi_edit(&syncs[1], &ap[0], second));
     run(45000);
     assert(syncs[0].saved.revision == 1 && !strcmp(wifi_selected(&syncs[0])->password, second));
+}
+
+// Continue with the two enrolled devices from offline_join. Only a local
+// profile that has acquired an address may replace the table's working one.
+static void hidden_network(void)
+{
+    wifi_sync_t *writer = &syncs[1], *peer = &syncs[0];
+    wifi_network_t hidden = {.ssid=" Case sensitive 123456789012345 ", .hidden=true};
+    assert(strlen(hidden.ssid) == 32);
+    unsigned before = nodes[1].commits;
+    assert(!wifi_edit(writer, &(wifi_network_t){.hidden=true}, second));
+    assert(!wifi_edit(writer, &(wifi_network_t){.ssid="tab\tname", .hidden=true}, second));
+    assert(!wifi_edit(writer, &(wifi_network_t){.ssid="x", .hidden=true, .open=true}, ""));
+    assert(!wifi_edit(writer, &(wifi_network_t){.ssid="x", .hidden=true, .channel=1}, second));
+    assert(!wifi_edit(writer, &(wifi_network_t){.ssid="x", .hidden=true, .bssid={2}}, second));
+    assert(!wifi_edit(writer, &(wifi_network_t){.ssid="x"}, second));
+    assert(!wifi_edit(writer, &hidden, "short"));
+    assert(!wifi_edit(writer, &hidden, "z123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"));
+    wifi_network_t too_long = hidden;
+    too_long.ssid[32] = '!';
+    assert(!wifi_edit(writer, &too_long, second));
+    assert(nodes[1].commits == before);
+
+    strcpy(ap[0].ssid, hidden.ssid);
+    assert(wifi_edit(writer, &hidden, "incorrect"));
+    sim_boot(&nodes[1]);
+    run(8000);
+    assert(writer->saved.pending && writer->saved.revision == 1);
+    assert(!wifi_selected(peer)->network.hidden);
+    assert(wifi_edit(writer, &hidden, second));
+    run(50000);
+    assert(!writer->saved.pending && writer->saved.revision == 2 && peer->saved.revision == 2);
+    for (unsigned i = 0; i < 2; ++i) {
+        sim_boot(&nodes[i]);
+        const wifi_profile_t *profile = wifi_selected(&syncs[i]);
+        assert(profile && !memcmp(&profile->network, &hidden, sizeof(hidden)));
+        assert(!strcmp(profile->password, second));
+        assert(group_value(&nodes[i].group, PREF_BRIGHTNESS) == 63);
+    }
+    // The v1 decoder requires a nonzero AP address, channel 1..14 and a
+    // protected password. A reserved multicast marker meets those limits
+    // without ever matching a real infrastructure AP on rollback.
+    const uint8_t *local_record = nodes[1].flash + 4 + PAIR_GIFT_SIZE;
+    assert(!memcmp(local_record, hidden.ssid, 33));
+    assert((local_record[33] & 1) && local_record[39] == 1 && !local_record[40]);
+    assert(!strcmp((const char *)local_record+41, second));
+    assert(group_forget(&nodes[0].group) && group_forget(&nodes[1].group));
+    sim_boot(&nodes[0]);
+    sim_boot(&nodes[1]);
+    assert(!wifi_selected(peer));
+    assert(wifi_selected(writer)->network.hidden && !strcmp(wifi_selected(writer)->network.ssid, hidden.ssid));
 }
 
 int main(void)
@@ -318,6 +370,7 @@ int main(void)
     sim_boot(&nodes[7]);
     assert(!wifi_selected(&syncs[7]));
     offline_join();
+    hidden_network();
     for (unsigned i = 0; i < SIM_NODES; ++i) wifi_sync_reset(&syncs[i]);
-    puts("Eight private members, adjacent table, denial, offline opt-out, rotation, channel moves and Forget passed");
+    puts("Eight private members, adjacent table, denial, offline opt-out, rotation, channel moves, hidden profiles and Forget passed");
 }

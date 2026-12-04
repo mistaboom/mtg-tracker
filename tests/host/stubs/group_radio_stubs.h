@@ -64,7 +64,7 @@ static int xQueueReceive(QueueHandle_t q, void *item, int wait)
 
 enum failure {
     NONE, NETIF, LOOP, INIT, STORAGE, MODE, START, POWER, SET_CHANNEL, NOW_INIT,
-    ADD_PEER, REGISTER, COUNT_PEERS, SEND, NOW_STOP, STOP, DEINIT, CLEAR_CONFIG
+    ADD_PEER, REGISTER, COUNT_PEERS, SEND, NOW_STOP, STOP, DEINIT, CLEAR_CONFIG, SCAN_COUNT, SCAN_READ, SCAN_SHORT
 };
 static enum failure fault;
 static bool driver, rf, espnow, connecting, scan_in_progress;
@@ -200,7 +200,14 @@ typedef int esp_netif_config_t;
 #define ESP_NETIF_DEFAULT_WIFI_STA() 1
 typedef struct { struct { uint32_t addr; } ip; } esp_netif_ip_info_t;
 typedef struct { esp_netif_t *esp_netif; esp_netif_ip_info_t ip_info; } ip_event_got_ip_t;
-typedef struct { int status; } wifi_event_sta_scan_done_t;
+typedef struct { int status; uint8_t number; } wifi_event_sta_scan_done_t;
+enum { WIFI_SCAN_TYPE_ACTIVE };
+typedef struct {
+    uint8_t *ssid, *bssid, channel;
+    int scan_type;
+    bool show_hidden;
+    struct { struct { unsigned min, max; } active; } scan_time;
+} wifi_scan_config_t;
 typedef struct { int reason; } wifi_event_sta_disconnected_t;
 typedef struct { uint8_t schan, nchan; } wifi_country_t;
 typedef struct { uint8_t ssid[33], bssid[6], primary; int authmode; } wifi_ap_record_t;
@@ -216,8 +223,8 @@ typedef struct {
 static esp_netif_t interface;
 static esp_netif_ip_info_t lease;
 static wifi_config_t configured;
-static wifi_ap_record_t available[4], associated_ap;
-static unsigned found, next_record, attempts;
+static wifi_ap_record_t available[32], associated_ap;
+static unsigned found, attempts;
 typedef void (*event_fn)(void *, esp_event_base_t, int32_t, void *);
 static event_fn events[3];
 
@@ -236,19 +243,29 @@ static int esp_wifi_get_country(wifi_country_t *out)
     *out = (wifi_country_t){1,11};
     return ESP_OK;
 }
-static int esp_wifi_scan_start(void *cfg, bool block)
+static int esp_wifi_scan_start(const wifi_scan_config_t *cfg, bool block)
 {
-    assert(rf && !cfg && !block && !scan_in_progress);
+    assert(rf && cfg && !block && !scan_in_progress);
+    assert(!cfg->ssid && !cfg->bssid && !cfg->channel && cfg->show_hidden);
+    assert(cfg->scan_type == WIFI_SCAN_TYPE_ACTIVE && cfg->scan_time.active.max >= 200);
     scan_in_progress = true;
-    next_record = 0;
     return ESP_OK;
 }
 static int esp_wifi_scan_stop(void) { scan_in_progress = false; return ESP_OK; }
-static int esp_wifi_scan_get_ap_record(wifi_ap_record_t *ap)
+static int esp_wifi_scan_get_ap_num(uint16_t *num)
 {
     assert(!scan_in_progress);
-    if (next_record == found) return ESP_FAIL;
-    *ap = available[next_record++];
+    if (fault == SCAN_COUNT) return ESP_FAIL;
+    *num = found;
+    return ESP_OK;
+}
+static int esp_wifi_scan_get_ap_records(uint16_t *num, wifi_ap_record_t *aps)
+{
+    assert(!scan_in_progress && *num == found && found);
+    if (fault == SCAN_READ) return ESP_FAIL;
+    if (fault == SCAN_SHORT) --*num;
+    memcpy(aps, available, *num * sizeof(*aps));
+    found = 0;
     return ESP_OK;
 }
 static int esp_wifi_clear_ap_list(void) { found = 0; return ESP_OK; }
@@ -261,7 +278,7 @@ static int esp_wifi_set_config(int ifx, const wifi_config_t *cfg)
 }
 static int esp_wifi_connect(void)
 {
-    assert(rf && !scan_in_progress && !connecting && configured.sta.bssid_set);
+    assert(rf && !scan_in_progress && !connecting && configured.sta.ssid[0]);
     connecting = true;
     ++attempts;
     return ESP_OK;

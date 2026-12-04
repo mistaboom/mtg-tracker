@@ -33,11 +33,23 @@ static bool trusted(const wifi_saved_t *s)
     return memcmp(s->key, (uint8_t[32]){0}, 32) != 0;
 }
 
+// Keep the fixed v1 profile readable on rollback and by older group relays.
+// A multicast address can never identify a station's infrastructure AP.
+// Old firmware preserves the record but cannot associate to this marker.
+// Neither the placeholder channel nor the marker goes to the new driver.
+static const uint8_t manual_bssid[6] = {0x03, 'M', 'T', 'G', 'H', 1};
+
 static bool valid(const wifi_profile_t *p)
 {
     const wifi_network_t *n = &p->network;
-    if (!n->ssid[0] || n->ssid[32] || !n->channel || n->channel > 14 ||
-        !memcmp(n->bssid, (uint8_t[6]){0}, 6) || p->password[64]) return false;
+    if (!n->ssid[0] || n->ssid[32] || p->password[64]) return false;
+    bool unpinned = !memcmp(n->bssid, (uint8_t[6]){0}, 6);
+    if (n->hidden) {
+        if (n->open || n->channel || !unpinned) return false;
+        for (const unsigned char *c = (const unsigned char *)n->ssid; *c; ++c)
+            if (*c < 32 || *c > 126) return false;
+    } else if (!n->channel || n->channel > 14 || unpinned ||
+               !memcmp(n->bssid, manual_bssid, 6)) return false;
     size_t len = strlen(p->password);
     if (n->open) return !len;
     if (len < 8) return false;
@@ -51,8 +63,8 @@ static bool valid(const wifi_profile_t *p)
 static void pack(uint8_t *out, const wifi_profile_t *p)
 {
     memcpy(out, p->network.ssid, 33);
-    memcpy(out + 33, p->network.bssid, 6);
-    out[39] = p->network.channel;
+    memcpy(out + 33, p->network.hidden ? manual_bssid : p->network.bssid, 6);
+    out[39] = p->network.hidden ? 1 : p->network.channel;
     out[40] = p->network.open;
     memcpy(out + 41, p->password, 65);
 }
@@ -60,8 +72,11 @@ static void pack(uint8_t *out, const wifi_profile_t *p)
 static bool unpack(wifi_profile_t *p, const uint8_t *in)
 {
     memcpy(p->network.ssid, in, 33);
-    memcpy(p->network.bssid, in + 33, 6);
-    p->network.channel = in[39];
+    p->network.hidden = !memcmp(in + 33, manual_bssid, 6);
+    if (p->network.hidden && in[39] != 1) return false;
+    if (p->network.hidden) memset(p->network.bssid, 0, 6);
+    else memcpy(p->network.bssid, in + 33, 6);
+    p->network.channel = p->network.hidden ? 0 : in[39];
     p->network.open = in[40] != 0;
     memcpy(p->password, in + 41, 65);
     return in[40] <= 1 && (valid(p) || !memcmp(in, (uint8_t[PROFILE]){0}, PROFILE));

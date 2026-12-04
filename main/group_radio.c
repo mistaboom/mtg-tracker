@@ -6,6 +6,7 @@
 
 #include <stdatomic.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 // The native driver test supplies the same calls before including this file.
 #ifdef ESP_PLATFORM
@@ -85,8 +86,11 @@ static void network_event(void *ctx, esp_event_base_t base, int32_t id, void *da
 {
     (void)ctx;
     if (base == WIFI_EVENT) {
-        if (id == WIFI_EVENT_SCAN_DONE)
-            atomic_store(&scan_result, ((wifi_event_sta_scan_done_t *)data)->status ? -1 : 1);
+        if (id == WIFI_EVENT_SCAN_DONE) {
+            const wifi_event_sta_scan_done_t *event = data;
+            // Encode success and the reported count together. Zero means pending.
+            atomic_store(&scan_result, event->status ? -1 : 1 + (int)event->number);
+        }
         if (id == WIFI_EVENT_STA_CONNECTED) {
             atomic_store(&got_ip, 0);
             atomic_store(&linked, true);
@@ -218,6 +222,7 @@ static esp_err_t start(void)
     esp_log_level_set("wifi", ESP_LOG_NONE);
     esp_log_level_set("wpa", ESP_LOG_NONE);
     esp_log_level_set("WIFI", ESP_LOG_NONE);
+    esp_log_level_set("esp_netif_handlers", ESP_LOG_WARN); // Suppress local addresses.
     ESP_RETURN_ON_ERROR(setup_station(), TAG, "station interface");
     xQueueReset(handoff);
     xQueueReset(queue);
@@ -332,6 +337,10 @@ static void report(network_state_t state, uint8_t channel, uint32_t address)
         snprintf(ip, sizeof(ip), "%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
     }
     if (status.state == state && status.channel == channel && !strcmp(ip, status.ip)) return;
+    if (state == NET_ONLINE)
+        ESP_LOGI(TAG, "station associated, DHCP event and interface address match");
+    else if (state == NET_ASSOCIATED)
+        ESP_LOGI(TAG, "station associated, waiting for DHCP");
     status.state = state;
     status.channel = channel;
     memcpy(status.ip, ip, sizeof(ip));
@@ -348,28 +357,57 @@ bool group_radio_scan(void)
     return true;
 }
 
-static void finish_scan(bool success)
+static bool personal(int auth)
 {
-    wifi_ap_record_t ap;
-    status.count = 0;
-    while (success && status.count < MTG_AP_MAX &&
-           esp_wifi_scan_get_ap_record(&ap) == ESP_OK) {
-        if (!ap.ssid[0] || ap.primary < first_channel || ap.primary > last_channel) continue;
-        switch (ap.authmode) {
-        case WIFI_AUTH_OPEN:
-        case WIFI_AUTH_WPA2_PSK:
-        case WIFI_AUTH_WPA_WPA2_PSK:
-        case WIFI_AUTH_WPA2_WPA3_PSK:
-        case WIFI_AUTH_WPA3_PSK: break;
-        default: continue;
-        }
-        // Preserve distinct BSSIDs even when the displayed names match.
-        wifi_network_t *net = &status.aps[status.count++];
-        *net = (wifi_network_t){.channel = ap.primary, .open = ap.authmode == WIFI_AUTH_OPEN};
-        memcpy(net->ssid, ap.ssid, sizeof(net->ssid)-1);
-        memcpy(net->bssid, ap.bssid, sizeof(net->bssid));
+    return auth == WIFI_AUTH_WPA2_PSK || auth == WIFI_AUTH_WPA_WPA2_PSK ||
+           auth == WIFI_AUTH_WPA2_WPA3_PSK || auth == WIFI_AUTH_WPA3_PSK;
+}
+
+// Read the completed list in RSSI order. The old one-at-a-time loop treated
+// every driver read error as end-of-list, including a failure on record one.
+static bool read_scan(unsigned reported)
+{
+    uint16_t count = 0;
+    esp_err_t err = esp_wifi_scan_get_ap_num(&count);
+    uint16_t read = count;
+    wifi_ap_record_t *records = NULL;
+    if (err == ESP_OK && count) {
+        // Keep the potentially large list off the UI stack. Filter before
+        // limiting the picker so a busy venue cannot hide all supported APs.
+        records = calloc(count, sizeof(*records));
+        err = records ? esp_wifi_scan_get_ap_records(&read, records) : ESP_ERR_NO_MEM;
     }
-    if (scanning) esp_wifi_clear_ap_list();
+    if (err != ESP_OK || read != count || (!count && reported)) {
+        ESP_LOGW(TAG, "scan read failed event=%u total=%u read=%u error=%d",
+                 reported, (unsigned)count, (unsigned)read, (int)err);
+        free(records);
+        return false;
+    }
+    unsigned unnamed = 0, outside = 0, unsupported = 0;
+    for (unsigned i = 0; i < count && status.count < MTG_AP_MAX; ++i) {
+        const wifi_ap_record_t *ap = &records[i];
+        if (!ap->ssid[0]) { ++unnamed; continue; }
+        if (ap->primary < first_channel || ap->primary > last_channel) { ++outside; continue; }
+        if (ap->authmode != WIFI_AUTH_OPEN && !personal(ap->authmode)) { ++unsupported; continue; }
+        wifi_network_t *net = &status.aps[status.count++];
+        *net = (wifi_network_t){.channel = ap->primary, .open = ap->authmode == WIFI_AUTH_OPEN};
+        memcpy(net->ssid, ap->ssid, sizeof(net->ssid)-1);
+        memcpy(net->bssid, ap->bssid, sizeof(net->bssid));
+    }
+    free(records);
+    ESP_LOGI(TAG, "scan event=%u total=%u shown=%u skipped unnamed=%u channel=%u security=%u",
+             reported, (unsigned)count, status.count, unnamed, outside, unsupported);
+    return true;
+}
+
+static void finish_scan(int result)
+{
+    status.count = 0;
+    bool success = result > 0 && read_scan((unsigned)(result - 1));
+    // Bulk retrieval frees the list. Also clear after cancellation, failure
+    // or an empty scan, where no bulk call necessarily ran.
+    if (scanning && (!success || !status.count)) esp_wifi_clear_ap_list();
+    if (!success) ESP_LOGW(TAG, "scan failed or interrupted");
     scanning = status.scanning = false;
     status.scan_error = !success;
     ++status.generation;
@@ -414,11 +452,10 @@ static void associate(uint32_t now)
     wifi_config_t config = {0};
     memcpy(config.sta.ssid, net->ssid, sizeof(config.sta.ssid));
     memcpy(config.sta.password, active_profile.password, sizeof(config.sta.password));
-    // Fix the selected radio, not its last channel. On a channel change the
-    // driver's all-channel search finds the same BSSID again. Adjacent APs
-    // with the same name cannot split the table by local RSSI.
-    config.sta.bssid_set = true;
-    memcpy(config.sta.bssid, net->bssid, sizeof(config.sta.bssid));
+    // Scanned selections follow one AP across channel changes. A manually
+    // entered hidden network has no known AP, so search by exact SSID.
+    config.sta.bssid_set = !net->hidden;
+    if (!net->hidden) memcpy(config.sta.bssid, net->bssid, sizeof(config.sta.bssid));
     config.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
     config.sta.threshold.authmode = net->open ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA2_PSK;
     config.sta.pmf_cfg.capable = true;
@@ -428,7 +465,9 @@ static void associate(uint32_t now)
     atomic_store(&got_ip, 0);
     esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &config);
     clear_secret(&config, sizeof(config));
-    if (err != ESP_OK || esp_wifi_connect() != ESP_OK) {
+    if (err == ESP_OK) err = esp_wifi_connect();
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "station start error=%d", (int)err);
         failed(now, NET_ERROR);
         return;
     }
@@ -438,6 +477,14 @@ static void associate(uint32_t now)
     report(NET_CONNECTING, 0, 0);
 }
 
+static bool selected_ap(const wifi_ap_record_t *ap)
+{
+    const wifi_network_t *net = &active_profile.network;
+    if (strncmp((const char *)ap->ssid, net->ssid, sizeof(net->ssid))) return false;
+    if (net->open ? ap->authmode != WIFI_AUTH_OPEN : !personal(ap->authmode)) return false;
+    return net->hidden || !memcmp(ap->bssid, net->bssid, sizeof(ap->bssid));
+}
+
 static void poll_station(uint32_t now)
 {
     if (!attempting) return;
@@ -445,10 +492,13 @@ static void poll_station(uint32_t now)
     if (!reason && now - polled_at < 300) return;
     polled_at = now;
     wifi_ap_record_t ap;
-    if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK ||
-        memcmp(ap.bssid, active_profile.network.bssid, sizeof(ap.bssid))) {
-        if (reason || status.state != NET_CONNECTING || now - attempted_at >= 15000)
+    esp_err_t err = esp_wifi_sta_get_ap_info(&ap);
+    if (err != ESP_OK || !selected_ap(&ap)) {
+        if (reason || status.state != NET_CONNECTING || now - attempted_at >= 15000) {
+            ESP_LOGW(TAG, "station unavailable reason=%d query=%d profile_mismatch=%d",
+                     reason ? reason-1 : 0, (int)err, err == ESP_OK);
             failed(now, failure_state(reason-1));
+        }
         return;
     }
     esp_netif_ip_info_t ip;
@@ -457,6 +507,7 @@ static void poll_station(uint32_t now)
         report(NET_ONLINE, ap.primary, lease);
         attempted_at = now;
     } else if (now - attempted_at >= 45000) {
+        ESP_LOGW(TAG, "station address timeout");
         failed(now, NET_ERROR);
     } else {
         report(NET_ASSOCIATED, ap.primary, 0);
@@ -468,7 +519,7 @@ bool group_radio_service(tracker_group_t *group, uint32_t now,
 {
     bool active = group_active(group) || profile || status.scanning;
     if (!group_radio_set_active(active)) {
-        if (status.scanning) finish_scan(false);
+        if (status.scanning) finish_scan(0);
         report(profile ? NET_ERROR : NET_OFF, 0, 0);
         return false;
     }
@@ -488,19 +539,28 @@ bool group_radio_service(tracker_group_t *group, uint32_t now,
         int result = atomic_exchange(&scan_result, 0);
         if (!result && !busy && !changed && now - scan_started < 12000) return true;
         if (!result && esp_wifi_scan_stop() != ESP_OK) station_error = true;
-        finish_scan(result > 0);
+        finish_scan(result);
         tuned = 0;
     }
     poll_station(now);
     if (station_error) goto reset;
     if (status.scanning && !changed && !busy && (!attempting || status.state != NET_CONNECTING)) {
         atomic_store(&scan_result, 0);
-        if (esp_wifi_scan_start(NULL, false) == ESP_OK) {
+        // Allow more than two typical beacon intervals across every permitted
+        // channel. Count unnamed radios for diagnostics, never offer blank rows.
+        wifi_scan_config_t scan = {
+            .scan_type = WIFI_SCAN_TYPE_ACTIVE, .show_hidden = true,
+            .scan_time.active.max = 240,
+        };
+        ESP_LOGI(TAG, "scan starting, allowed channels %u-%u", (unsigned)first_channel, (unsigned)last_channel);
+        esp_err_t err = esp_wifi_scan_start(&scan, false);
+        if (err == ESP_OK) {
             scanning = true;
             scan_started = now;
             return true;
         }
-        finish_scan(false);
+        ESP_LOGW(TAG, "scan start error=%d", (int)err);
+        finish_scan(0);
     }
 
     plan.associated = status.state == NET_ASSOCIATED || status.state == NET_ONLINE;

@@ -7,6 +7,7 @@ typedef struct {
     char ssid[33];
     uint8_t bssid[6], channel;
     bool open;
+    bool hidden; // Manual Personal network. Exact SSID, zero channel and BSSID.
 } wifi_network_t;
 typedef struct {
     wifi_network_t network;

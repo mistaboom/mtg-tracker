@@ -129,7 +129,7 @@ static void station_lifecycle(void)
     available[2] = (wifi_ap_record_t){.ssid="Unsupported", .primary=4, .authmode=WIFI_AUTH_WEP};
     found = 3;
     scan_in_progress = false;
-    events[WIFI_EVENT](NULL, WIFI_EVENT, WIFI_EVENT_SCAN_DONE, &(wifi_event_sta_scan_done_t){0});
+    events[WIFI_EVENT](NULL, WIFI_EVENT, WIFI_EVENT_SCAN_DONE, &(wifi_event_sta_scan_done_t){.number=3});
     assert(group_radio_service(&g, 2000, NULL, false));
     assert(status.count == 2 && !status.scanning && !status.scan_error);
     assert(status.aps[0].channel == 1 && status.aps[1].channel == 11);
@@ -137,7 +137,7 @@ static void station_lifecycle(void)
     wifi_profile_t profile = {.network=status.aps[1], .password="synthetic wrong input"};
     assert(group_radio_service(&g, 2200, &profile, false));
     assert(attempts == 1 && status.state == NET_CONNECTING);
-    assert(configured.sta.bssid[0] == 2 && configured.sta.scan_method == WIFI_ALL_CHANNEL_SCAN);
+    assert(configured.sta.bssid_set && configured.sta.bssid[0] == 2 && configured.sta.scan_method == WIFI_ALL_CHANNEL_SCAN);
     events[WIFI_EVENT](NULL, WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED,
                        &(wifi_event_sta_disconnected_t){WIFI_REASON_AUTH_FAIL});
     assert(group_radio_service(&g, 3000, &profile, false));
@@ -147,8 +147,11 @@ static void station_lifecycle(void)
     strcpy(profile.password, "synthetic! Z 42");
     assert(group_radio_service(&g, 3100, &profile, false));
     assert(attempts == 2 && !strcmp((char *)configured.sta.password, profile.password));
-    associated_ap = available[1];
+    associated_ap = available[0]; // Same visible name, wrong radio.
     events[WIFI_EVENT](NULL, WIFI_EVENT, WIFI_EVENT_STA_CONNECTED, NULL);
+    assert(group_radio_service(&g, 3450, &profile, false));
+    assert(status.state == NET_CONNECTING && !group_radio_online(&profile));
+    associated_ap = available[1];
     assert(group_radio_service(&g, 3800, &profile, false));
     assert(status.state == NET_ASSOCIATED && status.channel == 11 && !*status.ip);
     assert(!group_radio_online(&profile));
@@ -200,6 +203,78 @@ static void station_lifecycle(void)
     assert(rf && current_channel == 1);
     g.discovering = false;
     assert(group_radio_service(&g, 26500, NULL, false));
+}
+
+static void run_scan(unsigned count, unsigned reported, bool error)
+{
+    tracker_group_t g = {.device = 4};
+    assert(group_radio_scan() && group_radio_service(&g, 0, NULL, false));
+    assert(scan_in_progress);
+    found = count;
+    scan_in_progress = false;
+    events[WIFI_EVENT](NULL, WIFI_EVENT, WIFI_EVENT_SCAN_DONE,
+                       &(wifi_event_sta_scan_done_t){.number=reported});
+    assert(group_radio_service(&g, 3000, NULL, false));
+    assert(!found && !status.scanning && status.scan_error == error);
+    if (error) assert(!status.count);
+    assert(group_radio_service(&g, 3100, NULL, false));
+}
+
+static void scan_results(void)
+{
+    run_scan(0, 0, false);
+    assert(!status.count);
+    run_scan(0, 2, true); // The driver lost a nonempty list.
+    for (fault = SCAN_COUNT; fault <= SCAN_SHORT; ++fault) run_scan(1, 1, true);
+    fault = NONE;
+    // Filter before truncation. Unnamed, unsupported and out-of-range
+    // records can occupy the entire first page in a busy venue.
+    for (unsigned i = 0; i < MTG_AP_MAX; ++i)
+        available[i] = (wifi_ap_record_t){.primary=6};
+    available[0] = (wifi_ap_record_t){.ssid="Legacy", .primary=1, .authmode=WIFI_AUTH_WEP};
+    available[1] = (wifi_ap_record_t){.ssid="Outside", .primary=14};
+    available[MTG_AP_MAX] = (wifi_ap_record_t){.ssid="Lobby", .primary=3, .bssid={2}};
+    run_scan(MTG_AP_MAX+1, MTG_AP_MAX+1, false);
+    assert(status.count == 1 && status.aps[0].open && !status.aps[0].hidden);
+    assert(!strcmp(status.aps[0].ssid, "Lobby"));
+}
+
+static void hidden_station(void)
+{
+    tracker_group_t g = {.device = 4};
+    wifi_profile_t profile = {.network={.ssid=" Case sensitive 123456789012345 ", .hidden=true},
+                              .password="synthetic! 42"};
+    assert(strlen(profile.network.ssid) == 32);
+    assert(group_radio_service(&g, 0, &profile, false));
+    assert(!configured.sta.bssid_set && !memcmp(configured.sta.bssid, (uint8_t[6]){0}, 6));
+    assert(!memcmp(configured.sta.ssid, profile.network.ssid, 32));
+    assert(configured.sta.scan_method == WIFI_ALL_CHANNEL_SCAN);
+    assert(configured.sta.threshold.authmode == WIFI_AUTH_WPA2_PSK);
+    assert(!strcmp((char *)configured.sta.password, profile.password));
+    // Even with both callbacks and an address, reject the wrong name or open AP.
+    associated_ap = (wifi_ap_record_t){.ssid="Other", .bssid={2,3}, .primary=6, .authmode=WIFI_AUTH_WPA2_PSK};
+    events[WIFI_EVENT](NULL, WIFI_EVENT, WIFI_EVENT_STA_CONNECTED, NULL);
+    memcpy(&lease.ip.addr, (uint8_t[]){192,0,2,18}, 4);
+    ip_event_got_ip_t got = {.esp_netif=&interface, .ip_info=lease};
+    events[IP_EVENT](NULL, IP_EVENT, IP_EVENT_STA_GOT_IP, &got);
+    assert(group_radio_service(&g, 500, &profile, false) && !group_radio_online(&profile));
+    memcpy(associated_ap.ssid, profile.network.ssid, sizeof(associated_ap.ssid));
+    associated_ap.authmode = WIFI_AUTH_OPEN;
+    assert(group_radio_service(&g, 1000, &profile, false) && !group_radio_online(&profile));
+    associated_ap.authmode = WIFI_AUTH_WPA2_PSK;
+    events[IP_EVENT](NULL, IP_EVENT, IP_EVENT_STA_LOST_IP, NULL);
+    assert(group_radio_service(&g, 1500, &profile, false));
+    assert(status.state == NET_ASSOCIATED && !group_radio_online(&profile));
+    events[IP_EVENT](NULL, IP_EVENT, IP_EVENT_STA_GOT_IP, &got);
+    assert(group_radio_service(&g, 2000, &profile, false));
+    assert(group_radio_online(&profile) && status.channel == 6);
+    events[WIFI_EVENT](NULL, WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED,
+                       &(wifi_event_sta_disconnected_t){WIFI_REASON_AUTH_FAIL});
+    associated_ap.primary = 0;
+    assert(!group_radio_online(&profile));
+    assert(group_radio_service(&g, 2100, &profile, false));
+    assert(status.state == NET_BAD_PASSWORD && !*status.ip);
+    assert(group_radio_service(&g, 2200, NULL, false));
 }
 
 static void rendezvous(void)
@@ -274,6 +349,8 @@ int main(void)
     queue_handoff();
     shutdown_failures();
     station_lifecycle();
+    scan_results();
+    hidden_station();
     rendezvous();
     assert(group_radio_set_active(false));
     assert(host_entropy_active);

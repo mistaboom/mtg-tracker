@@ -10,7 +10,7 @@
 
 typedef enum {
     SETTINGS, BRIGHTNESS, THEMES, MAGIC, HARMONIES, FAMILY_LIST, PREVIEW, GROUPS, DISCOVERY,
-    REQUEST, JOIN_CODE, WIFI, NETWORKS, PASSWORD, OPEN_NETWORK
+    REQUEST, JOIN_CODE, WIFI, NETWORKS, NETWORK_NAME, HIDDEN_PASSWORD, PASSWORD, OPEN_NETWORK
 } settings_page_t;
 
 static struct {
@@ -557,7 +557,8 @@ static const char *approve(const char *digits)
 static void cancel_private(lv_event_t *event)
 {
     (void)event;
-    show_page(ui.page == JOIN_CODE ? GROUPS : WIFI);
+    if (ui.page == HIDDEN_PASSWORD) show_page(NETWORK_NAME);
+    else show_page(ui.page == JOIN_CODE ? GROUPS : WIFI);
 }
 
 // The font covers printable ASCII. Keep the original bytes for connection,
@@ -579,6 +580,26 @@ static const char *connect_network(const char *password)
     return NULL;
 }
 
+static void hidden_network(lv_event_t *event)
+{
+    (void)event;
+    if (device_group()->saved.joining) return;
+    ui.selected = (wifi_network_t){0};
+    show_page(NETWORK_NAME);
+}
+
+static const char *enter_password(const char *name)
+{
+    // Keep a draft until Connect. Back can edit the name without keeping
+    // the password or changing the currently saved network.
+    // The shared profile stores the entire fixed-width field. Drop any tail
+    // left by editing a longer name before sending it to trusted members.
+    ui.selected = (wifi_network_t){.hidden = true};
+    snprintf(ui.selected.ssid, sizeof(ui.selected.ssid), "%.32s", name);
+    show_page(HIDDEN_PASSWORD);
+    return NULL;
+}
+
 static void connect_open(lv_event_t *event)
 {
     (void)event;
@@ -593,8 +614,9 @@ static void enter_network(void)
 {
     char ssid[33];
     display_ssid(ssid, &ui.selected);
-    if (ui.page == PASSWORD) {
-        password_ui_draw(ui.screen, ssid, false, connect_network, cancel_private);
+    if (ui.page == PASSWORD || ui.page == HIDDEN_PASSWORD) {
+        password_ui_draw(ui.screen, ENTRY_PASSWORD, ssid,
+                         ui.page == HIDDEN_PASSWORD ? "Back" : "Cancel", connect_network, cancel_private);
         return;
     }
     heading("Open network");
@@ -627,6 +649,8 @@ static void networks(void)
                          !s->count ? "No supported networks found" : "Choose a network";
     ui.detail = text_box(ui.screen, status, LEFT, MTG_SPACE_SM + ROW_H, WIDTH, MTG_SPACE_LG, MTG_CAPTION, 24);
     lv_obj_t *list = scrolling_list(MTG_SPACE_SM + ROW_H + MTG_SPACE_LG);
+    if (!s->scanning && (!s->count || s->scan_error))
+        menu_button(list, "Hidden network", 0, hidden_network, 0);
     for (unsigned i = 0; !s->scanning && !s->scan_error && i < s->count; ++i) {
         const wifi_network_t *ap = &s->aps[i];
         char ssid[33], detail[48];
@@ -692,14 +716,23 @@ static void wifi(void)
     y += line_h + MTG_SPACE_XS;
     int h = (footer_y() - y - 3 * MTG_SPACE_XS) / 3;
     lv_obj_t *find = mtg_action(ui.screen, "Find network", LEFT, y, WIDTH, h, MTG_ACTION_PLAIN, scan, 0);
-    if (joining) mtg_button_disable(find);
     y += h + MTG_SPACE_XS;
-    if (saved && !saved->open) {
-        mtg_action(ui.screen, "Change password", LEFT, y, WIDTH, h, MTG_ACTION_PLAIN, edit_password, 0);
-        y += h + MTG_SPACE_XS;
+    lv_obj_t *hidden = mtg_action(ui.screen, "Hidden network", LEFT, y, WIDTH, h,
+                                  MTG_ACTION_PLAIN, hidden_network, 0);
+    if (joining) {
+        mtg_button_disable(find);
+        mtg_button_disable(hidden);
     }
-    mtg_action(ui.screen, enabled ? "Turn off Wi-Fi" : "Resume Wi-Fi", LEFT, y, WIDTH, h,
-               MTG_ACTION_PLAIN, set_wifi, !enabled);
+    y += h + MTG_SPACE_XS;
+    bool can_edit = saved && !saved->open;
+    lv_obj_t *toggle = mtg_action(ui.screen, enabled ? "Turn off Wi-Fi" : "Resume Wi-Fi",
+                                  can_edit ? RIGHT_HALF : LEFT, y, can_edit ? MTG_PAIR_WIDTH : WIDTH,
+                                  h, MTG_ACTION_PLAIN, set_wifi, !enabled);
+    if (can_edit) {
+        lv_obj_t *edit = mtg_action(ui.screen, "Change password", LEFT, y, MTG_PAIR_WIDTH, h,
+                                    MTG_ACTION_PLAIN, edit_password, 0);
+        mtg_guard_action_pair(edit, toggle);
+    }
     footer("Back", go, SETTINGS);
 }
 
@@ -708,7 +741,9 @@ static void show_page(settings_page_t page)
     const pair_status_t *pair = device_pair_status();
     if ((page == REQUEST || page == JOIN_CODE) &&
         (pair->state != PAIR_REQUEST || pair->generation != ui.pair_generation)) page = GROUPS;
-    if ((ui.page == PASSWORD || ui.page == JOIN_CODE) && ui.page != page) password_ui_clear();
+    if (ui.page != page && (ui.page == PASSWORD || ui.page == JOIN_CODE ||
+                            ui.page == NETWORK_NAME || ui.page == HIDDEN_PASSWORD)) password_ui_clear();
+    if (page == WIFI) ui.selected = (wifi_network_t){0};
     if (ui.page == DISCOVERY && page != DISCOVERY) device_group_discover(false);
     if (page != BRIGHTNESS) ui.brightness_draft = false;
     ui.generation = device_group()->generation;
@@ -729,9 +764,15 @@ static void show_page(settings_page_t page)
     case GROUPS: groups(); break;
     case DISCOVERY: discovery(); break;
     case REQUEST: request(); break;
-    case JOIN_CODE: password_ui_draw(ui.screen, "Enter the new tracker's code", true, approve, cancel_private); break;
+    case JOIN_CODE:
+        password_ui_draw(ui.screen, ENTRY_JOIN_CODE, "Enter the new tracker's code", "Cancel", approve, cancel_private);
+        break;
     case WIFI: wifi(); break;
     case NETWORKS: networks(); break;
+    case NETWORK_NAME:
+        password_ui_draw(ui.screen, ENTRY_NETWORK_NAME, ui.selected.ssid, "Cancel", enter_password, cancel_private);
+        break;
+    case HIDDEN_PASSWORD:
     case PASSWORD:
     case OPEN_NETWORK: enter_network(); break;
     case BRIGHTNESS: brightness(); break;

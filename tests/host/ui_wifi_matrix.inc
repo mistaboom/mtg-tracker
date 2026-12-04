@@ -61,6 +61,7 @@ static void wifi_standalone(void)
     test_wifi_finish(NET_OFF);
     step(120);
     assert(label_on(settings_screen, "No supported networks found"));
+    assert_inside_display(button("Hidden network"));
     press("Scan again");
     s->count = 3;
     s->aps[0] = (wifi_network_t){.ssid = "Table", .bssid = {2,0,0,1,2,3}, .channel = 1};
@@ -159,6 +160,111 @@ static void wifi_standalone(void)
     reboot();
 }
 
+static void wifi_hidden(void)
+{
+    press_side(1150);
+    press("Wi-Fi");
+    assert_inside_display(button("Find network"));
+    assert_inside_display(button("Hidden network"));
+    screenshot_pixels("wifi-choices.ppm", framebuffer);
+    press("Hidden network");
+    assert(private_touch && label_on(settings_screen, "2.4 GHz   WPA2 Personal"));
+    screenshot_pixels("wifi-hidden-empty.ppm", framebuffer);
+    press("Next");
+    assert(label_on(settings_screen, "Enter the network name"));
+    tap_private('a');
+    press("Next");
+    assert(label_on(settings_screen, "Password"));
+    tap_private('z');
+    press("Back");
+    assert(label_on(settings_screen, "\"a\""));
+    press("Erase");
+    // A settings refresh must preserve the empty edit, not refill the name.
+    assert(device_settings_save_brightness(73));
+    step(120);
+    assert(label_on(settings_screen, "Enter the exact name (SSID)"));
+    press("Next");
+    assert(label_on(settings_screen, "Enter the network name"));
+    press("Cancel");
+    assert(!private_touch && !device_wifi_saved());
+
+    press("Hidden network");
+    tap_private(' ');
+    press("ABC");
+    tap_private('T');
+    press("abc");
+    for (const char *p = "able"; *p; ++p) tap_private(*p);
+    press("123");
+    tap_private('#');
+    tap_private('7');
+    tap_private(' ');
+    assert(label_on(settings_screen, "\" Table#7 \""));
+    screenshot_pixels("wifi-hidden-name.ppm", framebuffer);
+    for (unsigned i = 0; i < 22; ++i) tap_private('1');
+    tap_private(' ');
+    tap_private('9');
+    assert(label_on(settings_screen, "Full. Erase to change"));
+    const char *name = " Table#7 1111111111111111111111 ";
+    assert(strlen(name) == 32);
+    press("Next");
+    assert(private_touch && label_on(settings_screen, name));
+    assert(label_on(settings_screen, "8-63 characters or 64 hex digits"));
+    tap_private('z');
+    press("Back");
+    press("Next");
+    assert(label_on(settings_screen, "8-63 characters or 64 hex digits"));
+    const char *draft = "testonly";
+    for (const char *p = draft; *p; ++p) tap_private(*p);
+    assert(!label_on(settings_screen, draft));
+    test_settings_write_error = ESP_FAIL;
+    press("Connect");
+    assert(private_touch && !device_wifi_saved() && label_on(settings_screen, "Could not save network"));
+    test_settings_write_error = ESP_OK;
+    press("Connect");
+    step(120);
+    assert(!private_touch && test_wifi_matches(draft));
+    reboot();
+    const wifi_network_t *saved = device_wifi_saved();
+    assert(saved && saved->hidden && !saved->open && !strcmp(saved->ssid, name));
+    assert(!saved->channel && !memcmp(saved->bssid, (uint8_t[6]){0}, 6));
+    assert(test_wifi_matches(draft));
+    press_side(1150);
+    press("Wi-Fi");
+    test_wifi_finish(NET_ONLINE);
+    test_wifi_radio()->channel = 6;
+    step(120);
+    assert(label_on(settings_screen, "IP 192.0.2.8   Channel 6"));
+    press("Change password");
+    assert(label_on(settings_screen, "8-63 characters or 64 hex digits"));
+    press("Cancel");
+    press("Hidden network");
+    assert(label_on(settings_screen, "Enter the exact name (SSID)"));
+    tap_private('b');
+    press("Next");
+    press("Back");
+    press("Cancel");
+    assert(!private_touch && !strcmp(device_wifi_saved()->ssid, name) && test_wifi_matches(draft));
+
+    // Shortening the name must clear the old suffix in the fixed-size
+    // profile. The whole field travels to other trusted group members.
+    press("Hidden network");
+    tap_private('a');
+    tap_private('b');
+    tap_private('c');
+    press("Next");
+    press("Back");
+    press("Erase");
+    press("Erase");
+    press("Next");
+    for (const char *p = draft; *p; ++p) tap_private(*p);
+    press("Connect");
+    step(120);
+    const char short_name[33] = "a";
+    assert(!private_touch && !memcmp(device_wifi_saved()->ssid, short_name, sizeof(short_name)));
+    test_settings_backend_reset();
+    reboot();
+}
+
 static void wifi_member(bool approve_request)
 {
     press_side(1150);
@@ -247,8 +353,9 @@ static void test_wifi_matrix(void)
 {
     assert_fresh();
     wifi_standalone();
+    wifi_hidden();
     wifi_member(false);
     wifi_member(true);
     wifi_transfer_priority();
-    puts("Wi-Fi discovery, private entry, connection states, Join decisions and Receive passed");
+    puts("Wi-Fi discovery, hidden networks, private entry, connection states, Join decisions and Receive passed");
 }
