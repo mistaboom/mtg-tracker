@@ -457,7 +457,7 @@ static void matrix_quick_rolls(void)
         press_side(150);
         lv_obj_t *menu = lv_screen_active();
         assert(menu != dice_screen && !imu.active && host_entropy_active);
-        assert(label_on(menu, "Quick roll") && button("Back"));
+        assert(label_on(menu, "Quick Roll") && button("Back"));
         for (unsigned k = 0; k < DICE_COUNT; ++k)
             assert_inside_display(button(dice_catalog[k].label));
         char value[12];

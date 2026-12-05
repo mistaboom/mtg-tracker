@@ -19,6 +19,7 @@ static void test_quick_matrix(void)
     assert(tracker_add_counters(&knight, "Shield", 1));
     quick_deploy(knight);
     press_side(180);
+    assert_inside_display(label_on(quick_screen, "Quick Token"));
     assert(button("Reset") && button("2/2 Human Knight"));
     assert(!quick_history_choices(rows)); // Live suggestions do not consume history slots.
     press_side(180);
@@ -114,5 +115,5 @@ static void test_quick_matrix(void)
     assert(tracker.active.base_power == 1); // Clearing history leaves the current game alone.
     reboot();
     assert(!quick_history_choices(rows));
-    puts("Quick actions: reset, reuse, replacement, counters, persistence, scrolling and clearing passed");
+    puts("Quick Token: reset, reuse, replacement, counters, persistence, scrolling and clearing passed");
 }

@@ -471,7 +471,7 @@ static void settings_matrix_font_returns(void)
 
     press_side(180);
     change_font_over_current_page(MTG_FONT_CRIMSON_PRO);
-    assert_current_family(label_on(quick_screen, "Quick actions"));
+    assert_current_family(label_on(quick_screen, "Quick Token"));
     assert_footer_button("Reset");
     press("Cancel");
     assert(tracker.active.used && tracker.active.base_power == 1);
@@ -942,10 +942,10 @@ static void settings_matrix_storage(void)
     storage_row("Storage");
     screenshot_pixels("storage.ppm", framebuffer);
     assert(lv_obj_has_state(button("Forget group"), LV_STATE_DISABLED));
-    storage_row("Clear quick actions history");
+    storage_row("Clear Quick Token history");
     press("Cancel");
     assert(quick_history_choices(rows) == 1);
-    storage_row("Clear quick actions history");
+    storage_row("Clear Quick Token history");
     test_settings_write_error = ESP_FAIL;
     press("Clear");
     assert(label_on(settings_screen, "Could not clear history") && quick_history_choices(rows) == 1);

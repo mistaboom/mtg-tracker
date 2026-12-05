@@ -526,7 +526,7 @@ void transfer_ui_quick(lv_obj_t *menu, lv_event_cb_t close)
     };
     lv_obj_update_layout(menu);
     quick.close = close;
-    quick.title = mtg_page_title(menu, "Transfers");
+    quick.title = mtg_page_title(menu, "Quick Transfer");
     lv_obj_null_on_delete(&quick.title.label);
     int height = SELECTION_ACTIONS * MTG_ROW_STEP - MTG_ROW_GAP;
     int top = (MTG_PAGE_TITLE_BOTTOM + mtg_action_y(menu, 0) - height) / 2;

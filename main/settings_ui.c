@@ -532,7 +532,7 @@ static void preview(void)
 static const struct {
     const char *name, *summary, *description, *confirm, *done;
 } storage_actions[] = {
-    [CLEAR_HISTORY] = {"Clear quick actions history", "Keep active trackers",
+    [CLEAR_HISTORY] = {"Clear Quick Token history", "Keep active trackers",
         "Clear saved shortcuts on this\ntracker and its group?\nActive trackers stay available.",
         "Clear", "History cleared"},
     [RESET_PREFERENCES] = {"Reset preferences", "Appearance and power",

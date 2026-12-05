@@ -360,7 +360,7 @@ void dice_screen_quick(lv_obj_t *screen, lv_event_cb_t close)
     int span = width - 2 * inset;
     int coin_y = mtg_action_y(screen, ROWS + 1) - MTG_ROW_GAP;
     quick_count = 0;
-    quick_title = mtg_page_title(screen, "Quick roll");
+    quick_title = mtg_page_title(screen, "Quick Roll");
     lv_obj_null_on_delete(&quick_title.label);
     quick_result = mtg_role_box(screen, "?", inset, MTG_PAGE_TITLE_BOTTOM, span,
                                 coin_y - MTG_PAGE_TITLE_BOTTOM - MTG_ROW_GAP, MTG_SECTION_NUMBER, true);

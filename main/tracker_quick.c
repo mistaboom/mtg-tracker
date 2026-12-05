@@ -110,7 +110,7 @@ static void draw(lv_event_t *event)
         lv_obj_add_event_cb(apply, commit, LV_EVENT_CLICKED, NULL);
         return;
     }
-    mtg_page_heading(screen, "Quick actions");
+    mtg_page_heading(screen, "Quick Token");
     if (!count) {
         mtg_dialog_message(screen, "Reset a named tracker\nto use it again here.");
     } else {

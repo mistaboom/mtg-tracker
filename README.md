@@ -34,13 +34,13 @@ Close other tabs or apps using the port and try a known data cable directly in a
 
 ## Play with or without Wi-Fi
 
-Press the programmable side button **KEY3** briefly to open quick actions for the current screen. Press again to close them. Hold for about a second to open **Settings**.
+Press the programmable side button **KEY3** briefly to open the current screen’s shortcut menu. Press again to close it. Hold for about a second to open **Settings**.
 
-| Screen | Short press |
-| --- | --- |
-| Tracker | Reuse a configuration or reset this tracker. |
-| Dice | Tap Coin or a die for an instant result. The roll number advances even when the result repeats. Back shows the same result in the animated tray. |
-| Transfers | Select all +1/+1 counters, select all counters, or clear the selection. Review before tapping **Send**. The receiving player still chooses **Receive**. |
+| Screen | Menu | Actions |
+| --- | --- | --- |
+| Tracker | **Quick Token** | Reuse a configuration or reset this tracker. |
+| Dice | **Quick Roll** | Tap Coin or a die for an instant result. The roll number advances even when the result repeats. Back shows the same result in the animated tray. |
+| Transfers | **Quick Transfer** | Select all +1/+1 counters, select all counters, or clear the selection. Review before tapping **Send**. The receiving player still chooses **Receive**. |
 
 Swipe left from Tracker for Dice. Swipe right for Transfers when grouped. The Transfers page stays available when a group temporarily turns wireless off.
 
@@ -56,7 +56,7 @@ Named configurations appear as you edit them, including on nearby paired tracker
 
 Open **Settings → Storage** and confirm the action you want.
 
-* **Clear quick actions history** clears saved shortcuts across the group as trackers reconnect. Active configurations remain available.
+* **Clear Quick Token history** clears saved shortcuts across the group as trackers reconnect. Active configurations remain available.
 * **Reset preferences** restores appearance and power defaults using normal group sharing.
 * **Clear Wi-Fi networks** removes saved networks on this tracker. A group can still share a new network.
 * **Forget group** leaves the group and retains an independently saved network.

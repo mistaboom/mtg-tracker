@@ -602,6 +602,7 @@ static void transfer_quick_selection(void)
     swipe_to_transfers();
     press_side(150);
     assert(lv_obj_has_state(button("Clear selection"), LV_STATE_DISABLED));
+    assert_inside_display(label_on(quick_screen, "Quick Transfer"));
     assert_inside_display(button("Select all +1/+1"));
     assert_inside_display(button("Select all counters"));
     screenshot_pixels("quick-transfer.ppm", framebuffer);
