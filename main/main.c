@@ -26,6 +26,8 @@
 #include "settings_ui.h"
 #include "tracker_state.h"
 #include "tracker_ui.h"
+#include "tracker_quick.h"
+#include "quick_history.h"
 #include "transfer_ui.h"
 #include "play_gesture.h"
 #include "page_slide.h"
@@ -45,7 +47,6 @@ static lv_obj_t *quick_screen, *quick_origin;
 static lv_obj_t *transfer_screen;
 static lv_obj_t *settings_return_screen;
 static uint8_t rendered_font;
-static mtg_label_box_t quick_message;
 
 static void refresh_fonts(void)
 {
@@ -61,8 +62,9 @@ static void refresh_fonts(void)
     if (active == transfer_screen || page_slide_target() == transfer_screen ||
         (active == settings_screen && settings_return_screen == transfer_screen))
         transfer_ui_refit();
-    if (quick_message.label) mtg_label_box_refit(&quick_message);
-    mtg_refit_actions(quick_screen);
+    if (quick_origin == play_screen && (active == quick_screen ||
+        (active == settings_screen && settings_return_screen == quick_screen)))
+        tracker_quick_refit();
 }
 
 static void close_dialog(lv_event_t *event)
@@ -99,21 +101,11 @@ static void close_quick(lv_event_t *event)
     lv_screen_load(quick_origin);
 }
 
-static void confirm_reset(lv_event_t *event)
-{
-    (void)event;
-    board_diagnostics_event(DIAG_CONFIRMED_RESET, 0);
-    tracker_ui_reset();
-    lv_screen_load(play_screen);
-}
-
 static void open_quick(lv_obj_t *origin)
 {
     quick_origin = origin;
     lv_obj_clean(quick_screen);
-    quick_message = mtg_dialog_message(quick_screen, "Reset tracker?");
-    mtg_footer_action(quick_screen, "Cancel", MTG_SLOT_LEFT, MTG_ACTION_PLAIN, close_quick, 0);
-    mtg_footer_action(quick_screen, "Reset", MTG_SLOT_RIGHT, MTG_ACTION_PRIMARY, confirm_reset, 0);
+    tracker_quick_open(quick_screen, &tracker, close_quick);
     lv_screen_load(quick_screen);
 }
 
@@ -163,7 +155,6 @@ static void create_screens(void)
     settings_screen = settings_ui_create(&hooks);
 
     quick_screen = mtg_screen_create();
-    quick_message = (mtg_label_box_t){0};
     quick_origin = play_screen;
 
     lv_obj_t *screens[] = {play_screen, dice_screen, transfer_screen, settings_screen, quick_screen};
@@ -253,6 +244,7 @@ void app_main(void)
 #endif
     tracker_reset(&tracker);
     device_transfers_load(&tracker);
+    quick_history_load();
     ESP_LOGI(TAG, "Initial count %" PRId32 ", mode %u, name '%s', markers %u",
              tracker.active.quantity, (unsigned)tracker.active.mode, tracker.active.name,
              (unsigned)tracker.active.used);

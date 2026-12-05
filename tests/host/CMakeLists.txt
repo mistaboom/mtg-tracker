@@ -19,7 +19,7 @@ add_executable(mtg_font_test test_font_faces.c)
 target_link_libraries(mtg_font_test PRIVATE mtg_fonts lvgl m)
 set(TRANSFER ${MAIN}/counter_inventory.c ${MAIN}/counter_transfer.c ${MAIN}/transfer_codec.c
     ${MAIN}/keyboard.c ${MAIN}/tracker_state.c)
-add_executable(mtg_ui_smoke ui_smoke.c settings_backend.c ${MAIN}/battery.c ${MAIN}/battery_ui.c ${TRANSFER} ${MAIN}/device_transfers.c ${MAIN}/transfer_ui.c
+add_executable(mtg_ui_smoke ui_smoke.c settings_backend.c ${MAIN}/battery.c ${MAIN}/battery_ui.c ${TRANSFER} ${MAIN}/device_transfers.c ${MAIN}/transfer_ui.c ${MAIN}/quick_history.c ${MAIN}/tracker_quick.c
     ${MAIN}/power_page.c ${MAIN}/device_power.c ${MAIN}/screen_timeout.c
     ${MAIN}/update_ui.c ${MAIN}/update_page.c
     ${MAIN}/preference.c ${MAIN}/tracker_group.c ${MAIN}/group_shutdown.c ${MAIN}/dice_entropy.c
@@ -113,7 +113,7 @@ set_tests_properties(mtg_ui_smoke PROPERTIES FIXTURES_SETUP mtg_reference_frames
 add_test(NAME mtg_ui_swapped COMMAND mtg_ui_smoke --compare-swapped)
 set_tests_properties(mtg_ui_swapped PROPERTIES FIXTURES_REQUIRED mtg_reference_frames TIMEOUT 180)
 
-foreach(matrix radio power timeout battery play settings groups wifi transfers updates manual dice dice-swapped rapid graphics graphics-swapped)
+foreach(matrix radio power timeout battery quick play settings groups wifi transfers updates manual dice dice-swapped rapid graphics graphics-swapped)
     add_test(NAME mtg_ui_matrix_${matrix} COMMAND mtg_ui_smoke --matrix-${matrix})
     set_tests_properties(mtg_ui_matrix_${matrix} PROPERTIES TIMEOUT 900)
 endforeach()

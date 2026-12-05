@@ -38,10 +38,11 @@ typedef struct {
     uint8_t data[TRANSFER_STORE_MAX], pending[TRANSFER_STORE_MAX];
     size_t len, pending_len;
 } fake_blob_t;
-static fake_blob_t blobs[2];
+static fake_blob_t blobs[3];
 
 static fake_blob_t *find_blob(const char *key)
 {
+    if (!strcmp(key, "recents_v1")) return &blobs[2];
     if (!strcmp(key, "transfer_v1")) return &blobs[1];
     assert(!strcmp(key, "group_v1"));
     return &blobs[0];
@@ -143,7 +144,7 @@ esp_err_t nvs_commit(nvs_handle_t handle)
     assert(handle == 1 && handle_open && open_mode == NVS_READWRITE);
     ++test_settings_commits;
     if (test_settings_write_error != ESP_OK) return test_settings_write_error;
-    for (unsigned i = 0; i < 2; ++i) {
+    for (unsigned i = 0; i < sizeof(blobs) / sizeof(*blobs); ++i) {
         fake_blob_t *b = &blobs[i];
         if (!b->pending_len) continue;
         memcpy(b->data, b->pending, b->pending_len);
@@ -160,7 +161,7 @@ void nvs_close(nvs_handle_t handle)
     assert(handle == 1 && handle_open);
     for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); ++i) keys[i].pending = -1;
     handle_open = false;
-    for (unsigned i = 0; i < 2; ++i) blobs[i].pending_len = 0;
+    for (unsigned i = 0; i < sizeof(blobs) / sizeof(*blobs); ++i) blobs[i].pending_len = 0;
 }
 
 // A board-facing adapter for native LVGL journeys. Copy peer frames and drain

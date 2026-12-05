@@ -470,7 +470,7 @@ static void settings_matrix_font_returns(void)
 
     press_side(180);
     change_font_over_current_page(MTG_FONT_CRIMSON_PRO);
-    assert_current_family(label_on(quick_screen, "Reset tracker?"));
+    assert_current_family(label_on(quick_screen, "Quick actions"));
     assert_footer_button("Reset");
     press("Cancel");
     assert(tracker.active.used && tracker.active.base_power == 1);

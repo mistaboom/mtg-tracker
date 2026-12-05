@@ -3838,6 +3838,7 @@ static void test_partial_dice_frames(void)
 }
 
 #include "ui_rapid_matrix.inc"
+#include "ui_quick_matrix.inc"
 #include "ui_play_matrix.inc"
 #include "ui_settings_matrix.inc"
 #include "ui_groups_matrix.inc"
@@ -3875,6 +3876,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[1], "--matrix-alloc")) test_alloc_matrix();
 #endif
         else if (!strcmp(argv[1], "--matrix-timeout")) test_timeout_matrix();
+        else if (!strcmp(argv[1], "--matrix-quick")) test_quick_matrix();
         else if (!strcmp(argv[1], "--matrix-play")) test_play_matrix();
         else if (!strcmp(argv[1], "--matrix-settings")) test_settings_matrix();
         else if (!strcmp(argv[1], "--matrix-groups")) test_groups_matrix();
