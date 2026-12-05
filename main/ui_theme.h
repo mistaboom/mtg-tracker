@@ -90,6 +90,7 @@ void mtg_theme_preview(mtg_theme_id_t id);
 mtg_theme_id_t mtg_theme_current(void);
 mtg_palette_t mtg_palette(void);
 lv_obj_t *mtg_edit_button_create(lv_obj_t *parent);
+lv_obj_t *mtg_add_button_create(lv_obj_t *parent);
 // Skip painting behind a rectangle whose custom drawing or children cover every pixel.
 void mtg_mark_opaque_rect(lv_obj_t *obj);
 void mtg_style_section(lv_obj_t *panel, bool expanded, bool divider);

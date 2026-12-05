@@ -12,7 +12,7 @@ static unsigned counter_flags(const vocabulary_t *entry)
 // Use the full catalog. Picker projections hide some counters (e.g. Energy).
 static bool capable(const char *name)
 {
-    keyboard_pool_t pool = {vocabulary, vocabulary_count, counter_flags, 0};
+    keyboard_pool_t pool = {vocabulary, vocabulary_count, counter_flags};
     return keyboard_actions_for_name(pool, name) != 0;
 }
 
@@ -32,14 +32,10 @@ uint32_t counter_available(const tracker_record_t *r, const char *name)
         return p < t ? p : t;
     }
 
-    bool keyword = capable(name);
     uint32_t count = 0;
     for (unsigned i = 0; i < r->used; ++i) {
         const tracker_marker_t *m = &r->markers[i];
-        if (strcmp(m->name, name)) continue;
-        // A number printed on an ability is a parameter, never a copy count.
-        if (m->kind == MARK_COUNTER || keyword)
-            count += m->kind == MARK_NUMBERED_ABILITY ? 1 : m->amount;
+        if (m->kind == MARK_COUNTER && !strcmp(m->name, name)) count += m->amount;
     }
     return count;
 }
@@ -70,7 +66,8 @@ void counter_inventory(const tracker_record_t *r, counter_list_t *out)
         return;
     }
     include(r, out, paired);
-    for (unsigned i = 0; i < r->used; ++i) include(r, out, r->markers[i].name);
+    for (unsigned i = 0; i < r->used; ++i)
+        if (r->markers[i].kind == MARK_COUNTER) include(r, out, r->markers[i].name);
 }
 
 bool counter_selection_valid(const counter_list_t *list)
@@ -94,24 +91,18 @@ static counter_result_t check(const tracker_record_t *r, const counter_list_t *l
 
 static void remove_copies(tracker_record_t *r, const char *name, uint32_t left)
 {
-    // Preflight guarantees any copies beyond explicit counters are eligible
-    // abilities. Removing a slot shifts its successor into the same index.
-    for (unsigned pass = 0; pass < 2 && left; ++pass) {
-        for (unsigned i = 0; i < r->used && left;) {
-            tracker_marker_t *m = &r->markers[i];
-            bool explicit_counter = m->kind == MARK_COUNTER;
-            if (explicit_counter != (pass == 0) || strcmp(m->name, name)) {
-                ++i;
-                continue;
-            }
-            uint32_t copies = m->kind == MARK_NUMBERED_ABILITY ? 1 : m->amount;
-            if (left < copies) {
-                m->amount -= left;
-                return;
-            }
-            left -= copies;
-            tracker_remove_marker(r, i);
+    for (unsigned i = 0; i < r->used && left;) {
+        tracker_marker_t *m = &r->markers[i];
+        if (m->kind != MARK_COUNTER || strcmp(m->name, name)) {
+            ++i;
+            continue;
         }
+        if (left < m->amount) {
+            m->amount -= left;
+            return;
+        }
+        left -= m->amount;
+        tracker_remove_marker(r, i);
     }
 }
 

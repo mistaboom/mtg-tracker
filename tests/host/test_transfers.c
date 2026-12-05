@@ -143,7 +143,7 @@ static void two_claims(void)
 
     counter_list_t list;
     counter_inventory(card(0), &list);
-    assert(list.used == 3 && counter_available(card(0), "Flying") == 2);
+    assert(list.used == 3 && counter_available(card(0), "Flying") == 1);
     assert(!counter_available(card(0), "Bird") && !counter_available(card(0), "Ward"));
     assert(counter_available(card(0), "+1/+1") == 1);
     send(&list);
@@ -169,12 +169,13 @@ static void two_claims(void)
     finished(2);
     assert(phase(1) == TRANSFER_DECLINED && !offer(1));
     for (unsigned i = 0; i < 3; ++i) sim_boot(&node[i]);
-    assert(card(0)->used == 1 && copies(0, "Ward", MARK_ABILITY) == 3);
+    assert(card(0)->used == 2 && copies(0, "Ward", MARK_ABILITY) == 3);
+    assert(copies(0, "Flying", MARK_ABILITY) == 1 && !counter_available(card(0), "Flying"));
     assert(card(0)->base_power == 2 && card(0)->base_toughness == 4);
     assert(card(0)->power_modifier == 2 && card(0)->toughness_modifier == 0);
     assert(!card(1)->used && !card(1)->power_modifier && !card(1)->toughness_modifier);
     assert(card(2)->mode == TRACK_UNNAMED && card(2)->quantity == 0);
-    assert(card(2)->used == 2 && copies(2, "Flying", MARK_COUNTER) == 2);
+    assert(card(2)->used == 2 && copies(2, "Flying", MARK_COUNTER) == 1);
     assert(copies(2, "Shield", MARK_COUNTER) == 2);
     assert(card(2)->base_power == 5 && card(2)->base_toughness == 8);
     assert(card(2)->power_modifier == 1 && card(2)->toughness_modifier == 1);

@@ -15,6 +15,8 @@ typedef struct {
 // Place the shared edit control on the right. Returns the exclusive content
 // edge to its left, including a gap. A tap sends the section index to on_edit.
 int section_edit_button(const section_view_t *view, lv_event_cb_t on_edit);
+// Add a second action under the pencil while expanded.
+int section_edit_and_add(const section_view_t *view, lv_event_cb_t on_edit, lv_event_cb_t on_add);
 
 typedef struct {
     bool visible;

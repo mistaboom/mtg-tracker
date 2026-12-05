@@ -28,8 +28,8 @@ static void keywords(void)
     counter_list_t pills;
     counter_inventory(&r, &pills);
     assert(pills.used == 3);
-    assert(!strcmp(pills.items[0].name, "Flying") && pills.items[0].amount == 3);
-    assert(!strcmp(pills.items[1].name, "Shield") && pills.items[1].amount == 1);
+    assert(!strcmp(pills.items[0].name, "Shield") && pills.items[0].amount == 1);
+    assert(!strcmp(pills.items[1].name, "Flying") && pills.items[1].amount == 2);
     assert(!strcmp(pills.items[2].name, "House rule") && pills.items[2].amount == 1);
     assert(!counter_available(&r, "Bird") && !counter_available(&r, "Ward"));
 
@@ -39,13 +39,15 @@ static void keywords(void)
     assert(r.markers[tracker_find_marker(&r, "Flying", MARK_COUNTER)].amount == 1);
     assert(counter_take(&r, &fly) == COUNTER_OK);
     assert(tracker_find_marker(&r, "Flying", MARK_COUNTER) < 0);
-    assert(counter_available(&r, "Flying") == 1);
+    assert(!counter_available(&r, "Flying") && counter_take(&r, &fly) == COUNTER_INVALID);
+    assert(tracker_find_marker(&r, "Flying", MARK_ABILITY) >= 0);
     counter_inventory(&r, &pills);
     assert(counter_take(&r, &pills) == COUNTER_OK);
-    assert(r.used == 2 && r.markers[1].amount == 7 && r.quantity == 1);
+    assert(r.used == 3 && r.markers[1].amount == 7 && r.quantity == 1);
     assert(tracker_add_marker(&destination, "Flying", MARK_ABILITY));
     assert(counter_give(&destination, &pills) == COUNTER_OK);
-    assert(destination.used == 4 && counter_available(&destination, "Flying") == 2);
+    assert(counter_give(&destination, &fly) == COUNTER_OK);
+    assert(destination.used == 4 && counter_available(&destination, "Flying") == 1);
     assert(tracker_find_marker(&destination, "Flying", MARK_COUNTER) >= 0);
     assert(tracker_find_marker(&destination, "House rule", MARK_COUNTER) >= 0);
     assert(tracker_valid(&destination) && tracker_valid(&r));
@@ -63,15 +65,15 @@ static void ability_copies(void)
     assert(tracker_add_counters(&r, "Flying", 2));
     counter_list_t list;
     counter_inventory(&r, &list);
-    assert(list.used == 1 && !strcmp(list.items[0].name, "Flying") && list.items[0].amount == 7);
+    assert(list.used == 1 && !strcmp(list.items[0].name, "Flying") && list.items[0].amount == 2);
     list.items[0].amount = 3;
+    tracker_record_t before = r;
+    assert(counter_take(&r, &list) == COUNTER_INVALID && !memcmp(&before, &r, sizeof(r)));
+    list.items[0].amount = 2;
     assert(counter_take(&r, &list) == COUNTER_OK);
-    assert(r.used == 3 && r.markers[1].kind == MARK_ABILITY && r.markers[1].amount == 3);
+    assert(r.used == 3 && r.markers[1].kind == MARK_ABILITY && r.markers[1].amount == 4);
     assert(r.markers[2].kind == MARK_NUMBERED_ABILITY && r.markers[2].amount == 7);
-    assert(counter_available(&r, "Flying") == 4);
-    list.items[0].amount = 4;
-    assert(counter_take(&r, &list) == COUNTER_OK);
-    assert(r.used == 1 && r.markers[0].amount == 5 && tracker_valid(&r));
+    assert(!counter_available(&r, "Flying") && tracker_valid(&r));
 }
 
 static void modifiers_and_stacks(void)
@@ -99,7 +101,7 @@ static void modifiers_and_stacks(void)
     r.quantity = 5;
     assert(tracker_add_marker(&r, "Flying", MARK_ABILITY));
     counter_inventory(&r, &pills);
-    assert(pills.used == 2 && pills.items[0].amount == 1 && pills.items[1].amount == 1);
+    assert(pills.used == 1 && pills.items[0].amount == 1);
     unchanged(&r, &pills, COUNTER_STACK, COUNTER_STACK);
 }
 
@@ -135,7 +137,7 @@ static void limits(void)
     assert(tracker_add_marker(&r, "Flying", MARK_COUNTER));
     r.markers[0].amount = UINT16_MAX;
     assert(tracker_add_marker(&r, "Flying", MARK_ABILITY));
-    assert(counter_available(&r, "Flying") == UINT16_MAX + 1u);
+    assert(counter_available(&r, "Flying") == UINT16_MAX);
     counter_list_t list = {2, {{"Shield", 1}, {"Flying", 1}}};
     unchanged(&r, &list, COUNTER_INVALID, COUNTER_FULL);
     list = (counter_list_t){2, {{"+1/+1", 1}, {"Shield", 1}}};
@@ -152,11 +154,10 @@ static void limits(void)
     assert(counter_give(&r, &list) == COUNTER_OK && r.markers[2].amount == 4);
     counter_inventory(&r, &list);
     assert(list.used == COUNTER_TYPES - 1);
-    assert(counter_take(&r, &list) == COUNTER_OK && !r.used && !r.power_modifier);
-    assert(counter_give(&r, &list) == COUNTER_FULL); // Flying exceeds one marker.
-    assert(!r.used && !r.power_modifier);
-    list.items[1].amount = UINT16_MAX;
+    assert(counter_take(&r, &list) == COUNTER_OK && r.used == 1 && !r.power_modifier);
+    assert(r.markers[0].kind == MARK_ABILITY);
     assert(counter_give(&r, &list) == COUNTER_OK);
+    tracker_remove_marker(&r, 0);
     assert(tracker_add_marker(&r, "Last slot", MARK_COUNTER));
     counter_inventory(&r, &list);
     assert(list.used == COUNTER_TYPES);

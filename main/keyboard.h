@@ -18,12 +18,11 @@ typedef struct {
     const vocabulary_t *entries;
     size_t count;
     unsigned (*actions_for)(const vocabulary_t *entry);
-    // A preferred origin resolves ambiguous markers; zero lets the player choose.
-    unsigned preferred_action;
 } keyboard_pool_t;
 
 keyboard_pool_t keyboard_names(void);
 keyboard_pool_t keyboard_abilities(bool creature);
+keyboard_pool_t keyboard_counters(void);
 unsigned keyboard_actions_for_name(keyboard_pool_t pool, const char *name);
 
 enum { MATCH_PAGE = 2 };

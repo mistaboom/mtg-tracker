@@ -6,6 +6,7 @@
 typedef enum {
     NUMBER_PICKER_CONFIRM,
     NUMBER_PICKER_CANCEL,
+    NUMBER_PICKER_RECLASSIFY, // Save a marker draft with the other kind.
     NUMBER_PICKER_ALTERNATE
 } number_picker_result_t;
 
@@ -19,6 +20,7 @@ typedef struct {
     number_picker_result_cb_t on_result;
     void *context;
     bool edit_marker; // Track changes to an existing amount. Zero removes it.
+    bool marker_is_counter, can_reclassify;
 } number_picker_config_t;
 
 // Replace a page's contents with a draft integer editor. The result callback
@@ -35,7 +37,7 @@ void number_picker_refit(lv_obj_t *parent);
 
 typedef struct {
     mtg_label_box_t title, number;
-    lv_obj_t *leave, *confirm;
+    lv_obj_t *leave, *confirm, *alternate;
 } number_editor_t;
 
 void number_editor_refit(const number_editor_t *editor);

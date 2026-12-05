@@ -12,35 +12,34 @@ static unsigned name_actions(const vocabulary_t *entry)
     return entry->actions & (VOC_CREATURE | VOC_QUANTITY);
 }
 
-// A counter belongs in Abilities when the catalog marks it as usable on a
-// creature. A paper card can additionally track any printed ability or ability word.
-static unsigned marker_actions(const vocabulary_t *entry, unsigned ability_role)
+static unsigned paper_ability(const vocabulary_t *entry)
 {
-    unsigned actions = 0;
-    if (entry->actions & ability_role) actions |= VOC_ABILITY;
-    if (entry->actions & VOC_CREATURE_COUNTER) actions |= VOC_COUNTER;
-    return actions;
+    return entry->actions & VOC_ABILITY;
 }
 
-static unsigned paper_markers(const vocabulary_t *entry)
+static unsigned creature_ability(const vocabulary_t *entry)
 {
-    return marker_actions(entry, VOC_ABILITY);
+    return entry->actions & VOC_CREATURE_ABILITY ? VOC_ABILITY : 0;
 }
 
-static unsigned creature_markers(const vocabulary_t *entry)
+static unsigned creature_counter(const vocabulary_t *entry)
 {
-    return marker_actions(entry, VOC_CREATURE_ABILITY);
+    return entry->actions & VOC_CREATURE_COUNTER ? VOC_COUNTER : 0;
 }
 
 keyboard_pool_t keyboard_names(void)
 {
-    return (keyboard_pool_t){vocabulary, vocabulary_count, name_actions, 0};
+    return (keyboard_pool_t){vocabulary, vocabulary_count, name_actions};
 }
 
 keyboard_pool_t keyboard_abilities(bool creature)
 {
-    // Selecting a counter from either picker adds one, including the first selection.
-    return (keyboard_pool_t){vocabulary, vocabulary_count, creature ? creature_markers : paper_markers, VOC_COUNTER};
+    return (keyboard_pool_t){vocabulary, vocabulary_count, creature ? creature_ability : paper_ability};
+}
+
+keyboard_pool_t keyboard_counters(void)
+{
+    return (keyboard_pool_t){vocabulary, vocabulary_count, creature_counter};
 }
 
 static char lower(char c) { return c >= 'A' && c <= 'Z' ? c + 'a' - 'A' : c; }

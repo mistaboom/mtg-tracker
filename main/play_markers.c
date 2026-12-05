@@ -5,25 +5,16 @@
 #include <stdio.h>
 #include <string.h>
 
-// Numbered abilities are individual instances. Ordinary abilities and counters
-// sharing a name use one total in the position of their earliest entry.
-static const char *marker_label(const tracker_record_t *record, unsigned index,
-                                char label[static PLAY_MARKER_LABEL_SIZE])
+static void marker_label(const tracker_marker_t *marker, char label[static PLAY_MARKER_LABEL_SIZE])
 {
-    const tracker_marker_t *marker = &record->markers[index];
-    const char *name = marker->name;
-    if (marker->kind == MARK_NUMBERED_ABILITY) {
-        snprintf(label, PLAY_MARKER_LABEL_SIZE, "%s %u", name, (unsigned)marker->amount);
-        return label;
-    }
-    for (unsigned i = 0; i < index; ++i) {
-        const tracker_marker_t *previous = &record->markers[i];
-        if (previous->kind != MARK_NUMBERED_ABILITY && !strcmp(previous->name, name)) return NULL;
-    }
-    uint32_t amount = tracker_marker_value(record, index);
-    if (amount <= 1) return name;
-    snprintf(label, PLAY_MARKER_LABEL_SIZE, "%s%s%" PRIu32, name, PLAY_MARKER_MULTIPLIER, amount);
-    return label;
+    const char *prefix = marker->kind == MARK_COUNTER ? PLAY_COUNTER_PREFIX : "";
+    if (marker->kind == MARK_NUMBERED_ABILITY)
+        snprintf(label, PLAY_MARKER_LABEL_SIZE, "%s %u", marker->name, (unsigned)marker->amount);
+    else if (marker->amount == 1)
+        snprintf(label, PLAY_MARKER_LABEL_SIZE, "%s%s", prefix, marker->name);
+    else
+        snprintf(label, PLAY_MARKER_LABEL_SIZE, "%s%s%s%u", prefix, marker->name,
+                 PLAY_MARKER_MULTIPLIER, (unsigned)marker->amount);
 }
 
 void play_marker_summary(const tracker_record_t *record, char *summary, size_t size)
@@ -32,10 +23,9 @@ void play_marker_summary(const tracker_record_t *record, char *summary, size_t s
     summary[0] = 0;
     char label[PLAY_MARKER_LABEL_SIZE];
     for (unsigned i = 0; i < record->used; ++i) {
-        const char *text = marker_label(record, i, label);
-        if (!text) continue;
+        marker_label(&record->markers[i], label);
         size_t used = strlen(summary);
-        snprintf(summary + used, size - used, "%s%s", used ? PLAY_MARKER_SEPARATOR : "", text);
+        snprintf(summary + used, size - used, "%s%s", used ? PLAY_MARKER_SEPARATOR : "", label);
     }
 }
 
@@ -75,12 +65,11 @@ lv_obj_t *play_marker_list(lv_obj_t *parent, const tracker_record_t *record, int
                       int width, int height, lv_event_cb_t choose)
 {
     lv_obj_t *list = mtg_action_list(parent, x, y, width, height);
-    unsigned count = 0;
     char label[PLAY_MARKER_LABEL_SIZE];
     for (unsigned i = 0; i < record->used; ++i) {
-        const char *text = marker_label(record, i, label);
-        if (text) play_marker_row(list, count++, width, text, MTG_ACTION_ABILITY, choose, i);
+        marker_label(&record->markers[i], label);
+        play_marker_row(list, i, width, label, MTG_ACTION_ABILITY, choose, i);
     }
-    if (play_marker_list_fit(list, count)) play_gesture_enable(list);
+    if (play_marker_list_fit(list, record->used)) play_gesture_enable(list);
     return list;
 }

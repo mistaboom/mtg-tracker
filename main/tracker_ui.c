@@ -214,14 +214,30 @@ static const char *apply_entry(const vocabulary_t *entry, unsigned action)
     return NULL;
 }
 
-static void search(lv_event_t *event)
+static void search(const char *title, keyboard_pool_t pool, tracker_section_t section)
 {
-    focused = (tracker_section_t)(uintptr_t)lv_event_get_user_data(event);
-    bool naming = focused == SECTION_QUANTITY;
-    keyboard_pool_t pool = naming ? keyboard_names() : keyboard_abilities(state->active.mode == TRACK_CREATURE);
+    focused = section;
     play_gesture_cancel();
     view_kind = SEARCH_VIEW;
-    keyboard_open(screen, naming ? "Choose name" : "Add ability", pool, apply_entry, play);
+    keyboard_open(screen, title, pool, apply_entry, play);
+}
+
+static void choose_name(lv_event_t *event)
+{
+    (void)event;
+    search("Choose name", keyboard_names(), SECTION_QUANTITY);
+}
+
+static void add_ability(lv_event_t *event)
+{
+    (void)event;
+    search("Add ability", keyboard_abilities(state->active.mode == TRACK_CREATURE), SECTION_ABILITIES);
+}
+
+static void add_counter(lv_event_t *event)
+{
+    (void)event;
+    search("Add counter", keyboard_counters(), SECTION_ABILITIES);
 }
 
 static void finish_base_edit(lv_event_t *event)
@@ -268,7 +284,21 @@ static void finish_marker(number_picker_result_t result, int32_t value, void *co
         play();
         return;
     }
-    if (tracker_set_marker_value(&state->active, marker_editor.index, value)) finish_edit();
+    tracker_record_t *r = &state->active;
+    unsigned index = marker_editor.index;
+    if (index >= r->used) {
+        play();
+        return;
+    }
+    uint8_t kind = r->markers[index].kind;
+    if (result == NUMBER_PICKER_RECLASSIFY)
+        kind = kind == MARK_COUNTER ? MARK_ABILITY : MARK_COUNTER;
+    if (tracker_edit_marker(r, index, value, kind)) finish_edit();
+    else {
+        lv_obj_clean(screen);
+        view_kind = ERROR_VIEW;
+        error_message = mtg_notice(screen, "Too many copies to combine", dismiss_save_error);
+    }
 }
 
 static void choose_marker(lv_event_t *event)
@@ -276,10 +306,13 @@ static void choose_marker(lv_event_t *event)
     unsigned index = (uintptr_t)lv_event_get_user_data(event);
     const tracker_record_t *r = &state->active;
     if (index >= r->used) return;
-    int32_t value = tracker_marker_value(r, index);
+    const tracker_marker_t *marker = &r->markers[index];
+    bool counter = marker->kind == MARK_COUNTER;
+    keyboard_pool_t other = counter ? keyboard_abilities(r->mode == TRACK_CREATURE) : keyboard_counters();
     number_picker_config_t picker = {
-        .title = r->markers[index].name, .edit_marker = true,
-        .minimum = 0, .maximum = LV_MAX(UINT16_MAX, value), .initial = value, .on_result = finish_marker
+        .title = marker->name, .edit_marker = true, .marker_is_counter = counter,
+        .can_reclassify = marker->kind != MARK_NUMBERED_ABILITY && keyboard_actions_for_name(other, marker->name),
+        .minimum = 0, .maximum = UINT16_MAX, .initial = marker->amount, .on_result = finish_marker
     };
     if (!number_picker_open(screen, &picker)) return;
     view_kind = NUMBER_VIEW;
@@ -298,7 +331,7 @@ static void expand_section(lv_event_t *event)
 static void draw_quantity(const section_view_t *view)
 {
     bool unnamed = state->active.mode == TRACK_UNNAMED;
-    int right = unnamed ? section_edit_button(view, search) : view->width - mtg_action_inset(view->width);
+    int right = unnamed ? section_edit_button(view, choose_name) : view->width - mtg_action_inset(view->width);
     int height = view->bottom - view->top;
     int name_height = view->expanded ? LV_MIN(height / 3, MTG_FONT_VALUE->line_height) : height / 2;
     int split = view->top + name_height;
@@ -311,7 +344,7 @@ static void draw_quantity(const section_view_t *view)
 static void draw_abilities(const section_view_t *view)
 {
     const tracker_record_t *record = &state->active;
-    int right = section_edit_button(view, search);
+    int right = section_edit_and_add(view, add_ability, add_counter);
     if (view->expanded && record->used) {
         int inset = mtg_action_inset(view->width);
         marker_list = play_marker_list(view->panel, record, inset, view->top,
@@ -325,7 +358,7 @@ static void draw_abilities(const section_view_t *view)
                                        summary[0] ? MTG_SECTION_SUMMARY : MTG_SECTION_TITLE);
         mtg_label_box_set_text(&box, summary[0] ? summary : "Abilities");
     }
-    if (view->expanded) play_gesture_on(view->panel, PLAY_INPUT_TAP, search, (intptr_t)view->index);
+    if (view->expanded) play_gesture_on(view->panel, PLAY_INPUT_TAP, add_counter, (intptr_t)view->index);
 }
 
 static void draw_stats(const section_view_t *view)
@@ -383,7 +416,7 @@ void tracker_ui_balance_changed(void)
         // into the open draft exactly once, even behind Settings or Receive.
         if (marker_editor.page) {
             int32_t value = tracker_marker_value(&state->active, marker_editor.index);
-            number_picker_rebase_marker(screen, LV_MAX(UINT16_MAX, value), value);
+            number_picker_rebase_marker(screen, UINT16_MAX, value);
         }
         return;
     }
@@ -405,10 +438,13 @@ void tracker_ui_refit(void)
     }
 }
 
-void tracker_ui_reset(void)
+void tracker_ui_reset(void) { tracker_ui_replace(NULL); }
+
+void tracker_ui_replace(const tracker_record_t *next)
 {
     if (transfer_locked(device_transfers())) return;
-    tracker_reset(state);
+    if (next) state->active = *next;
+    else tracker_reset(state);
     focused = SECTION_QUANTITY;
     if (persist(true)) play();
 }

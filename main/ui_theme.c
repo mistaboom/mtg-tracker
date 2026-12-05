@@ -546,17 +546,27 @@ static lv_obj_t *mtg_text_button(lv_obj_t *parent, const char *text, int32_t wid
     return button;
 }
 
-lv_obj_t *mtg_edit_button_create(lv_obj_t *parent)
+static lv_obj_t *section_icon(lv_obj_t *parent, const char *symbol)
 {
     lv_obj_t *button = mtg_button_create(parent, MTG_EDIT_SIZE, MTG_EDIT_SIZE, false);
     lv_obj_set_style_radius(button, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_border_width(button, MTG_HAIRLINE_WIDTH, 0);
     bind_color(button, BORDER_TITLE, 0);
     lv_obj_set_style_border_opa(button, LV_OPA_50, 0);
-    lv_obj_t *icon = mtg_label_create(button, LV_SYMBOL_EDIT, LV_FONT_DEFAULT);
+    lv_obj_t *icon = mtg_label_create(button, symbol, LV_FONT_DEFAULT);
     bind_color(icon, INK_TITLE, 0);
     lv_obj_center(icon);
     return button;
+}
+
+lv_obj_t *mtg_edit_button_create(lv_obj_t *parent)
+{
+    return section_icon(parent, LV_SYMBOL_EDIT);
+}
+
+lv_obj_t *mtg_add_button_create(lv_obj_t *parent)
+{
+    return section_icon(parent, LV_SYMBOL_PLUS);
 }
 
 // Horizontal and vertical clearance from a label's center to the display edges.

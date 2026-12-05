@@ -483,7 +483,7 @@ static void offer_over_nested_editors(void)
     // Credit the saved balance and carry the unsaved +1 through both
     // overlays, preserving the foreground brightness draft as well.
     focus(ABILITIES);
-    press("Shield");
+    press("+ Shield");
     assert(label_on(play_screen, "1"));
     tap(240, 140);
     assert(label_on(play_screen, "2") && counter_available(&tracker.active, "Shield") == 1);
@@ -500,10 +500,10 @@ static void offer_over_nested_editors(void)
     press("Done");
     assert(label_on(play_screen, "3") && counter_available(&tracker.active, "Shield") == 2);
     press("Save");
-    assert(button("Shield ×3") && counter_available(&tracker.active, "Shield") == 3);
+    assert(button("+ Shield ×3") && counter_available(&tracker.active, "Shield") == 3);
 
     // Cancel discards the local decrement while retaining the new credit.
-    press("Shield ×3");
+    press("+ Shield ×3");
     tap(240, 290);
     assert(label_on(play_screen, "2") && counter_available(&tracker.active, "Shield") == 3);
     assert(transfer_send(&peer.tx, &one) == TX_OK);
@@ -513,7 +513,7 @@ static void offer_over_nested_editors(void)
     assert_offer_closed(play_screen);
     assert(label_on(play_screen, "3") && counter_available(&tracker.active, "Shield") == 4);
     press("Cancel");
-    assert(button("Shield ×4") && counter_available(&tracker.active, "Shield") == 4);
+    assert(button("+ Shield ×4") && counter_available(&tracker.active, "Shield") == 4);
     reset_tracker();
 }
 
@@ -580,12 +580,11 @@ static void test_transfers_matrix(void)
     tracker_ui_refresh();
     swipe_to_transfers();
     assert(!button("Ward ×1") && !button("Ward ×2"));
-    assert_inside_display(button("Flying ×2"));
+    assert_inside_display(button("Flying ×1"));
     assert(lv_obj_has_state(button("Send"), LV_STATE_DISABLED));
-    press("Flying ×2");
-    press("Accept");
+    press("Flying ×1");
     press("+1/+1 ×1");
-    assert(button("Flying   1 of 2") && button("+1/+1   1 of 1"));
+    assert(button("Flying   1 of 1") && button("+1/+1   1 of 1"));
     press("Send");
     lv_obj_t *warning = label_on(transfer_screen, "Separate one creature from\nthe stack to move counters.");
     assert(warning && lv_obj_get_style_text_font(warning, 0) == MTG_FONT_BODY);
@@ -647,8 +646,7 @@ static void test_transfers_matrix(void)
     press("Done");
 
     assert(button("Send") && !button("Back"));
-    press("Flying ×2");
-    press("Accept");
+    press("Flying ×1");
     press("+1/+1 ×1");
     press("Send");
     assert(button("Cancel") && label_on(transfer_screen, "Flying ×1") &&
@@ -712,14 +710,14 @@ static void test_transfers_matrix(void)
     test_radio_disconnect();
     tap_offer("Receive");
     assert(device_transfers()->saved.phase == TRANSFER_CLAIMING);
-    assert(counter_available(&tracker.active, "Flying") == 1);
+    assert(!counter_available(&tracker.active, "Flying"));
     reboot();
     assert_transfer_pinned();
     test_radio_connect(&peer.group);
     advance_transfers(4000);
     assert(device_transfers()->saved.phase == TRANSFER_RECEIVED);
     assert(!counter_available(&peer.model.active, "Flying"));
-    assert(counter_available(&tracker.active, "Flying") == 2);
+    assert(counter_available(&tracker.active, "Flying") == 1);
     swipe_from_transfers();
 
     // Subsequent edits, a failed edit, and reset must agree with cold boot.
@@ -732,7 +730,7 @@ static void test_transfers_matrix(void)
     test_settings_write_error = ESP_OK;
     press("Close");
     reboot();
-    assert(tracker.active.quantity == 1 && counter_available(&tracker.active, "Flying") == 2);
+    assert(tracker.active.quantity == 1 && counter_available(&tracker.active, "Flying") == 1);
     swipe_to_transfers();
     press("Last transfer");
     assert(label_on(transfer_screen, "Counters received."));

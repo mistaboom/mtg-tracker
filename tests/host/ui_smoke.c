@@ -631,6 +631,13 @@ static void assert_edit_layout(unsigned index)
     assert(edit);
     lv_point_t button_center = center(edit);
     lv_point_t section_center = center(section);
+    lv_obj_t *plus = find_button(section, LV_SYMBOL_PLUS);
+    assert(!!plus == (index == ABILITIES && lv_obj_get_height(section) * 2 >= MTG_SCREEN_SIZE));
+    if (plus) {
+        assert_inside_display(plus);
+        assert(center(plus).x == button_center.x && center(plus).y - button_center.y >= MTG_MIN_TOUCH);
+        button_center.y = (button_center.y + center(plus).y) / 2;
+    }
     assert(button_center.x > section_center.x && abs(button_center.y - section_center.y) <= 1);
     assert(lv_obj_get_width(edit) == MTG_MIN_TOUCH && lv_obj_get_height(edit) == MTG_MIN_TOUCH);
     lv_area_t area;
@@ -1005,7 +1012,7 @@ static void test_full_ability_summary(void)
     assert_fresh();
     const char separator[] = ", ";
     const char suffix[] = " ×65535";
-    char expected[1 + TRACKER_MARKERS * (TRACKER_NAME_SIZE - 1 + sizeof(suffix) - 1)
+    char expected[1 + TRACKER_MARKERS * (TRACKER_NAME_SIZE - 1 + 2 + sizeof(suffix) - 1)
                     + (TRACKER_MARKERS - 1) * (sizeof(separator) - 1)] = "";
     for (unsigned i = 0; i < TRACKER_MARKERS; ++i) {
         char name[TRACKER_NAME_SIZE];
@@ -1014,6 +1021,7 @@ static void test_full_ability_summary(void)
         assert(tracker_add_marker(&tracker.active, name, MARK_COUNTER));
         tracker.active.markers[i].amount = UINT16_MAX;
         if (i) strcat(expected, separator);
+        strcat(expected, "+ ");
         strcat(expected, name);
         strcat(expected, suffix);
     }
@@ -1394,19 +1402,21 @@ static void assert_filtered_counters(void)
 {
     const char *excluded[] = {"Treasure", "Acorn", "Acquired taste", "Arrow", "Art"};
     for (size_t i = 0; i < sizeof(excluded) / sizeof(*excluded); ++i) {
-        if (i) press_edit(ABILITIES);
+        if (i) press(LV_SYMBOL_PLUS);
         assert_unavailable(excluded[i]);
     }
 
     const char *included[] = {"Stun", "Shield"};
     for (size_t i = 0; i < sizeof(included) / sizeof(*included); ++i) {
         const char *name = included[i];
-        press_edit(ABILITIES);
+        press(LV_SYMBOL_PLUS);
         select_suggestion(name);
         int index = tracker_find_marker(&tracker.active, name, MARK_COUNTER);
         assert(index >= 0 && tracker.active.markers[index].amount == 1);
-        assert_label_shown(panel(ABILITIES), name, true);
-        press(name);
+        char pill[32];
+        snprintf(pill, sizeof(pill), "+ %s", name);
+        assert_label_shown(panel(ABILITIES), pill, true);
+        press(pill);
         assert_editor_actions(false, false);
         assert(!button("Add one") && !button("Remove one") && !button("Remove ability"));
         if (!strcmp(name, "Shield")) {
@@ -1420,13 +1430,13 @@ static void assert_filtered_counters(void)
             finger_up();
             assert(label_on(play_screen, "11") && tracker.active.markers[index].amount == 1);
             press("Cancel");
-            press(name);
+            press(pill);
         }
         tap(240, 300);
         assert(label_on(play_screen, "0") && label_on(play_screen, "Remove this entry?"));
         if (!strcmp(name, "Shield")) screenshot("shield-zero.ppm");
         press("Remove");
-        assert(!button(name));
+        assert(!button(pill));
         assert(tracker_find_marker(&tracker.active, name, MARK_COUNTER) < 0);
     }
 }
@@ -1471,13 +1481,14 @@ static void test_paper_and_creature(void)
     hold_panel(ABILITIES, 20, 40, 1100);
     assert(section_edit(ABILITIES) && !button("Cancel"));
     tap_panel(ABILITIES, 20, 40);
+    assert(label_on(play_screen, "Add counter"));
     assert(!button("+") && !button("+1/+1"));
     assert_filtered_counters();
     press_edit(ABILITIES);
     select_suggestion("Flying");
     assert(tracker.active.mode == TRACK_UNNAMED && tracker.active.used == 1);
     assert_section_contents();
-    int flying = tracker_find_marker(&tracker.active, "Flying", MARK_COUNTER);
+    int flying = tracker_find_marker(&tracker.active, "Flying", MARK_ABILITY);
     assert(flying >= 0 && tracker.active.markers[flying].amount == 1);
     assert_label_shown(panel(ABILITIES), "Flying", true);
     press_edit(ABILITIES);
@@ -1498,42 +1509,38 @@ static void test_paper_and_creature(void)
     assert_stats(-9, 10);
     assert(tracker.active.used == 1);
     assert_drag_focus(panel_point(STATS, 40, 50), 0, -90, 0, ABILITIES);
-    press_edit(ABILITIES);
+    press(LV_SYMBOL_PLUS);
     assert(!button("+") && !button("+1/+1"));
     assert_filtered_counters();
-    press_edit(ABILITIES);
-    press("L");
-    assert(button("I") && !button("O")); // Lifelink remains; Loyalty and Lore do not.
-    press("Erase");
+    press(LV_SYMBOL_PLUS);
     select_suggestion("Deathtouch");
     int counter = tracker_find_marker(&tracker.active, "Deathtouch", MARK_COUNTER);
     assert(counter >= 0 && tracker.active.markers[counter].amount == 1);
     assert(tracker_find_marker(&tracker.active, "Deathtouch", MARK_ABILITY) < 0);
-    assert_label_shown(panel(ABILITIES), "Deathtouch", true);
-    focus(STATS);
-    press_edit(ABILITIES);
+    assert_label_shown(panel(ABILITIES), "+ Deathtouch", true);
+    press(LV_SYMBOL_PLUS);
     select_suggestion("Deathtouch");
     assert(section_expanded(ABILITIES) && tracker.active.markers[counter].amount == 2);
-    press("Deathtouch ×2");
+    press("+ Deathtouch ×2");
     assert_editor_actions(false, false);
     screenshot("counter-menu.ppm");
     tap(240, 140);
     press("Save");
     assert(tracker.active.markers[counter].amount == 3);
-    // A legacy ability and its counters now have one displayed and editable total.
-    assert(tracker_add_marker(&tracker.active, "Deathtouch", MARK_ABILITY));
+    press_edit(ABILITIES);
+    select_suggestion("Deathtouch");
     focus(STATS);
-    assert_label_shown(panel(ABILITIES), "Flying ×2, Deathtouch ×4", true);
+    assert_label_shown(panel(ABILITIES), "Flying ×2, + Deathtouch ×3, Deathtouch", true);
     focus(ABILITIES);
-    lv_obj_t *row = find_button(panel(ABILITIES), "Deathtouch ×4");
-    assert(row && lv_obj_get_child_count(lv_obj_get_parent(row)) == 2);
+    lv_obj_t *row = find_button(panel(ABILITIES), "+ Deathtouch ×3");
+    assert(row && lv_obj_get_child_count(lv_obj_get_parent(row)) == 3);
     assert(find_button(lv_obj_get_parent(row), "Flying ×2"));
     assert_label_shown(panel(QUANTITY), "×1", true);
-    press("Deathtouch ×4");
-    assert(label_on(play_screen, "4"));
     screenshot("ability-and-counters.ppm");
+    press("+ Deathtouch ×3");
+    assert(label_on(play_screen, "3"));
     for (unsigned i = 0; i < 3; ++i) tap(240, 300);
-    press("Save");
+    press("Remove");
     focus(STATS);
     assert_label_shown(panel(ABILITIES), "Flying ×2, Deathtouch", true);
     focus(ABILITIES);
@@ -1542,7 +1549,7 @@ static void test_paper_and_creature(void)
     press("Remove");
     assert(tracker_find_marker(&tracker.active, "Deathtouch", MARK_COUNTER) < 0);
     assert(tracker_find_marker(&tracker.active, "Deathtouch", MARK_ABILITY) < 0);
-    assert(tracker_find_marker(&tracker.active, "Flying", MARK_COUNTER) >= 0);
+    assert(tracker_find_marker(&tracker.active, "Flying", MARK_ABILITY) >= 0);
     focus(STATS);
     tap_panel(STATS, 40, 35);
     assert_stats(-8, 11);
@@ -3468,7 +3475,7 @@ static void test_catalog_keyboard(void)
     assert(!strcmp(picker_heading(), "Hex") && button("P"));
     press("P");
     press("Hexproof");
-    assert(tracker_find_marker(&tracker.active, "Hexproof", MARK_COUNTER) >= 0);
+    assert(tracker_find_marker(&tracker.active, "Hexproof", MARK_ABILITY) >= 0);
     reset_tracker();
 }
 

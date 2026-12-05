@@ -126,19 +126,20 @@ static void test_marker_values(void)
     assert(tracker_add_counters(&r, "Flying", UINT16_MAX));
     assert(tracker_add_numbered_ability(&r, "Flying", 7));
     assert(tracker_add_marker(&r, "Flying", MARK_ABILITY));
-    // A legacy counter plus an ability can exceed the storage width of one slot.
-    assert(tracker_marker_value(&r, 0) == UINT16_MAX + 1u);
-    assert(tracker_marker_value(&r, 2) == UINT16_MAX + 1u);
-    assert(tracker_set_marker_value(&r, 0, UINT16_MAX + 1u));
+    assert(tracker_marker_value(&r, 0) == UINT16_MAX && tracker_marker_value(&r, 2) == 1);
+    tracker_record_t before = r;
+    assert(!tracker_edit_marker(&r, 2, 1, MARK_COUNTER)); // Merge would overflow.
+    assert(!tracker_edit_marker(&r, 1, 7, MARK_COUNTER)); // A parameter isn't a count.
+    assert(!tracker_edit_marker(&r, 2, 1, MARK_NUMBERED_ABILITY));
     assert(!tracker_set_marker_value(&r, 0, UINT32_MAX));
-    assert(tracker_marker_value(&r, 0) == UINT16_MAX + 1u);
+    assert(!memcmp(&before, &r, sizeof(r)));
+    assert(tracker_set_marker_value(&r, 0, 2));
     assert(tracker_set_marker_value(&r, 2, 3) && r.markers[0].amount == 2);
-    assert(tracker_set_marker_value(&r, 2, 9) && r.markers[0].amount == 8);
-    assert(tracker_marker_value(&r, 1) == 7 && r.markers[2].amount == 1);
-    assert(tracker_set_marker_value(&r, 0, 1));
-    assert(r.used == 2 && r.markers[1].kind == MARK_ABILITY && r.markers[1].amount == 1);
-    assert(tracker_add_counters(&r, "Flying", 2));
-    assert(tracker_set_marker_value(&r, 2, 0));
+    assert(tracker_edit_marker(&r, 0, 4, MARK_ABILITY));
+    assert(r.used == 2 && r.markers[1].kind == MARK_ABILITY && r.markers[1].amount == 7);
+    assert(tracker_edit_marker(&r, 1, 9, MARK_COUNTER));
+    assert(r.markers[1].kind == MARK_COUNTER && r.markers[1].amount == 9);
+    assert(tracker_set_marker_value(&r, 1, 0));
     assert(r.used == 1 && r.markers[0].kind == MARK_NUMBERED_ABILITY && r.markers[0].amount == 7);
 
     assert(tracker_add_marker(&r, "Ward", MARK_ABILITY));

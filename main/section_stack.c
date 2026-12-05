@@ -18,14 +18,26 @@ static void bind_section_swipes(lv_obj_t *surface, const struct section_navigati
 
 int section_edit_button(const section_view_t *view, lv_event_cb_t on_edit)
 {
+    return section_edit_and_add(view, on_edit, NULL);
+}
+
+int section_edit_and_add(const section_view_t *view, lv_event_cb_t on_edit, lv_event_cb_t on_add)
+{
     lv_obj_update_layout(view->panel);
     int size = MTG_EDIT_SIZE;
-    int y = (lv_obj_get_content_height(view->panel) - size) / 2;
+    bool add = view->expanded && on_add;
+    int step = size + MTG_EDIT_GAP;
+    int y = (lv_obj_get_content_height(view->panel) - size - (add ? step : 0)) / 2;
     int x = view->width - MTG_EDIT_INSET - size;
     lv_obj_t *button = mtg_edit_button_create(view->panel);
     lv_obj_set_pos(button, x, y);
     play_gesture_on(button, PLAY_INPUT_TAP, on_edit, (intptr_t)view->index);
     bind_section_swipes(button, view->navigation);
+    if (add) {
+        lv_obj_t *plus = mtg_add_button_create(view->panel);
+        lv_obj_set_pos(plus, x, y + step);
+        play_gesture_on(plus, PLAY_INPUT_TAP, on_add, (intptr_t)view->index);
+    }
     return x - MTG_EDIT_GAP;
 }
 

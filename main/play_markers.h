@@ -4,10 +4,10 @@
 
 #define PLAY_MARKER_SEPARATOR ", "
 #define PLAY_MARKER_MULTIPLIER " ×"
+#define PLAY_COUNTER_PREFIX "+ "
 enum {
-    // A shared row can total more than one 16-bit backing entry.
-    PLAY_MARKER_AMOUNT_DIGITS = sizeof("4294967295") - 1,
-    PLAY_MARKER_LABEL_SIZE = TRACKER_NAME_SIZE + sizeof(PLAY_MARKER_MULTIPLIER) - 1 + PLAY_MARKER_AMOUNT_DIGITS,
+    PLAY_MARKER_LABEL_SIZE = TRACKER_NAME_SIZE + sizeof(PLAY_COUNTER_PREFIX) - 1
+                           + sizeof(PLAY_MARKER_MULTIPLIER) - 1 + sizeof("65535") - 1,
     PLAY_MARKER_SUMMARY_SIZE = TRACKER_MARKERS * (PLAY_MARKER_LABEL_SIZE - 1)
                              + (TRACKER_MARKERS - 1) * (sizeof(PLAY_MARKER_SEPARATOR) - 1) + 1
 };

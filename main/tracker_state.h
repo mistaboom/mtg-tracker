@@ -52,8 +52,9 @@ bool tracker_add_marker(tracker_record_t *record, const char *name, uint8_t kind
 bool tracker_add_counters(tracker_record_t *record, const char *name, uint16_t amount);
 // Each numbered ability occupies its own slot, even when two instances have the same value.
 bool tracker_add_numbered_ability(tracker_record_t *record, const char *name, uint16_t value);
-// A pill combines ordinary copies by name. Numbered instances stay separate.
-// Saving zero removes the pill, including every ordinary copy it represents.
+// Each pill edits one slot. Zero removes it. Changing an ordinary entry's
+// kind merges into an existing matching slot only if the full amount fits.
+bool tracker_edit_marker(tracker_record_t *record, unsigned index, uint32_t value, uint8_t kind);
 uint32_t tracker_marker_value(const tracker_record_t *record, unsigned index);
 bool tracker_set_marker_value(tracker_record_t *record, unsigned index, uint32_t value);
 void tracker_remove_marker(tracker_record_t *record, unsigned index);

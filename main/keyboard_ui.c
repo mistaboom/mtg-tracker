@@ -61,7 +61,6 @@ static void choose(lv_event_t *e)
     const vocabulary_t *entry = search.preview;
     if (!entry) entry = matches.page[(intptr_t)lv_event_get_user_data(e)];
     unsigned actions = search.pool.actions_for(entry);
-    if (actions & search.pool.preferred_action) actions = search.pool.preferred_action;
     select_option(entry, actions);
 }
 

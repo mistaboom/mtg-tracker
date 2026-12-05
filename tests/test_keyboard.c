@@ -118,8 +118,8 @@ static void check_actions(void)
     assert(!keyboard_actions_for_name(creature, "Equip"));
     assert(!keyboard_actions_for_name(creature, "Storm"));
     assert(!keyboard_actions_for_name(creature, "Experience"));
-    assert(keyboard_actions_for_name(creature, "Flying") == (VOC_COUNTER | VOC_ABILITY));
-    assert(keyboard_actions_for_name(creature, "Stun") == VOC_COUNTER);
+    assert(keyboard_actions_for_name(creature, "Flying") == VOC_ABILITY);
+    assert(!keyboard_actions_for_name(creature, "Stun"));
     assert(keyboard_actions_for_name(creature, "Prowess") == VOC_ABILITY);
     assert(!keyboard_actions_for_name(paper, "Poison"));
     assert(!keyboard_actions_for_name(paper, "+1/+1"));
@@ -127,7 +127,8 @@ static void check_actions(void)
     assert(!keyboard_actions_for_name(creature, "-1/-1"));
     assert(!keyboard_actions_for_name(paper, "Treasure"));
     assert(!keyboard_actions_for_name(paper, "Blood"));
-    assert(keyboard_actions_for_name(paper, "Gold") == VOC_COUNTER);
+    assert(!keyboard_actions_for_name(paper, "Gold"));
+    assert(keyboard_actions_for_name(keyboard_counters(), "Gold") == VOC_COUNTER);
     assert(keyboard_actions_for_name(names, "Gold") == VOC_QUANTITY);
     assert(!keyboard_actions_for_name(names, "Unlisted paper name"));
     assert(!keyboard_actions_for_name(paper, "Unlisted ability"));
@@ -182,21 +183,21 @@ static void check_excluded(keyboard_pool_t pool, const char *prefix, const char 
 static void check_ability_pool(bool creature)
 {
     keyboard_pool_t pool = keyboard_abilities(creature);
-    assert(pool.preferred_action == VOC_COUNTER);
+    keyboard_pool_t counters = keyboard_counters();
     unsigned ability_role = creature ? VOC_CREATURE_ABILITY : VOC_ABILITY;
     for (size_t i = 0; i < vocabulary_count; ++i) {
         const vocabulary_t *entry = &vocabulary[i];
-        unsigned offered = pool.actions_for(entry);
-        assert(!!(offered & VOC_ABILITY) == !!(entry->actions & ability_role));
-        assert(!!(offered & VOC_COUNTER) == !!(entry->actions & VOC_CREATURE_COUNTER));
+        assert(pool.actions_for(entry) == (entry->actions & ability_role ? VOC_ABILITY : 0));
+        assert(counters.actions_for(entry) == (entry->actions & VOC_CREATURE_COUNTER ? VOC_COUNTER : 0));
     }
     const char *excluded[] = {"Acorn", "Acquired taste", "Arrow", "Art", "Poison"};
     for (size_t i = 0; i < sizeof(excluded) / sizeof(*excluded); ++i)
-        assert(!keyboard_actions_for_name(pool, excluded[i]));
-    assert(keyboard_actions_for_name(pool, "Stun") == VOC_COUNTER);
-    assert(keyboard_actions_for_name(pool, "Shield") == VOC_COUNTER);
+        assert(!keyboard_actions_for_name(counters, excluded[i]) && !keyboard_actions_for_name(pool, excluded[i]));
+    assert(keyboard_actions_for_name(counters, "Stun") == VOC_COUNTER);
+    assert(keyboard_actions_for_name(counters, "Shield") == VOC_COUNTER);
     assert(keyboard_actions_for_name(pool, "Echo") == VOC_ABILITY);
-    assert(keyboard_actions_for_name(pool, "Flying") == (VOC_ABILITY | VOC_COUNTER));
+    assert(keyboard_actions_for_name(pool, "Flying") == VOC_ABILITY);
+    assert(keyboard_actions_for_name(counters, "Flying") == VOC_COUNTER);
 }
 
 static void check_number_parameters(void)
@@ -206,7 +207,7 @@ static void check_number_parameters(void)
         {"Absorb", VOC_ABILITY_NUMBER}, {"Toxic", VOC_ABILITY_NUMBER}, {"Descend", VOC_ABILITY_NUMBER},
         {"Modular", VOC_ABILITY_NUMBER}, {"Crew", VOC_ABILITY_NUMBER},
         {"Vanishing", number_flags}, {"Suspend", number_flags},
-        {"Sunburst", 0}, {"Ward", 0}, {"Station", 0}, {"Flying", 0}, {"Stun", 0}
+        {"Sunburst", 0}, {"Ward", 0}, {"Station", 0}, {"Flying", 0}
     };
     keyboard_t picker = {.pool = keyboard_abilities(false)};
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
@@ -239,6 +240,7 @@ int main(void)
         assert(!m.next['e'] && !keyboard_type(&k, 'e'));
     }
     check_catalog(keyboard_names());
+    check_catalog(keyboard_counters());
     check_catalog(keyboard_abilities(false));
     check_catalog(keyboard_abilities(true));
     printf("keyboard: verified all option pools over %zu catalog entries\n", vocabulary_count);

@@ -7,7 +7,7 @@
 
 typedef struct {
     int32_t minimum, maximum, value, saved;
-    bool edit_marker;
+    bool edit_marker, marker_is_counter, reclassify;
     number_picker_result_cb_t on_result;
     void *context;
     number_editor_t editor;
@@ -29,10 +29,16 @@ static void refresh(number_picker_t *picker)
 
     bool remove = !picker->value;
     number_editor_t *editor = &picker->editor;
+    bool counter = picker->marker_is_counter != picker->reclassify;
+    if (editor->alternate) {
+        mtg_action_set_text(editor->alternate, counter ? "Make ability" : "Make counter");
+        lv_obj_set_state(editor->alternate, LV_STATE_DISABLED, remove);
+    }
     mtg_label_box_set_text(&picker->hint, remove ? "Remove this entry?" :
-                           picker->value == picker->maximum ? "Limit reached" : "");
+                           picker->value == picker->maximum ? "Limit reached" :
+                           counter ? "Counter" : "Base ability");
     mtg_action_set_text(editor->confirm, remove ? "Remove" : "Save");
-    mtg_edit_actions_update(editor->leave, editor->confirm, picker->value != picker->saved);
+    mtg_edit_actions_update(editor->leave, editor->confirm, picker->value != picker->saved || picker->reclassify);
     // A stored numbered ability can itself have value zero. Removing it
     // still changes the record, even when there is no draft to discard.
     if (remove) lv_obj_remove_state(editor->confirm, LV_STATE_DISABLED);
@@ -56,6 +62,13 @@ static void finish(lv_event_t *event)
 {
     number_picker_t *picker = event_picker(event);
     number_picker_result_t result = (number_picker_result_t)(intptr_t)lv_event_get_user_data(event);
+    if (picker->edit_marker && result == NUMBER_PICKER_ALTERNATE) {
+        picker->reclassify = !picker->reclassify;
+        refresh(picker);
+        return;
+    }
+    if (result == NUMBER_PICKER_CONFIRM && picker->reclassify && picker->value)
+        result = NUMBER_PICKER_RECLASSIFY;
     picker->on_result(result, picker->value, picker->context);
 }
 
@@ -78,9 +91,10 @@ static lv_obj_t *editor_layout(lv_obj_t *page, const char *title, const char *co
     lv_obj_set_size(surface, width, height);
     editor->number = mtg_role_box(surface, "", margin, 0, inner_width, height, MTG_SECTION_NUMBER, true);
 
-    if (alternate_label)
-        mtg_row_action(page, alternate_label, bottom, MTG_SLOT_FULL,
-                       MTG_ACTION_PLAIN, done, NUMBER_PICKER_ALTERNATE);
+    editor->alternate = alternate_label
+        ? mtg_row_action(page, alternate_label, bottom, MTG_SLOT_FULL,
+                         MTG_ACTION_PLAIN, done, NUMBER_PICKER_ALTERNATE)
+        : NULL;
     editor->leave = mtg_footer_action(page, "Cancel", MTG_SLOT_LEFT, MTG_ACTION_PLAIN,
                                       done, NUMBER_PICKER_CANCEL);
     editor->confirm = mtg_footer_action(page, confirm_label, MTG_SLOT_RIGHT, MTG_ACTION_PRIMARY,
@@ -147,7 +161,8 @@ bool number_picker_open(lv_obj_t *parent, const number_picker_config_t *config)
     *picker = (number_picker_t){
         .minimum = config->minimum, .maximum = config->maximum,
         .value = LV_CLAMP(config->minimum, config->initial, config->maximum),
-        .edit_marker = config->edit_marker, .on_result = config->on_result, .context = config->context
+        .edit_marker = config->edit_marker, .marker_is_counter = config->marker_is_counter,
+        .on_result = config->on_result, .context = config->context
     };
     lv_obj_set_user_data(page, picker);
     lv_obj_remove_style_all(page);
@@ -156,7 +171,8 @@ bool number_picker_open(lv_obj_t *parent, const number_picker_config_t *config)
     lv_obj_update_layout(page);
 
     lv_obj_t *surface = editor_layout(page, config->title, confirm,
-                                      config->alternate_label, finish, &picker->editor);
+                                      config->can_reclassify ? "Make counter" : config->alternate_label,
+                                      finish, &picker->editor);
     if (!surface || !play_gesture_attach_count_editor(surface, adjust_surface)) {
         lv_obj_delete(page);
         return false;
