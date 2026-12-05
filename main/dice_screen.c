@@ -8,6 +8,7 @@
 #include "ui_theme.h"
 #include "src/misc/cache/instance/lv_image_cache.h"
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -26,6 +27,8 @@ static picker_item_t items[DICE_COUNT];
 static unsigned selected;
 static lv_obj_t *picker, *roll_error;
 static mtg_label_box_t title, error_caption;
+static mtg_label_box_t quick_title, quick_result;
+static unsigned quick_count;
 // Short swipes should still pick the next die when page spacing changes.
 enum { PICKER_SWIPE_PX = 24 };
 static int32_t pitch, floor_side, drag_start;
@@ -313,6 +316,64 @@ void dice_screen_refit(void)
         mtg_label_box_refit(&error_caption);
         mtg_refit_actions(roll_error);
     }
+    if (quick_title.label) {
+        mtg_label_box_refit(&quick_title);
+        mtg_label_box_refit(&quick_result);
+        mtg_refit_actions(lv_obj_get_screen(quick_title.label));
+    }
+}
+
+static void quick_roll(lv_event_t *event)
+{
+    unsigned kind = (uintptr_t)lv_event_get_user_data(event);
+    picker_item_t *item = &items[kind];
+    if (!dice_roll_start(&item->roll, random_word)) {
+        mtg_label_box_set_text(&quick_title, "Couldn't roll");
+        mtg_label_box_set_text(&quick_result, "Try again");
+        return;
+    }
+
+    // The tray is unloaded. Select its card and refresh its cached artwork
+    // from the same draw without starting an animation or the motion sensor.
+    lv_obj_scroll_to_y(picker, (int32_t)kind * pitch, LV_ANIM_OFF);
+    if (roll_error) lv_obj_set_hidden(roll_error, true);
+    item->at_rest = false;
+    advance_toss(item, DICE_ROLL_DURATION_MS);
+
+    // Even identical consecutive faces have visibly different roll numbers.
+    char line[48];
+    snprintf(line, sizeof(line), "%s   /   Roll %u", item->roll.shape->label, ++quick_count);
+    mtg_label_box_set_text(&quick_title, line);
+    unsigned face = item->roll.outcome;
+    if (kind == DICE_COIN) mtg_label_box_set_text(&quick_result, face == 1 ? "Heads" : "Tails");
+    else {
+        snprintf(line, sizeof(line), "%u", face);
+        mtg_label_box_set_text(&quick_result, line);
+    }
+}
+
+void dice_screen_quick(lv_obj_t *screen, lv_event_cb_t close)
+{
+    enum { COLUMNS = 3, ROWS = (DICE_COUNT - 1 + COLUMNS - 1) / COLUMNS };
+    lv_obj_update_layout(screen);
+    int width = lv_obj_get_content_width(screen), inset = mtg_action_inset(width);
+    int span = width - 2 * inset;
+    int coin_y = mtg_action_y(screen, ROWS + 1) - MTG_ROW_GAP;
+    quick_count = 0;
+    quick_title = mtg_page_title(screen, "Quick roll");
+    lv_obj_null_on_delete(&quick_title.label);
+    quick_result = mtg_role_box(screen, "?", inset, MTG_PAGE_TITLE_BOTTOM, span,
+                                coin_y - MTG_PAGE_TITLE_BOTTOM - MTG_ROW_GAP, MTG_SECTION_NUMBER, true);
+    mtg_row_action(screen, dice_catalog[DICE_COIN].label, coin_y, MTG_SLOT_FULL,
+                   MTG_ACTION_PLAIN, quick_roll, DICE_COIN);
+    for (int kind = 1; kind < DICE_COUNT; ++kind) {
+        int col = (kind - 1) % COLUMNS, row = (kind - 1) / COLUMNS;
+        int x = col * (span + MTG_ACTION_GAP) / COLUMNS;
+        int right = (col + 1) * (span + MTG_ACTION_GAP) / COLUMNS - MTG_ACTION_GAP;
+        mtg_action(screen, dice_catalog[kind].label, inset + x, coin_y + (row + 1) * MTG_ROW_STEP,
+                   right - x, MTG_ACTION_HEIGHT, MTG_ACTION_PLAIN, quick_roll, kind);
+    }
+    mtg_footer_action(screen, "Back", MTG_SLOT_FULL, MTG_ACTION_PLAIN, close, 0);
 }
 
 static void picker_scrolled(lv_event_t *event)

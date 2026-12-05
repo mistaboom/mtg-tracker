@@ -83,6 +83,9 @@ static void transfer_amount_picker(void)
     tracker_ui_refresh();
     swipe_to_transfers();
     press_side(150);
+    assert(lv_obj_has_state(button("Select all +1/+1"), LV_STATE_DISABLED));
+    assert(!lv_obj_has_state(button("Select all counters"), LV_STATE_DISABLED));
+    press_side(150);
     assert(lv_screen_active() == transfer_screen && !button("Reset"));
     press_side(1150);
     assert(lv_screen_active() == settings_screen);
@@ -90,6 +93,8 @@ static void transfer_amount_picker(void)
     assert(lv_screen_active() == transfer_screen);
     press("Energy ×25");
     assert(!button("+") && !button("-") && !button("All") && button("Cancel") && button("Accept"));
+    press_side(150);
+    assert(lv_screen_active() == transfer_screen && button("Accept"));
     transfer_amount_touch("1", false, 0, "0");
     transfer_amount_touch("0", false, 0, "0");
     transfer_amount_touch("0", true, 0, "1");
@@ -541,6 +546,29 @@ static void receipt_during_cancel(void)
     reset_tracker();
 }
 
+static void offer_during_transfer_menu(void)
+{
+    swipe_to_transfers();
+    press_side(150);
+    lv_obj_t *menu = lv_screen_active();
+    assert(lv_obj_has_state(button("Select all counters"), LV_STATE_DISABLED));
+    const counter_list_t pair = {.used = 1, .items = {{"+1/+1", 3}}};
+    assert(tracker_shift_stats(&peer.model.active, 3, 3));
+    assert(transfer_edit(&peer.tx, false));
+    assert(transfer_send(&peer.tx, &pair) == TX_OK);
+    advance_transfers(500);
+    tap_offer("Receive");
+    advance_transfers(2000);
+    assert_offer_closed(menu);
+    assert(!lv_obj_has_state(button("Select all +1/+1"), LV_STATE_DISABLED));
+    assert(!lv_obj_has_state(button("Select all counters"), LV_STATE_DISABLED));
+    press("Select all counters");
+    assert(lv_screen_active() == transfer_screen && button("+1/+1   3 of 3"));
+    assert(device_transfers()->saved.phase == TRANSFER_RECEIVED);
+    swipe_from_transfers();
+    reset_tracker();
+}
+
 static void incoming_transfers(void)
 {
     connect_transfer_peer(&rival, 0xabcdef);
@@ -559,6 +587,40 @@ static void incoming_transfers(void)
     offer_interrupts_swipe();
     offer_over_nested_editors();
     receipt_during_cancel();
+    offer_during_transfer_menu();
+}
+
+static void transfer_quick_selection(void)
+{
+    assert(tracker_shift_stats(&tracker.active, 9, 7));
+    assert(tracker_add_marker(&tracker.active, "Trample", MARK_ABILITY));
+    assert(tracker_add_counters(&tracker.active, "Shield", 4));
+    assert(device_tracker_save(false));
+    tracker_ui_refresh();
+    tracker_record_t before = tracker.active;
+    swipe_to_transfers();
+    press_side(150);
+    assert(lv_obj_has_state(button("Clear selection"), LV_STATE_DISABLED));
+    assert_inside_display(button("Select all +1/+1"));
+    assert_inside_display(button("Select all counters"));
+    screenshot_pixels("quick-transfer.ppm", framebuffer);
+    press("Select all counters");
+    assert(lv_screen_active() == transfer_screen && button("Send"));
+    assert(button("+1/+1   7 of 7") && button("Shield   4 of 4"));
+    assert(label_on(transfer_screen, "11 counters selected"));
+    press_side(150);
+    press("Back");
+    assert(button("Shield   4 of 4"));
+    press_side(150);
+    press("Select all +1/+1");
+    assert(button("+1/+1   7 of 7") && button("Shield ×4"));
+    press_side(150);
+    press("Clear selection");
+    assert(button("+1/+1 ×7") && button("Shield ×4"));
+    assert(lv_obj_has_state(button("Send"), LV_STATE_DISABLED));
+    assert(!transfer_locked(device_transfers()) && !memcmp(&before, &tracker.active, sizeof(before)));
+    swipe_from_transfers();
+    reset_tracker();
 }
 
 static void test_transfers_matrix(void)
@@ -566,6 +628,7 @@ static void test_transfers_matrix(void)
     assert(device_group_create());
     connect_transfer_peer(&peer, 0x123456);
     advance_transfers(3000);
+    transfer_quick_selection();
     transfer_amount_picker();
     transfer_pill_swipes();
 

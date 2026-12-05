@@ -1944,6 +1944,12 @@ static void test_horizontal_pager(void)
     swipe(140, 240, 350, 240);
     assert_fresh();
 
+    assert(!device_group()->saved.id);
+    swipe(85, 240, 350, 240);
+    assert(lv_screen_active() == play_screen);
+    assert(device_group_create());
+    step(100);
+
     // Both directions of a plain slide use cropped strip updates. Switching
     // neighbors mid-drag must restore continuous frames for the textured tray.
     unsigned full_frames = frame_requests;
@@ -2096,6 +2102,8 @@ static void test_horizontal_pager(void)
     check_partial_pager_frames(transfers, 36, 8);
     free_tracker_fade(&fade);
     assert(frame_requests == full_frames);
+    assert(device_group_forget());
+    step(100);
 }
 
 static void test_dice_navigation(void)
@@ -2124,6 +2132,8 @@ static void test_dice_navigation(void)
     press("Done");
     assert_dice("d4");
     press_side(180);
+    assert(lv_screen_active() == quick_screen && button("Back"));
+    press("Back");
     assert_dice("d4");
     assert(imu.active && tracker.active.quantity == 10);
 
@@ -3752,7 +3762,8 @@ static void soak(unsigned contacts)
         unsigned kind = pick(100);
         // Periodically return from dialogs so long runs keep exercising gameplay.
         if (active == quick_screen && kind < 50) {
-            press(pick(2) ? "Reset" : "Cancel");
+            if (button("Reset")) press(pick(2) ? "Reset" : "Cancel");
+            else press_side(150);
         } else if (active == transfer_screen && kind < 50) {
             if (button("Cancel")) press("Cancel");
             else swipe_from_transfers();
@@ -3784,7 +3795,8 @@ static void soak(unsigned contacts)
         active = lv_screen_active();
         bool radio = group_active(device_group()) || device_wifi_status()->scanning ||
                      (device_wifi_enabled() && device_wifi_saved());
-        assert(host_entropy_active == (active == dice_screen && !radio));
+        bool rolling = active == dice_screen || (active == quick_screen && quick_origin == dice_screen);
+        assert(host_entropy_active == (rolling && !radio));
         assert(active == play_screen || active == dice_screen ||
                active == settings_screen || active == quick_screen || active == transfer_screen);
         ++visits[active == play_screen ? 0 : active == dice_screen ? 1 : active == settings_screen ? 2 : active == quick_screen ? 3 : 4];

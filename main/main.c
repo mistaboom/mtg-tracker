@@ -59,19 +59,27 @@ static void refresh_fonts(void)
     dice_screen_refit();
     // Transfers is rebuilt on entry. Only an already open page has a draft.
     lv_obj_t *active = lv_screen_active();
-    if (active == transfer_screen || page_slide_target() == transfer_screen ||
-        (active == settings_screen && settings_return_screen == transfer_screen))
+    lv_obj_t *under = active == settings_screen ? settings_return_screen : active;
+    if (under == transfer_screen || page_slide_target() == transfer_screen ||
+        (under == quick_screen && quick_origin == transfer_screen))
         transfer_ui_refit();
     if (quick_origin == play_screen && (active == quick_screen ||
         (active == settings_screen && settings_return_screen == quick_screen)))
         tracker_quick_refit();
 }
 
+static lv_obj_t *available_page(lv_obj_t *page)
+{
+    bool transfers = page == transfer_screen || (page == quick_screen && quick_origin == transfer_screen);
+    if (transfers && !device_group()->saved.id && !transfer_locked(device_transfers())) return play_screen;
+    return page;
+}
+
 static void close_dialog(lv_event_t *event)
 {
     (void)event;
     refresh_fonts();
-    lv_screen_load(lv_screen_active() == settings_screen ? settings_return_screen : play_screen);
+    lv_screen_load(available_page(lv_screen_active() == settings_screen ? settings_return_screen : play_screen));
 }
 
 static void return_to_play(void)
@@ -79,12 +87,13 @@ static void return_to_play(void)
     refresh_fonts();
     // Return to an unfinished transfer editor if it needs a decision.
     bool editor = settings_return_screen == transfer_screen && !transfer_ui_can_leave();
-    lv_screen_load(editor ? transfer_screen : play_screen);
+    lv_screen_load(available_page(editor ? transfer_screen : play_screen));
 }
 
 static bool prepare_slide(lv_obj_t *from, lv_obj_t *to)
 {
     if (from == transfer_screen && !transfer_ui_can_leave()) return false;
+    if (to == transfer_screen && available_page(to) != to) return false;
     if (to == transfer_screen) transfer_ui_prepare();
     return true;
 }
@@ -98,20 +107,24 @@ static page_slide_effect_t slide_effect(lv_obj_t *page, lv_obj_t *neighbor)
 static void close_quick(lv_event_t *event)
 {
     (void)event;
-    lv_screen_load(quick_origin);
+    lv_screen_load(available_page(quick_origin));
 }
 
 static void open_quick(lv_obj_t *origin)
 {
     quick_origin = origin;
     lv_obj_clean(quick_screen);
-    tracker_quick_open(quick_screen, &tracker, close_quick);
+    if (origin == dice_screen) dice_screen_quick(quick_screen, close_quick);
+    else if (origin == transfer_screen) transfer_ui_quick(quick_screen, close_quick);
+    else tracker_quick_open(quick_screen, &tracker, close_quick);
     lv_screen_load(quick_screen);
 }
 
 static void dice_entropy(lv_event_t *event)
 {
-    dice_entropy_visit(lv_event_get_code(event) == LV_EVENT_SCREEN_LOAD_START);
+    lv_obj_t *page = lv_event_get_target(event);
+    if (page == dice_screen || (page == quick_screen && quick_origin == dice_screen))
+        dice_entropy_visit(lv_event_get_code(event) == LV_EVENT_SCREEN_LOAD_START);
 }
 
 static void record_screen(lv_event_t *event)
@@ -156,6 +169,9 @@ static void create_screens(void)
 
     quick_screen = mtg_screen_create();
     quick_origin = play_screen;
+    lv_obj_add_event_cb(quick_screen, dice_entropy, LV_EVENT_SCREEN_LOAD_START, NULL);
+    lv_obj_add_event_cb(quick_screen, dice_entropy, LV_EVENT_SCREEN_UNLOAD_START, NULL);
+    lv_obj_add_event_cb(quick_screen, dice_entropy, LV_EVENT_DELETE, NULL);
 
     lv_obj_t *screens[] = {play_screen, dice_screen, transfer_screen, settings_screen, quick_screen};
     for (unsigned i = 0; i < sizeof(screens) / sizeof(*screens); ++i)
@@ -219,15 +235,19 @@ static void service(lv_timer_t *timer)
     if (action == SIDE_BUTTON_NONE) return;
     board_diagnostics_event(DIAG_SIDE, action);
     lv_obj_t *page = page_slide_target();
-    if (page == settings_screen || transfer_locked(t) || (t && t->uncertain)) return;
+    if (page == settings_screen) return;
+    if (page == quick_screen && action == SIDE_BUTTON_PRESS) {
+        page_slide_interrupt();
+        close_quick(NULL);
+        return;
+    }
+    if (transfer_locked(t) || (t && t->uncertain)) return;
     if (action == SIDE_BUTTON_HOLD) {
         page_slide_interrupt();
         settings_return_screen = page;
         lv_screen_load(settings_screen);
-    } else if (page == quick_screen) {
-        page_slide_interrupt();
-        close_quick(NULL);
-    } else if (page == play_screen) {
+    } else if (page == play_screen || (page == dice_screen && !mtg_input_pressed()) ||
+               (page == transfer_screen && transfer_ui_can_quick())) {
         page_slide_interrupt();
         open_quick(page);
     }

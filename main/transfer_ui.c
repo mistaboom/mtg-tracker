@@ -23,6 +23,13 @@ static counter_list_t available, draft;
 static const char *notice;
 static void draw(void);
 
+enum { SELECT_PAIR, SELECT_ALL, CLEAR_SELECTION, SELECTION_ACTIONS };
+static struct {
+    mtg_label_box_t title;
+    lv_obj_t *buttons[SELECTION_ACTIONS];
+    lv_event_cb_t close;
+} quick;
+
 // Keep only handles. The service owns the lists and validates their lifetime.
 // A dismissed offer can still be opened locally on Transfers.
 static struct {
@@ -470,6 +477,66 @@ bool transfer_ui_can_leave(void)
     return page != QUANTITY && !transfer_locked(t) && !(t && t->uncertain);
 }
 
+bool transfer_ui_can_quick(void)
+{
+    transfer_t *t = device_transfers();
+    return page == PICK && transfer_has_group(t) && device_wireless_enabled() && transfer_ui_can_leave();
+}
+
+static void refresh_quick(void)
+{
+    bool ready = transfer_ui_can_quick();
+    const bool enabled[SELECTION_ACTIONS] = {
+        [SELECT_PAIR] = ready && counter_available(&device_transfers()->model->active, "+1/+1"),
+        [SELECT_ALL] = ready && available.used,
+        [CLEAR_SELECTION] = ready && draft.used,
+    };
+    for (unsigned i = 0; i < SELECTION_ACTIONS; ++i) {
+        lv_obj_set_state(quick.buttons[i], LV_STATE_DISABLED, !enabled[i]);
+        lv_obj_set_clickable(quick.buttons[i], enabled[i]);
+    }
+}
+
+static void quick_select(lv_event_t *event)
+{
+    if (!transfer_ui_can_quick()) return;
+    const tracker_record_t *record = &device_transfers()->model->active;
+    // Recheck the live balance. An incoming offer can be accepted over this
+    // menu. Each shortcut replaces the entire draft and returns for review.
+    switch ((uintptr_t)lv_event_get_user_data(event)) {
+    case SELECT_PAIR:
+        draft.items[0] = (counter_item_t){.name = "+1/+1", .amount = counter_available(record, "+1/+1")};
+        draft.used = draft.items[0].amount != 0;
+        break;
+    case SELECT_ALL: counter_inventory(record, &draft); break;
+    case CLEAR_SELECTION: draft.used = 0; break;
+    }
+    notice = NULL;
+    scroll_y = 0;
+    draw();
+    quick.close(event);
+}
+
+void transfer_ui_quick(lv_obj_t *menu, lv_event_cb_t close)
+{
+    static const char *const labels[SELECTION_ACTIONS] = {
+        [SELECT_PAIR] = "Select all +1/+1",
+        [SELECT_ALL] = "Select all counters",
+        [CLEAR_SELECTION] = "Clear selection",
+    };
+    lv_obj_update_layout(menu);
+    quick.close = close;
+    quick.title = mtg_page_title(menu, "Transfers");
+    lv_obj_null_on_delete(&quick.title.label);
+    int height = SELECTION_ACTIONS * MTG_ROW_STEP - MTG_ROW_GAP;
+    int top = (MTG_PAGE_TITLE_BOTTOM + mtg_action_y(menu, 0) - height) / 2;
+    for (int i = 0; i < SELECTION_ACTIONS; ++i)
+        quick.buttons[i] = mtg_row_action(menu, labels[i], top + i * MTG_ROW_STEP,
+                                          MTG_SLOT_FULL, MTG_ACTION_PLAIN, quick_select, i);
+    mtg_footer_action(menu, "Back", MTG_SLOT_FULL, MTG_ACTION_PLAIN, close, 0);
+    refresh_quick();
+}
+
 void transfer_ui_prepare(void)
 {
     transfer_t *t = device_transfers();
@@ -489,6 +556,11 @@ void transfer_ui_refit(void)
     int y = list ? lv_obj_get_scroll_y(list) : 0;
     draw();
     if (list) lv_obj_scroll_to_y(list, y, LV_ANIM_OFF);
+    if (quick.title.label) {
+        mtg_label_box_refit(&quick.title);
+        mtg_refit_actions(lv_obj_get_screen(quick.title.label));
+        refresh_quick();
+    }
 }
 
 void transfer_ui_refresh(void)
@@ -497,7 +569,9 @@ void transfer_ui_refresh(void)
     if (!t) return;
     refresh_inbox(t);
     bool change = blocked == device_wireless_enabled();
-    if (lv_screen_active() != screen || (!change && generation == t->generation) || mtg_input_pressed()) return;
+    bool menu = quick.title.label && lv_screen_active() == lv_obj_get_screen(quick.title.label);
+    if ((lv_screen_active() != screen && !menu) ||
+        (!change && generation == t->generation) || mtg_input_pressed()) return;
     if (page == QUANTITY) {
         number_picker_set_maximum(screen, counter_available(&t->model->active, available.items[editing].name));
         generation = t->generation;
@@ -506,4 +580,5 @@ void transfer_ui_refresh(void)
     if (page == PICK && list) scroll_y = lv_obj_get_scroll_y(list);
     if (page == STATUS) notice = NULL;
     draw();
+    if (menu) refresh_quick();
 }

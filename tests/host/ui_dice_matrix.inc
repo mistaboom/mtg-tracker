@@ -449,6 +449,65 @@ static void matrix_picker_frame_requests(void)
     assert(frame_requests == before);
 }
 
+static void matrix_quick_rolls(void)
+{
+    for (unsigned i = 0; i < DICE_COUNT; ++i) {
+        const dice_shape_t *shape = &dice_catalog[i];
+        unsigned face = shape->outcome_count;
+        press_side(150);
+        lv_obj_t *menu = lv_screen_active();
+        assert(menu != dice_screen && !imu.active && host_entropy_active);
+        assert(label_on(menu, "Quick roll") && button("Back"));
+        for (unsigned k = 0; k < DICE_COUNT; ++k)
+            assert_inside_display(button(dice_catalog[k].label));
+        char value[12];
+        snprintf(value, sizeof(value), "%u", face);
+        for (unsigned n = 1; n <= 2; ++n) {
+            supply_throw(face, face, 0x8f3b5611u * face);
+            press(shape->label);
+            assert(next_word == 3 && lv_screen_active() == menu && !imu.active);
+            char heading[48];
+            snprintf(heading, sizeof(heading), "%s   /   Roll %u", shape->label, n);
+            assert(label_on(menu, heading));
+            assert_inside_display(label_on(menu, i == DICE_COIN ? "Tails" : value));
+        }
+        if (i == DICE_COIN) {
+            uint8_t font = mtg_font_current();
+            assert(device_settings_save_font((font + 1) % MTG_FONT_COUNT));
+            step(150);
+            assert_current_family(label_on(menu, "Tails"));
+            assert_current_family(label_on(menu, "Coin   /   Roll 2"));
+            assert(device_settings_save_font(font));
+            step(150);
+        }
+        if (i == DICE_D20 && !compare_swapped)
+            screenshot_pixels("quick-roll.ppm", framebuffer);
+        if (i % 2) press_side(150);
+        else press("Back");
+        assert_dice(shape->label);
+        assert(imu.active && host_entropy_active);
+        matrix_check_face(shape, face);
+    }
+
+    // A failed roll must not replace the successful selection on the tray.
+    press_side(150);
+    rng_stuck = true;
+    stuck_reads = 0;
+    press("Coin");
+    assert(stuck_reads == 4 && label_on(lv_screen_active(), "Couldn't roll"));
+    rng_stuck = false;
+    press("Back");
+    assert_dice("d20");
+    matrix_check_face(&dice_catalog[DICE_D20], 20);
+    press_side(150);
+    supply_throw(2, 1, 0x8f3b5611u);
+    press("Coin");
+    assert(label_on(lv_screen_active(), "Heads"));
+    press("Back");
+    assert_dice("Coin");
+    matrix_check_face(&dice_catalog[DICE_COIN], 1);
+}
+
 static void test_dice_matrix(void)
 {
     for (unsigned cases = 0; cases < 8; ++cases)
@@ -461,6 +520,7 @@ static void test_dice_matrix(void)
     matrix_canvas = lv_canvas_create(lv_display_get_layer_sys(display));
     lv_obj_set_hidden(matrix_canvas, true);
     swipe_to_dice(panel_point(QUANTITY, 60, 30), "Coin");
+    matrix_quick_rolls();
     for (mtg_theme_id_t theme = 0; theme < MTG_THEME_COUNT; ++theme) {
         matrix_rows = theme % 2 ? 36 : 128;
         matrix_use_strips();
@@ -518,7 +578,7 @@ static void test_dice_matrix(void)
         matrix_picker_step(1); // d20's lower stop.
         for (unsigned kind = DICE_COUNT - 1; kind > 0; --kind) matrix_picker_step(-1);
     }
-    assert(matrix_landings == 62 * (MTG_THEME_COUNT + 1) + DICE_COUNT * 3 * MTG_THEME_COUNT);
+    assert(matrix_landings == DICE_COUNT + 2 + 62 * (MTG_THEME_COUNT + 1) + DICE_COUNT * 3 * MTG_THEME_COUNT);
     assert(matrix_edges == MTG_THEME_COUNT * DICE_COUNT * 2);
     printf("Dice matrix: %u palettes, %u independent landing images, %u picker contacts, "
            "%u whole-frame damage comparisons, %u translated page frames.\n",
