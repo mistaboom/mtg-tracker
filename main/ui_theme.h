@@ -102,6 +102,9 @@ lv_obj_t *mtg_action_list(lv_obj_t *parent, int x, int y, int width, int height)
 // Wraps mtg_action_list with standard margins and a scrollbar gutter. Bottom is exclusive.
 lv_obj_t *mtg_menu_list(lv_obj_t *parent, int top, int bottom);
 lv_obj_t *mtg_menu_action(lv_obj_t *list, const char *text, unsigned row, lv_event_cb_t cb, intptr_t value);
+// Keep the name in normal text even when there is no accent detail underneath.
+lv_obj_t *mtg_menu_value(lv_obj_t *list, const char *name, const char *detail, unsigned row,
+                         lv_event_cb_t cb, intptr_t value);
 // Blend clipped rows into the page at each edge with more content to scroll to.
 void mtg_fade_scroll_edges(lv_obj_t *list);
 // Vertically center short lists and allow longer ones to scroll in their bounds.

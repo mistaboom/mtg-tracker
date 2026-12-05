@@ -1063,14 +1063,32 @@ lv_obj_t *mtg_menu_list(lv_obj_t *parent, int top, int bottom)
     return mtg_action_list(parent, inset, top, width - 2 * inset + MTG_LIST_GUTTER, bottom - top);
 }
 
-lv_obj_t *mtg_menu_action(lv_obj_t *list, const char *text, unsigned row, lv_event_cb_t cb, intptr_t value)
+static int menu_width(lv_obj_t *list)
 {
     // Menu lists have an explicit pixel width, even before their first layout.
-    int width = lv_obj_get_style_width(list, 0) - MTG_LIST_GUTTER;
-    lv_obj_t *button = mtg_action(list, text, 0, row * MTG_MENU_STEP, width, MTG_MENU_ROW_HEIGHT,
-                                  MTG_ACTION_ACCENT_TEXT, cb, value);
+    return lv_obj_get_style_width(list, 0) - MTG_LIST_GUTTER;
+}
+
+static lv_obj_t *menu_button(lv_obj_t *list, const char *text, unsigned row, mtg_action_style_t style,
+                             lv_event_cb_t cb, intptr_t value)
+{
+    lv_obj_t *button = mtg_action(list, text, 0, row * MTG_MENU_STEP, menu_width(list),
+                                  MTG_MENU_ROW_HEIGHT, style, cb, value);
     lv_obj_set_style_radius(button, MTG_MENU_RADIUS, 0);
     return button;
+}
+
+lv_obj_t *mtg_menu_action(lv_obj_t *list, const char *text, unsigned row, lv_event_cb_t cb, intptr_t value)
+{
+    return menu_button(list, text, row, MTG_ACTION_ACCENT_TEXT, cb, value);
+}
+
+lv_obj_t *mtg_menu_value(lv_obj_t *list, const char *name, const char *detail, unsigned row,
+                         lv_event_cb_t cb, intptr_t value)
+{
+    if (!detail || !*detail) return menu_button(list, name, row, MTG_ACTION_PLAIN, cb, value);
+    return mtg_value_row(list, name, detail, 0, row * MTG_MENU_STEP, menu_width(list),
+                         MTG_MENU_ROW_HEIGHT, false, cb, value);
 }
 
 static void draw_scroll_fade(lv_layer_t *layer, lv_area_t area, lv_color_t background,

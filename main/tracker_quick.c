@@ -115,15 +115,11 @@ static void draw(lv_event_t *event)
         mtg_dialog_message(screen, "Reset a named tracker\nto use it again here.");
     } else {
         list = mtg_menu_list(screen, MTG_LIST_TOP, mtg_action_y(screen, 0) - MTG_SPACE_SM);
-        int width = lv_obj_get_style_width(list, 0) - MTG_LIST_GUTTER;
         for (unsigned i = 0; i < count; ++i) {
             if (!quick_restore(&selected, &choices[i])) continue;
             title(name, sizeof(name));
             play_marker_summary(&selected, detail, sizeof(detail));
-            if (*detail)
-                mtg_value_row(list, name, detail, 0, i * MTG_MENU_STEP, width,
-                              MTG_MENU_ROW_HEIGHT, false, choose, i);
-            else mtg_menu_action(list, name, i, choose, i);
+            mtg_menu_value(list, name, detail, i, choose, i);
         }
         mtg_fade_scroll_edges(list);
         if (scroll_y) lv_obj_scroll_to_y(list, scroll_y, LV_ANIM_OFF);

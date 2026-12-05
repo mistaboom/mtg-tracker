@@ -41,6 +41,21 @@ static void test_quick_matrix(void)
 
     quick_deploy((tracker_record_t){.name = "Treasure", .mode = TRACK_NONCREATURE, .quantity = 12});
     press_side(180);
+    // A live theme change keeps single-line and two-line names in the same ink.
+    mtg_theme_id_t original = mtg_theme_current();
+    mtg_theme_id_t themes[] = {theme_named("Forest"), theme_named("Citrus")};
+    lv_obj_t *treasure = label_on(quick_screen, "Treasure");
+    lv_obj_t *name = label_on(quick_screen, "2/2 Human Knight");
+    lv_obj_t *abilities = lv_obj_get_child(button("2/2 Human Knight"), 1);
+    assert(treasure && name && abilities);
+    for (unsigned i = 0; i < sizeof(themes) / sizeof(themes[0]); ++i) {
+        mtg_theme_select(themes[i]);
+        mtg_palette_t palette = mtg_palette();
+        assert(lv_color_eq(lv_obj_get_style_text_color(treasure, 0), palette.text));
+        assert(lv_color_eq(lv_obj_get_style_text_color(name, 0), palette.text));
+        assert(lv_color_eq(lv_obj_get_style_text_color(abilities, 0), palette.action_ink));
+    }
+    mtg_theme_select(original);
     press("2/2 Human Knight");
     assert(button("Replace") && tracker.active.quantity == 12);
     press("Cancel");
