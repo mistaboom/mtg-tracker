@@ -59,19 +59,20 @@ See [private sharing and older groups](docs/wifi-pairing.md) and [radio behavior
 ## Development
 
 * [Board, source attribution and ESP-IDF build](WAVESHARE.md)
+* [Local USB development on a dedicated board before its first update](docs/development-usb.md)
 * [Signed releases and USB tools](docs/firmware-releases.md)
 * [Build and test the browser installer](docs/browser-installer.md)
 * [Project license](LICENSE)
 
 ### Publishing as the project owner
 
-Push reviewed changes to `main` and check the [tests](https://github.com/mistaboom/mtg-tracker/actions). Pushes alone never publish firmware. After the first board connectivity check and initial stable release, open [Publish firmware](https://github.com/mistaboom/mtg-tracker-private/actions/workflows/release.yml) while signed in as the owner and choose **Run workflow** with the defaults. Or run this from any computer signed into the GitHub CLI.
+Use this repository for development and releases. Push reviewed changes to `main` and check [Firmware tests](https://github.com/mistaboom/mtg-tracker/actions/workflows/tests.yml). A push runs tests only. To publish, open [Publish firmware](https://github.com/mistaboom/mtg-tracker/actions/workflows/release.yml) as the owner, choose **Run workflow** on **main** and leave the defaults. The equivalent command from any computer signed into the GitHub CLI is
 
 ```sh
-gh workflow run release.yml -R mistaboom/mtg-tracker-private --ref main -f channel=publish
+gh workflow run release.yml -R mistaboom/mtg-tracker --ref main -f channel=publish
 ```
 
-GitHub assigns the version, builds, signs and checks the downloads. Wait for the workflow to finish. Repeating the command for the same revision resumes its release. The release controls are private. Players only need the installer or the tracker's wireless update.
+Wait for the run to finish. It assigns the version, builds and signs the firmware, checks public downloads and updates the installer. If interrupted, start a fresh dispatch for the reserved number. See [publishing, safe retries and recovery](docs/production.md) before retrying.
 
 ## Credits and distribution notices
 

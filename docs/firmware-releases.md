@@ -6,6 +6,8 @@ Use the ESP-IDF 5.5.5 environment from the [board guide](../WAVESHARE.md). The c
 
 Wi-Fi builds can read legacy settings. Once private settings are saved, older binaries cannot read the wrapped membership record. Confirm the new build before configuring Wi-Fi or creating a trusted group. Read the [Wi-Fi trust and storage limits](wifi-pairing.md#trust-and-storage-limits) before testing rollback. Raw flash backups can contain network credentials and trust material. Protect them accordingly.
 
+For repeated local app tests on a dedicated board still running its initial signed baseline, see [USB development and signed restore](development-usb.md). Check eligibility before connecting.
+
 ## Trust and release assets
 
 The project already has a persistent P-256 signing identity. The repository contains [only its public key](../main/fw_public.pem). Verify its SHA-256 fingerprint over DER SubjectPublicKeyInfo against an independently trusted record.
@@ -18,7 +20,7 @@ Keep the private key on the protected signer, with an encrypted recovery copy st
 
 Application authentication assumes trusted USB provisioning, an intact running application and persistent NVS. This layout does not enable ESP Secure Boot or flash encryption. A person with physical access can replace the trust root or restore old state.
 
-Use the maintainer release procedure for publication. Reserve an increasing positive decimal uint32 version, record the reviewed source revision and build once with the pinned toolchain. Keep the exact signed pair, factory inputs, checksums, configuration, ELF, map, source revision and test evidence in protected private storage outside public Git and Pages. Recover interrupted publication from those same bytes. Retire any number whose original build is lost.
+Use the [owner release workflow](production.md) for publication and recovery. It reserves an increasing positive decimal uint32 version, records the reviewed source revision and builds once with the pinned toolchain. The encrypted archive on `firmware-vault` preserves the exact signed pair, factory inputs, checksums, configuration, ELF, map, source revision and test evidence. Keep decrypted archives private. Resume interrupted publication from those same bytes.
 
 To verify an existing signed pair locally, set `A` to its directory and run
 
@@ -51,8 +53,8 @@ Retain the complete IDF build, including `flasher_args.json`, both generated SDK
 The tracker reads [public releases](https://github.com/mistaboom/mtg-tracker/releases) anonymously. Keep publishing credentials off devices. Use a fresh SDK configuration with the [Wi-Fi settings](wifi-pairing.md#build-and-verification-notes), rollback, the full IDF certificate bundle and certificate validity checks enabled.
 
 1. Each signed version `N` has one immutable tag `vN`, with no padding or suffix. Its update files are exactly `tracker.manifest` and `tracker.bin`. Checksums and distribution notices accompany them. The [browser installer](browser-installer.md#github-pages) uses the same two files alongside its factory-only parts.
-2. The lower validation build is a prerelease. Keep the higher build entirely private until a tracker running the lower version proves Wi-Fi association, a DHCP lease and a certificate-verified response from this project on GitHub. See the [radio checks](wifi-radio.md). Record physical factory testing separately.
-3. Publish a complete regular release as **Latest** only after that gate. Verify the anonymous redirect chain and hashes. Supersede mistakes with a higher signed number. Moving Latest backward cannot downgrade a tracker or clear its failed-version floor.
+2. The original rollout established Wi-Fi association, a DHCP lease and a certificate-verified response on a tracker before the first stable release. The historical validation release remains a prerelease. See the [radio checks](wifi-radio.md) when changing network behavior. Record physical factory testing separately.
+3. Publish each new stable version as a complete regular release marked **Latest**. Verify the anonymous redirect chain and hashes. Supersede mistakes with a higher signed number. Moving Latest backward cannot downgrade a tracker or clear its failed-version floor.
 
 The tracker asks GitHub for `/releases/latest` once per check. GitHub selects the published stable release. The tracker accepts only the exact repository's `/releases/tag/vN` destination and skips numbers at or below its running, accepted or failed floor. Both asset requests use `/releases/download/vN/`, even if Latest moves. A tag mismatch, missing asset or bad response abandons that attempt. The downloader never scrapes HTML, lists tags, submits credentials or follows an asset redirect back to Latest.
 

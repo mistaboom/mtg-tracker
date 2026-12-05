@@ -1,0 +1,205 @@
+name: Publish firmware
+run-name: Firmware ${{ inputs.channel }} ${{ inputs.version }}
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Publish a release, verify an archive, or rehearse without publishing
+        type: choice
+        default: publish
+        options: [publish, verify, rehearse]
+      version:
+        description: Leave blank for automatic numbering. Enter an existing number to retry or verify.
+        type: string
+      retire_version:
+        description: Recovery only. Skip a lost build that has no checkpoint.
+        type: string
+permissions: {}
+concurrency:
+  group: firmware-publication
+  cancel-in-progress: false
+env:
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  plan:
+    if: >-
+      github.repository_id == '1482924318' && github.repository == 'mistaboom/mtg-tracker' &&
+      github.ref == 'refs/heads/main' && github.actor == 'mistaboom' &&
+      github.triggering_actor == 'mistaboom' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      source: ${{ steps.plan.outputs.source }}
+      build: ${{ steps.plan.outputs.build }}
+      seal: ${{ steps.plan.outputs.seal }}
+      publish: ${{ steps.plan.outputs.publish }}
+      checkpoint: ${{ steps.plan.outputs.checkpoint }}
+      run_id: ${{ steps.plan.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - id: plan
+        name: Reserve a version or locate the original bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.channel }}
+          VERSION: ${{ inputs.version }}
+          RETIRE_VERSION: ${{ inputs.retire_version }}
+        run: |
+          python3 tools/cloud_vault.py plan
+          sed 's/^/    /' "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY"
+  build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    env:
+      SOURCE: ${{ needs.plan.outputs.source }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.plan.outputs.source }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: bash tools/ci_install_idf.sh
+      - name: Build, test and encrypt the exact inputs
+        run: |
+          source "$RUNNER_TEMP/esp-idf/export.sh"
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          python tools/release_build.py build "$VERSION" "$RUNNER_TEMP/unsigned"
+          tail -8 "$RUNNER_TEMP/unsigned/evidence/ctest.log"
+          PYTHONPATH=tools python - <<'PY'
+          import os, pathlib, release
+          tmp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          (tmp / "unsigned.gz").write_bytes(release.pack(tmp / "unsigned"))
+          PY
+          python tools/vault_crypto.py encrypt unsigned "$VERSION" "$SOURCE" "$RUNNER_TEMP/unsigned.gz" "$RUNNER_TEMP/unsigned.enc"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: unsigned
+          path: ${{ runner.temp }}/unsigned.enc
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+  sign:
+    needs: [plan, build]
+    if: >-
+      always() && !cancelled() && github.run_attempt == '1' && needs.plan.result == 'success' &&
+      (needs.build.result == 'success' || needs.plan.outputs.build == 'false') &&
+      (needs.plan.outputs.seal == 'true' || inputs.channel == 'rehearse')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: firmware-signing
+    permissions:
+      actions: read
+      contents: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      SOURCE: ${{ needs.plan.outputs.source }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: ${{ inputs.channel != 'rehearse' }}
+      - run: bash tools/controller_python.sh
+      - run: mkdir "$RUNNER_TEMP/transfer"
+      - if: needs.plan.outputs.checkpoint != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: unsigned
+          path: ${{ runner.temp }}/transfer
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.plan.outputs.run_id }}
+          digest-mismatch: error
+      - if: needs.plan.outputs.checkpoint == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/cloud_vault.py inputs "$VERSION" "$SOURCE" "$RUNNER_TEMP/transfer/unsigned.enc"
+      - name: Decrypt the original build
+        env:
+          VAULT_KEY: ${{ secrets.VAULT_KEY }}
+        run: python tools/vault_crypto.py decrypt unsigned "$VERSION" "$SOURCE" "$RUNNER_TEMP/transfer/unsigned.enc" "$RUNNER_TEMP/unsigned.gz"
+      - run: python tools/cloud_sign.py validate "$VERSION" "$SOURCE" "$RUNNER_TEMP/unsigned.gz"
+      - if: inputs.channel == 'rehearse'
+        name: Test the signing key on a fixed readiness challenge
+        env:
+          FLEET_SIGNER_PEM: ${{ secrets.FLEET_SIGNER_PEM }}
+        run: python tools/cloud_sign.py probe
+      - if: needs.plan.outputs.seal == 'true' && needs.plan.outputs.checkpoint != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/cloud_vault.py checkpoint "$VERSION" "$SOURCE" "$RUNNER_TEMP/transfer/unsigned.enc"
+      - if: needs.plan.outputs.seal == 'true'
+        name: Sign the verified build
+        env:
+          FLEET_SIGNER_PEM: ${{ secrets.FLEET_SIGNER_PEM }}
+        run: python tools/cloud_sign.py seal "$VERSION" "$SOURCE" "$RUNNER_TEMP/unsigned.gz" "$RUNNER_TEMP/signed"
+      - if: needs.plan.outputs.seal == 'true'
+        run: |
+          python tools/cloud_sign.py verify "$VERSION" "$SOURCE" "$RUNNER_TEMP/signed" "$RUNNER_TEMP/verified"
+          python tools/vault_crypto.py encrypt signed "$VERSION" "$SOURCE" "$RUNNER_TEMP/signed" "$RUNNER_TEMP/archive.enc"
+      - if: needs.plan.outputs.seal == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/cloud_vault.py store "$VERSION" "$SOURCE" "$RUNNER_TEMP/archive.enc"
+  deliver:
+    needs: [plan, sign]
+    if: >-
+      always() && !cancelled() && github.run_attempt == '1' && needs.plan.result == 'success' &&
+      inputs.channel != 'rehearse' && (needs.plan.outputs.seal == 'false' || needs.sign.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    permissions:
+      contents: read
+    environment: firmware-publication
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      SOURCE: ${{ needs.plan.outputs.source }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: bash tools/controller_python.sh
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/cloud_vault.py download "$VERSION" "$SOURCE" "$RUNNER_TEMP/archive.enc"
+      - name: Open the encrypted archive
+        env:
+          VAULT_KEY: ${{ secrets.VAULT_KEY }}
+        run: python tools/vault_crypto.py decrypt signed "$VERSION" "$SOURCE" "$RUNNER_TEMP/archive.enc" "$RUNNER_TEMP/signed"
+      - name: Authenticate the original bytes and reconstruct the installer
+        run: |
+          python tools/cloud_sign.py verify "$VERSION" "$SOURCE" "$RUNNER_TEMP/signed" "$RUNNER_TEMP/archive"
+          (cd "$RUNNER_TEMP/archive/assets" && sha256sum *) >> "$GITHUB_STEP_SUMMARY"
+      - if: needs.plan.outputs.publish == 'true'
+        name: Install Chromium for anonymous installer checks
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-audit --no-fund playwright@1.62.1
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps chromium --only-shell
+      - id: publisher
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: Iv23liH839YYORuxkOKR
+          private-key: ${{ secrets.PUBLISHER_APP_KEY }}
+          owner: mistaboom
+          repositories: mtg-tracker
+          permission-contents: write
+      - name: Confirm the publisher can access only this repository
+        env:
+          GH_TOKEN: ${{ steps.publisher.outputs.token }}
+        run: test "$(gh api installation/repositories --jq '[.total_count, .repositories[0].id] | @csv')" = '1,1482924318'
+      - if: needs.plan.outputs.publish == 'true'
+        name: Publish verified bytes and switch the installer last
+        env:
+          GH_TOKEN: ${{ steps.publisher.outputs.token }}
+          NODE_PATH: ${{ runner.temp }}/browser/node_modules
+        run: python -u tools/release_publish.py "$VERSION" "$RUNNER_TEMP/archive" stable --source "$SOURCE"

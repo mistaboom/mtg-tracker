@@ -17,6 +17,9 @@ REPO = "mistaboom/mtg-tracker"
 PAGES = "https://mistaboom.github.io/mtg-tracker/"
 WEB = f"https://github.com/{REPO}/releases"
 POINTER = "install/index.html"
+# The publisher installation's public bot identity, also the author of the v11 Pages commits.
+PUBLISHER = dict(name="mistaboom-mtg-tracker-releases[bot]",
+                 email="364689029+mistaboom-mtg-tracker-releases[bot]@users.noreply.github.com")
 REDIRECT = (301, 302, 303, 307, 308)
 CDN = {"release-assets.githubusercontent.com", "objects.githubusercontent.com",
        "github-releases.githubusercontent.com"}
@@ -56,9 +59,34 @@ def request(req):
         raise RuntimeError("HTTPS request failed") from None
 
 
+class CommitRejected(ValueError):
+    """GitHub rejected creation of the commit object before any ref update."""
+
+
+def commit_error(response):
+    # Error messages can echo input. Log only fixed categories and GitHub's request ID.
+    body = response.read(8192).lower()
+    reasons = [word for word in ("author", "committer", "email", "signature", "parent", "tree",
+                                 "validation", "protected", "ruleset", "spam", "abuse", "rate limit")
+               if word.encode() in body]
+    if "Retry-After" in response.headers or response.headers.get("X-RateLimit-Remaining") == "0":
+        reasons.append("rate limit")
+    request_id = response.headers.get("X-GitHub-Request-Id", "")
+    if re.fullmatch(r"[0-9a-fA-F]{1,16}(:[0-9a-fA-F]{1,16}){4}", request_id):
+        reasons.append("request " + request_id)
+    detail = ", ".join(reasons) or "unspecified validation failure"
+    message = f"GitHub POST /git/commits failed (422) ({detail})"
+    if any(word in reasons for word in ("parent", "tree", "protected", "ruleset", "spam", "abuse", "rate limit")):
+        return ValueError(message)
+    if any(word in reasons for word in ("author", "committer", "email", "signature")):
+        return CommitRejected(message)
+    return ValueError(message)
+
+
 class Github:
     def __init__(self, token):
         self.token = token
+        self.next_write = 0
 
     def api(self, path, method="GET", data=None):
         upload = isinstance(data, bytes)
@@ -68,7 +96,17 @@ class Github:
                    "Content-Type": "application/octet-stream" if upload else "application/json"}
         body = data if upload or data is None else json.dumps(data).encode()
         req = Request(f"https://{host}/repos/{REPO}{path}", body, headers, method=method)
+        # GitHub recommends at least one second between repeated writes. Include
+        # the object uploads and the single possible commit retry in that limit.
+        if method != "GET":
+            delay = self.next_write - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
         with request(req) as r:
+            if method != "GET":
+                self.next_write = time.monotonic() + 1
+            if r.status == 422 and method == "POST" and path == "/git/commits":
+                raise commit_error(r)
             require(200 <= r.status < 300, f"GitHub {method} {path} failed ({r.status})")
             return json.load(r)
 
@@ -104,7 +142,15 @@ class Github:
             changes.append(dict(path=name, mode="100644", type="blob", sha=obj["sha"]))
         tree = self.api("/git/commits/" + parent)["tree"]["sha"]
         tree = self.api("/git/trees", "POST", dict(base_tree=tree, tree=changes))["sha"]
-        new = self.api("/git/commits", "POST", dict(message=message, tree=tree, parents=[parent]))["sha"]
+        commit = dict(message=message, tree=tree, parents=[parent])
+        try:
+            # Let GitHub attribute and sign the installation's commit when possible.
+            new = self.api("/git/commits", "POST", commit)["sha"]
+        except CommitRejected as error:
+            # Retry this object once with explicit attribution. This Pages commit
+            # may be unsigned. The verified firmware bytes and ref checks stay intact.
+            print(f"{error}. Retrying with the publisher bot identity (Pages commit may be unsigned).")
+            new = self.api("/git/commits", "POST", dict(commit, author=PUBLISHER, committer=PUBLISHER))["sha"]
         # A concurrent advance is a non-fast-forward. Never replace it.
         self.api("/git/refs/heads/gh-pages", "PATCH", dict(sha=new, force=False))
         return new

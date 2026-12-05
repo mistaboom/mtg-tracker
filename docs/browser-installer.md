@@ -33,7 +33,7 @@ Everything else starts erased, including the remainder of that sector, the other
 
 ## Inspect an archived package locally
 
-Run at the repository root in the ESP-IDF 5.5.5 Python environment. Use the [release procedure](firmware-releases.md#trust-and-release-assets) for production. The following commands inspect the resulting files without rebuilding or signing. Set `B` to the archived build directory and `A` to the matching signed assets. Use a fresh directory for every output. No command below opens hardware or deploys anything.
+Run at the repository root in the ESP-IDF 5.5.5 Python environment. Use the [owner release workflow and archive recovery](production.md) for production. The following commands inspect the resulting files without rebuilding or signing. Set `B` to the archived build directory and `A` to the matching signed assets. Use a fresh directory for every output. No command below opens hardware or deploys anything.
 
 For a local simulation with a matching embedded public key, run
 
@@ -55,7 +55,7 @@ tar -xOzf build/esptool-js.tgz package/bundle.js > "$JS"
 echo "d6a4b0b7c9b747a7370cfa976164a962f56332d5faa7c3b45cdb95a2a8b1d456  $JS" | sha256sum -c -
 ```
 
-Use the approved fleet public key and its matching build. The live builder rejects the original trial public key by fingerprint. Independently check the intended fleet fingerprint before release. Only the signing host needs the private key. Set `V` to the embedded decimal version.
+Use the approved fleet public key and its matching build. The live builder rejects the original trial public key by fingerprint. Independently check the intended fleet fingerprint before release. The archive checks below use the public key. Set `V` to the embedded decimal version.
 
 ```sh
 Q="$PWD/build/factory-$V"
@@ -74,8 +74,7 @@ The site builder generates and verifies the same package itself. The raw output 
 
 The [project README](../README.md) links to [Install MTG Tracker](https://mistaboom.github.io/mtg-tracker/install/). GitHub Pages serves the root of the separate `gh-pages` branch of this project with HTTPS and `.nojekyll`. The [distribution helper](../tools/distribution.py) selects the public files explicitly. Keep source checkouts, private archives, backups, debug files and simulations out of this branch.
 
-* Before publication, the installer link opens a holding page.
-* A validation prerelease lives at `validation/N/`. The landing page labels it for testing and requires a separate click. Trackers ignore prereleases during automatic discovery.
+* The historical validation prerelease lives under `validation/`. Trackers ignore prereleases during automatic discovery.
 * A regular release lives at `versions/N/`. Keep each directory, including its scripts and images, available to older browser sessions. Never replace a numbered package.
 * The publisher checks versioned files from the deployed origin in Chromium and verifies anonymous release downloads before changing `install/`. It then tests that entry point too. A failed deployment must resume with the same archived bytes.
 

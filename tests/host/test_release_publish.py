@@ -150,6 +150,8 @@ class Transaction(unittest.TestCase):
             self.assertEqual(gh.pages_head(), "old")
             gh.commit("old", {"index.html": b"ok"}, "stage")
             self.assertEqual(api.call_args_list[0].args, ("/git/ref/heads/gh-pages",))
+            self.assertEqual(api.call_args_list[-2].args,
+                             ("/git/commits", "POST", dict(message="stage", tree="tree", parents=["old"])))
             self.assertEqual(api.call_args_list[-1].args,
                              ("/git/refs/heads/gh-pages", "PATCH", dict(sha="new", force=False)))
 
@@ -223,6 +225,76 @@ class Response(io.BytesIO):
         self.headers["Content-Length"] = str(len(body))
         if location:
             self.headers["Location"] = location
+
+
+class PagesCommit(unittest.TestCase):
+    def setUp(self):
+        delay = patch.object(p.time, "sleep")
+        self.sleep = delay.start()
+        self.addCleanup(delay.stop)
+
+    def replies(self, *responses):
+        return [Response(201, json.dumps(dict(sha=p.blob(b"ok"))).encode()),
+                Response(200, b'{"tree":{"sha":"base"}}'), Response(201, b'{"sha":"tree"}'), *responses]
+
+    def commit(self):
+        return p.Github("unused").commit("old", {"index.html": b"ok"}, "stage")
+
+    def test_explicit_bot_retry_keeps_tree_parent_and_fast_forward(self):
+        rejected = Response(422, b'{"message":"Validation failed","errors":["author email SECRET"]}')
+        rejected.headers["X-GitHub-Request-Id"] = "ABCD:123:4:5:6"
+        replies = self.replies(rejected, Response(201, b'{"sha":"new"}'), Response(200, b"{}"))
+        with patch.object(p, "request", side_effect=replies) as send, patch("builtins.print") as log:
+            self.assertEqual(self.commit(), "new")
+        self.assertIn("ABCD:123:4:5:6", str(log.call_args))
+        self.assertIn("author", str(log.call_args))
+        self.assertNotIn("SECRET", str(log.call_args))
+        first, retry, update = [call.args[0] for call in send.call_args_list[-3:]]
+        self.assertEqual((first.method, first.selector), ("POST", f"/repos/{p.REPO}/git/commits"))
+        self.assertEqual((retry.method, retry.selector), (first.method, first.selector))
+        bot = dict(name="mistaboom-mtg-tracker-releases[bot]",
+                   email="364689029+mistaboom-mtg-tracker-releases[bot]@users.noreply.github.com")
+        self.assertEqual(json.loads(retry.data), dict(json.loads(first.data), author=bot, committer=bot))
+        self.assertEqual((update.method, update.selector, json.loads(update.data)),
+                         ("PATCH", f"/repos/{p.REPO}/git/refs/heads/gh-pages", dict(sha="new", force=False)))
+
+    def test_repeat_rejection_stops_before_ref_and_keeps_errors_private(self):
+        error = Response(422, b'{"message":"SECRET"}')
+        error.headers["X-GitHub-Request-Id"] = "SECRET"
+        with patch.object(p, "request", side_effect=self.replies(Response(422, b"author"), error)) as send, patch("builtins.print"):
+            with self.assertRaisesRegex(ValueError, "422") as caught:
+                self.commit()
+        self.assertNotIn("SECRET", str(caught.exception))
+        self.assertEqual(send.call_count, 5)
+        self.assertTrue(all(call.args[0].method != "PATCH" for call in send.call_args_list))
+
+    def test_no_retry_on_throttling_or_unrelated_errors(self):
+        blocked = Response(422, b"author")
+        blocked.headers["Retry-After"] = "60"
+        exhausted = Response(422, b"author")
+        exhausted.headers["X-RateLimit-Remaining"] = "0"
+        for response in (blocked, exhausted, Response(422), Response(422, b"author spam"), Response(422, b"invalid parent"),
+                         Response(403), Response(429)):
+            with patch.object(p, "request", side_effect=self.replies(response)) as send:
+                with self.assertRaises(ValueError):
+                    self.commit()
+                self.assertEqual(send.call_count, 4)
+
+    def test_space_writes_including_failed_commits_without_delaying_reads(self):
+        gh = p.Github("unused")
+        replies = [Response(422, b"author")] + [Response(200, b"{}") for _ in range(3)]
+        with patch.object(p, "request", side_effect=replies), patch.object(p.time, "monotonic") as clock:
+            clock.return_value = 10
+            with self.assertRaises(p.CommitRejected):
+                gh.api("/git/commits", "POST", {})
+            gh.api("/git/ref/heads/gh-pages")
+            self.sleep.assert_not_called()
+            clock.return_value = 10.25
+            gh.api("/git/commits", "POST", {})
+            self.sleep.assert_called_once_with(0.75)
+            clock.return_value = 12
+            gh.api("/git/refs/heads/gh-pages", "PATCH", {})
+            self.sleep.assert_called_once_with(0.75)
 
 
 class Downloads(unittest.TestCase):

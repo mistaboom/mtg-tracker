@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Convenience alias. Works from any directory with an authenticated GitHub CLI.
+set -eu
+if (( $# )); then
+    echo 'For a normal release use ship without arguments. See docs/production.md for recovery.' >&2
+    exit 2
+fi
+exec gh workflow run release.yml -R mistaboom/mtg-tracker --ref main -f channel=publish

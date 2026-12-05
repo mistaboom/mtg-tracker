@@ -61,10 +61,10 @@ def fingerprint():
     return sha(public.public_bytes(serialization.Encoding.DER, spki))
 
 
-def identity(version):
+def identity(version, *, source=None):
     key = fingerprint()
     require(key != factory.TRIAL_SHA256, "refusing trial signing identity")
-    return dict(version=version, source=revision(), fingerprint=key, idf=IDF, compiler=GCC,
+    return dict(version=version, source=revision() if source is None else source, fingerprint=key, idf=IDF, compiler=GCC,
                 esptool="4.14.0", lock_sha256=sha((ROOT / "dependencies.lock").read_bytes()))
 
 
@@ -211,9 +211,9 @@ def build(version, out, test_only=False):
         verify_inputs(version, out)
 
 
-def verify_inputs(version, out):
+def verify_inputs(version, out, *, source=None):
     require((out / INPUTS).read_bytes() == sums(out, inputs=True), "private build inputs changed")
-    require(json.loads((out / "release.json").read_bytes()) == identity(version),
+    require(json.loads((out / "release.json").read_bytes()) == identity(version, source=source),
             "wrong source, version, trust root or toolchain")
     require((out / "fw_public.pem").read_bytes() == fw.PUBLIC.read_bytes()
             and (out / "dependencies.lock").read_bytes() == (ROOT / "dependencies.lock").read_bytes()
@@ -227,8 +227,8 @@ def stage(out, assets, site):
     installer.stage(site, "pages", out / "build", assets, out / installer.BUNDLE)
 
 
-def verify(version, out):
-    verify_inputs(version, out)
+def verify(version, out, *, source=None):
+    verify_inputs(version, out, source=source)
     require((out / SUMS).read_bytes() == sums(out), "private archive changed")
     assets = out / "assets"
     require(set(files(assets)) == {fw.IMAGE, fw.MANIFEST}, "unexpected OTA files")
@@ -250,7 +250,7 @@ def sign(version, out, key):
     require(not key.resolve().is_relative_to(out), "keep key outside archive")
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         work = Path(tmp)
-        assets, site = work / "assets", work / "site"
+        assets = work / "assets"
         if (out / "assets").exists():
             # A completed signature survives a packaging interruption.
             require(set(files(out / "assets")) == {fw.IMAGE, fw.MANIFEST}
@@ -258,27 +258,33 @@ def sign(version, out, key):
             shutil.copytree(out / "assets", assets)
         else:
             fw.sign(out / "build", key, assets, deterministic=True)
-        stage(out, assets, site)
-        log(work / "factory-replay.log", sys.executable, "-B", "tests/host/check_factory.py",
-            "--build", out / "build", "--assets", assets, "--out", site / "releases" / str(version))
-        # Install only complete outputs. A retry verifies every existing byte.
-        replay = work / "factory-replay.log"
-        # esptool prints random temporary paths. Retain only stable evidence so an
-        # interrupted checkpoint can be compared byte for byte on another runner.
-        proof = [line for line in replay.read_text().splitlines()
-                 if "all 16 MiB matched" in line or line.startswith("All 16 MiB match esptool")]
-        require(len(proof) == 4, "incomplete factory replay")
-        replay.write_text("\n".join(proof) + "\n")
-        for name in ("assets", "site", "factory-replay.log"):
-            src, dest = work / name, out / name
-            if dest.exists():
-                same = hashes(src) == hashes(dest) if src.is_dir() else src.read_bytes() == dest.read_bytes()
-                require(same, f"conflicting {name}")
-            else:
-                src.rename(dest)
-        (work / SUMS).write_bytes(sums(out))
-        (work / SUMS).rename(out / SUMS)
-    verify(version, out)
+        finish(version, out, work)
+
+
+def finish(version, out, work, *, source=None):
+    """Package a verified pair in work/assets after the signer has discarded its key file."""
+    assets, site = work / "assets", work / "site"
+    stage(out, assets, site)
+    log(work / "factory-replay.log", sys.executable, "-B", "tests/host/check_factory.py",
+        "--build", out / "build", "--assets", assets, "--out", site / "releases" / str(version))
+    # Install only complete outputs. A retry verifies every existing byte.
+    replay = work / "factory-replay.log"
+    # esptool prints random temporary paths. Retain only stable evidence so an
+    # interrupted checkpoint can be compared byte for byte on another runner.
+    proof = [line for line in replay.read_text().splitlines()
+             if "all 16 MiB matched" in line or line.startswith("All 16 MiB match esptool")]
+    require(len(proof) == 4, "incomplete factory replay")
+    replay.write_text("\n".join(proof) + "\n")
+    for name in ("assets", "site", "factory-replay.log"):
+        src, dest = work / name, out / name
+        if dest.exists():
+            same = hashes(src) == hashes(dest) if src.is_dir() else src.read_bytes() == dest.read_bytes()
+            require(same, f"conflicting {name}")
+        else:
+            src.rename(dest)
+    (work / SUMS).write_bytes(sums(out))
+    (work / SUMS).rename(out / SUMS)
+    verify(version, out, source=source)
 
 
 def main():

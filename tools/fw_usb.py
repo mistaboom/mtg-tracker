@@ -147,21 +147,32 @@ def save_backup(dev, path):
     return data
 
 
-def write(dev, before, changes):
+def write_spans(dev, changes):
+    """Program checked spans and verify each readback, preserving their order."""
     block = dev.FLASH_WRITE_SIZE
     require(block > 0 and SECTOR % block == 0, "unsupported stub block size")
-    expected = bytearray(before)
+    # Validate the entire plan before the first erase, including repeated
+    # writes to the same metadata sector when sealing a completed image.
+    changes = list(changes)
     for addr, blob in changes:
-        require(addr % SECTOR == len(blob) % SECTOR == 0 and addr + len(blob) <= FLASH,
-                "unaligned or out-of-bounds write")
+        require(addr >= 0 and blob and addr % SECTOR == len(blob) % SECTOR == 0 and addr + len(blob) <= FLASH,
+                "empty, unaligned or out-of-bounds write")
+    for addr, blob in changes:
         count = dev.flash_begin(len(blob), addr)
         require(count * block == len(blob), "unexpected stub block size")
         for i in range(count):
             dev.flash_block(blob[i * block:(i + 1) * block], i, timeout=15)
         dev.flash_finish(reboot=False, timeout=15)
         require(dev.read_flash(addr, len(blob)) == blob, f"readback mismatch at {addr:#x}")
-        expected[addr:addr + len(blob)] = blob
         print(f"Verified {addr:#08x} + {len(blob):#x}", flush=True)
+
+
+def write(dev, before, changes):
+    expected = bytearray(before)
+    changes = list(changes)
+    write_spans(dev, changes)
+    for addr, blob in changes:
+        expected[addr:addr + len(blob)] = blob
     require(dev.read_flash(0, FLASH) == expected, "full readback mismatch, retain backup")
     print("Verified all 16 MiB including unchanged regions.")
 
