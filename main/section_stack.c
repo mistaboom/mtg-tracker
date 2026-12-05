@@ -41,7 +41,7 @@ int section_base_controls(const section_view_t *view, lv_event_cb_t base, lv_eve
         play_gesture_on(button, PLAY_INPUT_TAP, i ? counter : base, (intptr_t)view->index);
         y += step;
     }
-    return x - MTG_EDIT_GAP;
+    return x - MTG_EDIT_PILL_GAP;
 }
 
 void section_stack_draw(lv_obj_t *parent, const section_item_t *items, size_t count,

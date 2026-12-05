@@ -581,11 +581,12 @@ lv_obj_t *mtg_edit_pill(lv_obj_t *parent, int x, int y, bool counter, mtg_label_
     lv_obj_set_pos(circle, icon_x, 0);
     section_icon(circle, counter);
 
-    int left = MTG_SPACE_SM;
-    int width = icon_x - left - MTG_SPACE_XS / 2;
+    // Allow for the curved left edge while keeping 78 px for signed stat pairs.
+    int left = MTG_SPACE_XS + MTG_ACTION_PADDING / 2;
+    int width = icon_x - left - MTG_ACTION_PADDING;
     int split = value ? size - MTG_FONT_BODY->line_height : size;
     int top = value ? MTG_SPACE_XS / 2 : 0;
-    mtg_role_box(button, counter ? "Counters" : "Base", left, top, width, split - top, MTG_NOTE, false);
+    mtg_role_box(button, counter ? "Counter" : "Base", left, top, width, split - top, MTG_NOTE, false);
     if (value)
         *value = mtg_label_box(button, left, split, width, size - split, MTG_STAT_DETAIL, true);
     return button;

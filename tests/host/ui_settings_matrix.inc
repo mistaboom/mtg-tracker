@@ -367,6 +367,23 @@ static void check_font_sizing(uint8_t id)
     tracker_ui_refresh();
     focus(STATS);
     assert(lv_obj_get_style_text_font(label_on(panel(STATS), "3/3"), 0) == mtg_font_face(id, 136));
+
+    // Exercise the exact width boundary in every family. Both the total and
+    // its counter breakdown must be readable without horizontal scrolling.
+    assert(tracker_shift_stats(&tracker.active, 19, 19));
+    tracker_ui_refresh();
+    assert_stats(22, 22);
+    lv_obj_t *total = stat_total();
+    assert(lv_obj_get_style_text_font(total, 0) == mtg_font_face(id, 88));
+    lv_obj_t *labels[] = {total, label_on(panel(STATS), "Counter"), label_on(panel(STATS), "+21/+21")};
+    for (unsigned i = 0; i < sizeof(labels) / sizeof(labels[0]); ++i) {
+        lv_obj_t *label = labels[i];
+        assert(label && lv_obj_is_visible(label));
+        lv_point_t size;
+        lv_text_get_size(&size, lv_label_get_text(label), lv_obj_get_style_text_font(label, 0),
+                         0, 0, LV_COORD_MAX, LV_TEXT_FLAG_EXPAND);
+        assert(size.x <= lv_obj_get_width(label) && size.y <= lv_obj_get_height(label));
+    }
     reset_tracker();
 }
 
@@ -477,7 +494,7 @@ static void settings_matrix_font_returns(void)
     assert_footer_button("Save");
     press("Cancel");
     assert_stats(1, 1);
-    assert_current_family(label_on(panel(STATS), "Counters"));
+    assert_current_family(label_on(panel(STATS), "Counter"));
 
     press_side(180);
     change_font_over_current_page(MTG_FONT_CRIMSON_PRO);

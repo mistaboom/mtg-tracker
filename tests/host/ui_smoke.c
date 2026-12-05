@@ -630,7 +630,7 @@ static void assert_edit_layout(unsigned index)
     lv_obj_t *section = panel(index);
     bool labeled = index != QUANTITY && lv_obj_get_height(section) * 2 >= MTG_SCREEN_SIZE;
     const char *symbols[] = {LV_SYMBOL_EDIT, MTG_SYMBOL_COUNTER};
-    const char *captions[] = {"Base", "Counters"};
+    const char *captions[] = {"Base", "Counter"};
     lv_obj_t *edit = section_edit(index);
     assert(edit && !!find_button(section, MTG_SYMBOL_COUNTER) == labeled);
     lv_point_t button_center = center(edit);
@@ -729,7 +729,7 @@ static void assert_stats(int64_t power, int64_t toughness)
             assert(value && lv_obj_is_visible(value));
             assert(lv_obj_get_style_text_align(value, 0) == LV_TEXT_ALIGN_CENTER);
             assert(lv_color_eq(lv_obj_get_style_text_color(value, 0), mtg_palette().text));
-            lv_point_t caption = center(label_on(control, i ? "Counters" : "Base"));
+            lv_point_t caption = center(label_on(control, i ? "Counter" : "Base"));
             lv_point_t point = center(value);
             assert(abs(point.x - caption.x) <= 1 && point.y > caption.y);
             assert(lv_indev_search_obj(play_screen, &point) == control);
@@ -796,7 +796,7 @@ static void assert_section_contents(void)
             if (section_expanded(ABILITIES)) {
                 lv_obj_t *title = label_on(panel(ABILITIES), "Abilities");
                 int left = mtg_action_inset(MTG_SCREEN_SIZE);
-                int right = lv_obj_get_x(section_edit(ABILITIES)) - MTG_EDIT_GAP;
+                int right = lv_obj_get_x(section_edit(ABILITIES)) - MTG_EDIT_PILL_GAP;
                 assert(abs(center(title).x - (left + right) / 2) <= 1);
                 assert(lv_obj_get_style_text_align(title, 0) == LV_TEXT_ALIGN_CENTER);
             } else assert_centered(panel(ABILITIES), "Abilities");
@@ -1266,7 +1266,7 @@ static void test_stat_counter_editor(void)
     assert_stats(1, 2);
 
     // The caption, number and badge share one button.
-    lv_point_t caption = center(label_on(panel(STATS), "Counters"));
+    lv_point_t caption = center(label_on(panel(STATS), "Counter"));
     tap(caption.x, caption.y);
     assert(label_on(play_screen, "Stat counters") && label_on(play_screen, "+1/+2"));
     assert_editor_actions(false, false);

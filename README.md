@@ -46,9 +46,9 @@ Swipe left from Tracker for Dice. Swipe right for Transfers when grouped. The Tr
 
 ### Reuse a token
 
-The **Base** pencil sets the printed stats and abilities that Quick Token remembers. The stack of counters marks changes made during play. Tap anywhere on a **Base** or **Counters** button, including its label, value or icon. Only counters are eligible for transfer.
+The **Base** pencil sets the printed stats and abilities that Quick Token remembers. The stack of counters marks changes made during play. Tap anywhere on a **Base** or **Counter** button, including its label, value or icon. Only counters are eligible for transfer.
 
-* In **Abilities**, tap **Base** to add a printed ability. Tap **Counters** or open space in the expanded section to add a counter. A stack beside an entry identifies it as a counter even when the section is collapsed. If a name can be either, tap its entry and choose **Make ability** or **Make counter**, then save.
+* In **Abilities**, tap **Base** to add a printed ability. Tap **Counter** or open space in the expanded section to add a counter. A stack beside an entry identifies it as a counter even when the section is collapsed. If a name can be either, tap its entry and choose **Make ability** or **Make counter**, then save.
 * In **Power / Toughness**, the large numbers show the total. The side buttons show the base and counter contributions separately, even for a 0/0 base. Tap either button to edit that pair with **Save** and **Cancel**.
 * For immediate changes, tap the upper or lower half of the main stats area to raise or lower both stats together. Swipe vertically on the power or toughness side to change just that stat. Hold a tap or pause at the end of a swipe to repeat in tens.
 
