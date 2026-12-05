@@ -19,7 +19,10 @@ static uint32_t scan_start;
 
 int test_panel_brightness = 100;
 esp_err_t test_panel_error, test_settings_read_error, test_settings_write_error;
-unsigned test_settings_commits;
+unsigned test_settings_commits, test_restarts;
+static bool erase_pending;
+
+void esp_restart(void) { ++test_restarts; }
 bool test_radio_starting, test_radio_failed;
 esp_err_t test_error_after_commit;
 
@@ -63,7 +66,7 @@ void test_settings_backend_reset(void)
     requested = false;
     test_panel_brightness = 100;
     test_panel_error = test_settings_read_error = test_settings_write_error = ESP_OK;
-    test_settings_commits = 0;
+    test_settings_commits = test_restarts = 0;
     test_radio_starting = test_radio_failed = false;
     test_error_after_commit = ESP_OK;
 }
@@ -139,11 +142,24 @@ esp_err_t nvs_set_blob(nvs_handle_t h, const char *key, const void *data, size_t
     return ESP_OK;
 }
 
+esp_err_t nvs_erase_all(nvs_handle_t handle)
+{
+    assert(handle == 1 && handle_open && open_mode == NVS_READWRITE);
+    erase_pending = true;
+    return ESP_OK;
+}
+
 esp_err_t nvs_commit(nvs_handle_t handle)
 {
     assert(handle == 1 && handle_open && open_mode == NVS_READWRITE);
     ++test_settings_commits;
     if (test_settings_write_error != ESP_OK) return test_settings_write_error;
+    if (erase_pending) {
+        memset(blobs, 0, sizeof(blobs));
+        for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); ++i)
+            keys[i].value = keys[i].pending = -1;
+        erase_pending = false;
+    }
     for (unsigned i = 0; i < sizeof(blobs) / sizeof(*blobs); ++i) {
         fake_blob_t *b = &blobs[i];
         if (!b->pending_len) continue;
@@ -158,6 +174,7 @@ esp_err_t nvs_commit(nvs_handle_t handle)
 
 void nvs_close(nvs_handle_t handle)
 {
+    erase_pending = false;
     assert(handle == 1 && handle_open);
     for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); ++i) keys[i].pending = -1;
     handle_open = false;

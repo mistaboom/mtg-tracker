@@ -7,6 +7,8 @@
 #include "esp_log.h"
 #include "group_radio.h"
 #include "device_wifi.h"
+#include "device_update.h"
+#include "esp_system.h"
 #include "wifi_sync.h"
 #include "mbedtls/platform_util.h"
 #include <stdlib.h>
@@ -318,6 +320,37 @@ bool device_settings_save_edits(const group_edit_t *edits, size_t count, bool lo
     return true;
 }
 
+bool device_settings_reset_preferences(void)
+{
+    group_edit_t defaults[PREF_COUNT];
+    for (unsigned i = 0; i < PREF_COUNT; ++i) {
+        const preference_t *p = pref_at(i);
+        defaults[i] = (group_edit_t){p->id, p->default_value};
+    }
+    return device_settings_save_edits(defaults, PREF_COUNT, false);
+}
+
+const char *device_factory_reset(void)
+{
+    // Preserve boot selection, signed images, update policy and diagnostics.
+    // Settings, group keys, Wi-Fi, play, receipts and history all share ns.
+    if (!device_transfers_can_leave() || transfer_needs_radio(device_transfers(), lv_tick_get()))
+        return "Finish transfers and try again";
+    update_snapshot_t v = device_update_snapshot();
+    if (device_update_block_input() || v.busy || v.verifying || v.draining ||
+        v.state == UPDATE_STARTING || v.state == UPDATE_CHECKING || v.state == UPDATE_DOWNLOADING ||
+        v.state == UPDATE_READY || v.state == UPDATE_DEFERRED)
+        return "Finish updates and try again";
+    nvs_handle_t h;
+    if (nvs_open(ns, NVS_READWRITE, &h) != ESP_OK) return "Cannot open storage";
+    esp_err_t err = nvs_erase_all(h);
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    if (err != ESP_OK) return "Reset failed. Retry";
+    esp_restart();
+    return NULL;
+}
+
 bool device_settings_save_brightness(uint8_t v) { return device_settings_save(PREF_BRIGHTNESS, v); }
 bool device_settings_save_theme(uint8_t v) { return device_settings_save(PREF_THEME, v); }
 bool device_settings_save_font(uint8_t v) { return device_settings_save(PREF_FONT, v); }
@@ -358,7 +391,9 @@ bool device_group_join(uint64_t id)
 
 bool device_group_forget(void)
 {
-    if (!wireless_ready() || !device_transfers_can_leave() || !group_forget(&group)) return false;
+    // Leaving is a local edit even when the radio is off.
+    if (!device_settings_ready_to_write() || (!group.saved.id && !group.saved.joining) ||
+        !device_transfers_can_leave() || !group_forget(&group)) return false;
     // The radio owner will detach the old station or restore the local profile.
     return true;
 }
@@ -435,6 +470,10 @@ bool device_wifi_enabled(void) { return !wifi.saved.disabled; }
 bool device_wifi_online(void)
 {
     return device_wireless_enabled() && device_wifi_enabled() && group_radio_online(wifi_selected(&wifi));
+}
+bool device_wifi_forget_networks(void)
+{
+    return device_settings_ready_to_write() && wifi_forget_networks(&wifi);
 }
 bool device_wifi_off(void) { return wireless_ready() && wifi_enable(&wifi, false); }
 bool device_wifi_resume(void) { return wireless_ready() && wifi_enable(&wifi, true); }

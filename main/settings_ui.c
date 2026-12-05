@@ -7,6 +7,7 @@
 #include "font_catalog.h"
 #include "fonts/font_faces.h"
 #include "password_ui.h"
+#include "quick_history.h"
 #include "theme_catalog.h"
 #include "ui_theme.h"
 #include "update_page.h"
@@ -16,8 +17,13 @@
 
 typedef enum {
     SETTINGS, BRIGHTNESS, FONTS, THEMES, MAGIC, HARMONIES, FAMILY_LIST, PREVIEW, GROUPS, DISCOVERY,
-    REQUEST, JOIN_CODE, WIFI, NETWORKS, NETWORK_NAME, HIDDEN_PASSWORD, PASSWORD, OPEN_NETWORK, POWER, UPDATES
+    REQUEST, JOIN_CODE, WIFI, NETWORKS, NETWORK_NAME, HIDDEN_PASSWORD, PASSWORD, OPEN_NETWORK, POWER, UPDATES,
+    STORAGE, CONFIRM_STORAGE
 } settings_page_t;
+
+typedef enum {
+    CLEAR_HISTORY, RESET_PREFERENCES, CLEAR_NETWORKS, FORGET_GROUP, FACTORY_RESET
+} storage_action_t;
 
 static struct {
     lv_obj_t *screen, *list, *leave, *save;
@@ -29,7 +35,9 @@ static struct {
     mtg_theme_family_t family;
     unsigned index;
     mtg_label_box_t percent, eco, detail, update;
-    int home_scroll, network_scroll;
+    int home_scroll, network_scroll, storage_scroll;
+    storage_action_t storage_action;
+    settings_page_t storage_return;
     char running[UPDATE_RUNNING_SIZE];
     const char *notice;
     lv_point_t press_origin;
@@ -92,7 +100,7 @@ static void go(lv_event_t *event)
     show_page(page);
 }
 
-static void show_error(const char *text)
+static void show_notice(const char *text)
 {
     ui.notice = text;
     mtg_label_box_set_text(&ui.detail, text);
@@ -176,13 +184,18 @@ static const char *wifi_summary(void)
     }
 }
 
+static mtg_label_box_t menu_notice(void)
+{
+    return mtg_page_caption(ui.screen, MTG_LIST_TOP - MTG_NOTE_HEIGHT, MTG_NOTE_HEIGHT, MTG_HINT, "");
+}
+
 static void home(void)
 {
     char percent[8];
     snprintf(percent, sizeof(percent), "%u%%", (unsigned)ui.saved_brightness);
     mtg_page_heading(ui.screen, "Settings");
     // Progress gets a fixed line so updates never move the title or tap targets.
-    ui.update = mtg_page_caption(ui.screen, MTG_LIST_TOP - MTG_NOTE_HEIGHT, MTG_NOTE_HEIGHT, MTG_HINT, "");
+    ui.update = menu_notice();
     update_snapshot_t v = device_update_snapshot();
     snprintf(ui.running, sizeof(ui.running), "%s", v.running);
     char version[sizeof(v.running) + 8];
@@ -207,6 +220,7 @@ static void home(void)
         {"Wi-Fi", ui.wireless ? wifi_summary() : "Battery saver", WIFI},
         {"Power", pending ? "Review wireless shutdown" : power, POWER},
         {"Update", version, UPDATES},
+        {"Storage", "History, settings and reset", STORAGE},
     };
     for (unsigned i = 0; i < sizeof(rows) / sizeof(*rows); ++i) {
         bool disabled = rows[i].page == WIFI && !ui.wireless;
@@ -233,7 +247,7 @@ static void slide(lv_event_t *event)
     if (value == ui.live_brightness) return;
     if (!ui.hooks.set_brightness(value)) {
         lv_slider_set_value(slider, ui.live_brightness, LV_ANIM_OFF);
-        show_error("Could not set brightness");
+        show_notice("Could not set brightness");
         return;
     }
     device_draft_set(&ui.draft, PREF_BRIGHTNESS, value);
@@ -251,7 +265,7 @@ static void cancel_brightness(lv_event_t *event)
     (void)event;
     uint8_t saved = device_settings_get().brightness;
     if (ui.draft.count && ui.live_brightness != saved && !ui.hooks.set_brightness(saved)) {
-        show_error("Could not restore brightness");
+        show_notice("Could not restore brightness");
         return;
     }
     show_page(SETTINGS);
@@ -262,7 +276,7 @@ static void save_brightness(lv_event_t *event)
     (void)event;
     if (!device_draft_dirty(&ui.draft)) return;
     if (!ui.hooks.save_brightness(ui.live_brightness)) {
-        show_error(device_group()->saved.joining ? "Waiting for group settings" : "Could not save brightness");
+        show_notice(device_group()->saved.joining ? "Waiting for group settings" : "Could not save brightness");
         return;
     }
     show_page(SETTINGS);
@@ -321,7 +335,7 @@ static void save_font(lv_event_t *event)
     (void)event;
     if (!device_draft_dirty(&ui.draft)) return;
     if (!device_settings_save_font(ui.draft_font)) {
-        show_error("Could not save font");
+        show_notice("Could not save font");
         return;
     }
     show_page(SETTINGS);
@@ -465,7 +479,7 @@ static void take_theme(lv_event_t *event)
     (void)event;
     if (!device_draft_dirty(&ui.draft)) return;
     if (!ui.hooks.save_theme(candidate())) {
-        show_error(device_group()->saved.joining ? "Waiting for group settings" : "Could not save theme");
+        show_notice(device_group()->saved.joining ? "Waiting for group settings" : "Could not save theme");
         return;
     }
     show_page(SETTINGS);
@@ -515,12 +529,118 @@ static void preview(void)
     }
 }
 
+static const struct {
+    const char *name, *summary, *description, *confirm, *done;
+} storage_actions[] = {
+    [CLEAR_HISTORY] = {"Clear quick actions history", "Keep active trackers",
+        "Clear saved shortcuts on this\ntracker and its group?\nActive trackers stay available.",
+        "Clear", "History cleared"},
+    [RESET_PREFERENCES] = {"Reset preferences", "Appearance and power",
+        "Restore appearance and power\ndefaults? Changes also apply\nto your group.",
+        "Reset", "Preferences reset"},
+    [CLEAR_NETWORKS] = {"Clear Wi-Fi networks", "Remove saved networks here",
+        "Remove saved networks from\nthis tracker? Your group can\nstill share new networks.",
+        "Clear", "Networks cleared"},
+    [FORGET_GROUP] = {"Forget group", "Leave this group",
+        "Leave this group and remove\nits shared Wi-Fi credentials?\nYour own network stays saved.",
+        "Forget", "Group forgotten"},
+    [FACTORY_RESET] = {"Factory reset", "Erase this tracker and restart",
+        "Erase this tracker's game, history,\nsettings, group and Wi-Fi,\nthen restart? Firmware stays.\nThis cannot be undone.",
+        "Erase", "Restarting"}
+};
+
+static void ask_storage(storage_action_t action)
+{
+    ui.storage_action = action;
+    ui.storage_return = ui.page;
+    show_page(CONFIRM_STORAGE);
+}
+
+static void select_storage(lv_event_t *event)
+{
+    ask_storage((storage_action_t)choice(event));
+}
+
+static void storage(void)
+{
+    mtg_page_heading(ui.screen, "Storage");
+    ui.detail = menu_notice();
+    lv_obj_t *list = scrolling_list(MTG_LIST_TOP);
+    mtg_fade_scroll_edges(list);
+    const group_saved_t *saved = &device_group()->saved;
+    for (unsigned i = 0; i < sizeof(storage_actions) / sizeof(*storage_actions); ++i) {
+        bool disabled = i == FORGET_GROUP && !saved->id && !saved->joining;
+        lv_obj_t *row = mtg_value_row(list, storage_actions[i].name,
+            disabled ? "Standalone" : storage_actions[i].summary, 0, i * MTG_ROW_STEP, WIDTH,
+            MTG_ACTION_HEIGHT, false, disabled ? NULL : select_storage, i);
+        if (disabled) mtg_button_disable(row);
+    }
+    if (ui.storage_scroll) lv_obj_scroll_to_y(list, ui.storage_scroll, LV_ANIM_OFF);
+    footer("Back", go, SETTINGS);
+}
+
+static void cancel_storage(lv_event_t *event)
+{
+    (void)event;
+    show_page(ui.storage_return);
+}
+
+static void apply_storage(lv_event_t *event)
+{
+    (void)event;
+    const char *error = NULL;
+    switch (ui.storage_action) {
+    case CLEAR_HISTORY:
+        if (!quick_history_clear()) error = "Could not clear history";
+        break;
+    case RESET_PREFERENCES:
+        if (!device_settings_reset_preferences()) error = "Could not reset preferences";
+        break;
+    case CLEAR_NETWORKS:
+        if (!device_wifi_forget_networks()) error = device_group()->saved.joining
+            ? "Finish joining first" : "Could not clear networks";
+        break;
+    case FORGET_GROUP:
+        if (!device_group_forget()) error = "Could not forget group";
+        break;
+    case FACTORY_RESET:
+        error = device_factory_reset();
+        break;
+    }
+    if (error) {
+        show_notice(error);
+        return;
+    }
+    show_page(ui.storage_return);
+    if (ui.page == STORAGE) show_notice(storage_actions[ui.storage_action].done);
+}
+
+static void confirm_storage(void)
+{
+    mtg_page_heading(ui.screen, ui.storage_return == GROUPS ? "Groups" : "Storage");
+    const char *description = storage_actions[ui.storage_action].description;
+    if (!device_group()->saved.id && !device_group()->saved.joining) {
+        if (ui.storage_action == CLEAR_HISTORY)
+            description = "Clear saved shortcuts?\nYour current tracker stays.";
+        if (ui.storage_action == RESET_PREFERENCES)
+            description = "Restore the default appearance\nand power settings?";
+        if (ui.storage_action == CLEAR_NETWORKS)
+            description = "Remove saved networks\nfrom this tracker?";
+    }
+    mtg_status_message(ui.screen, storage_actions[ui.storage_action].name, description);
+    // Bind confirmation after the repeat guard so a rapid second tap on a
+    // menu row cannot approve the destructive action it just uncovered.
+    action_pair(storage_actions[ui.storage_action].confirm, cancel_storage, NULL);
+    mtg_separate_taps(ui.save);
+    lv_obj_add_event_cb(ui.save, apply_storage, LV_EVENT_CLICKED, NULL);
+}
+
 static void group_action(lv_event_t *event)
 {
     if (!device_wireless_enabled()) { show_page(GROUPS); return; }
     switch (choice(event)) {
     case 0:
-        if (!device_group_create()) { show_error("Could not create group"); return; }
+        if (!device_group_create()) { show_notice("Could not create group"); return; }
         break;
     case 1:
         if (device_group()->saved.id) {
@@ -532,8 +652,8 @@ static void group_action(lv_event_t *event)
         show_page(DISCOVERY);
         return;
     case 2:
-        if (!device_group_forget()) { show_error("Could not forget group"); return; }
-        break;
+        ask_storage(FORGET_GROUP);
+        return;
     }
     show_page(GROUPS);
 }
@@ -617,7 +737,7 @@ static void join_selected(lv_event_t *event)
     unsigned slot = choice(event);
     // Bind to the identity rendered, even when a beacon expired during a press.
     if (slot < GROUP_NEARBY && device_group_join(ui.displayed[slot])) show_page(GROUPS);
-    else show_error("Group unavailable. Try again");
+    else show_notice("Group unavailable. Try again");
 }
 
 static void discovery(void)
@@ -648,7 +768,7 @@ static void deny(lv_event_t *event)
     (void)event;
     bool ok = device_pair_decide(ui.pair_generation, NULL);
     show_page(GROUPS);
-    if (!ok) show_error("Request changed. Review again");
+    if (!ok) show_notice("Request changed. Review again");
 }
 
 static void request(void)
@@ -725,7 +845,7 @@ static void connect_open(lv_event_t *event)
 {
     (void)event;
     const char *error = connect_network("");
-    if (error) show_error(error);
+    if (error) show_notice(error);
 }
 
 static void enter_network(void)
@@ -756,7 +876,7 @@ static void select_network(lv_event_t *event)
 static void scan(lv_event_t *event)
 {
     (void)event;
-    if (!device_wifi_scan()) { show_error("Scan unavailable. Try again"); return; }
+    if (!device_wifi_scan()) { show_notice("Scan unavailable. Try again"); return; }
     ui.network_scroll = 0;
     show_page(NETWORKS);
 }
@@ -837,7 +957,7 @@ static void edit_password(lv_event_t *event)
 static void set_wifi(lv_event_t *event)
 {
     if (choice(event) ? device_wifi_resume() : device_wifi_off()) show_page(WIFI);
-    else show_error("Could not save Wi-Fi setting");
+    else show_notice("Could not save Wi-Fi setting");
 }
 
 static void wifi(void)
@@ -904,6 +1024,7 @@ static void show_page(settings_page_t page)
     // a font selection if the current row dimensions require scrolling.
     int scroll = ui.list ? lv_obj_get_scroll_y(ui.list) : 0;
     if (ui.page == SETTINGS) ui.home_scroll = scroll;
+    if (ui.page == STORAGE) ui.storage_scroll = scroll;
     // A receive can land while Save is held and the redraw is deferred.
     // Read the committed state on navigation too. Only an actual selection
     // pins a draft. Automatically opening the current theme is not an edit.
@@ -935,6 +1056,8 @@ static void show_page(settings_page_t page)
     ui.notice = NULL;
     switch (page) {
     case SETTINGS: home(); break;
+    case STORAGE: storage(); break;
+    case CONFIRM_STORAGE: confirm_storage(); break;
     case POWER: ui.list = power_page_draw(ui.screen); break;
     case UPDATES: update_page_draw(ui.screen, update_back, update_play, open_power); break;
     case GROUPS: groups(); break;
@@ -972,6 +1095,7 @@ lv_obj_t *settings_ui_create(const settings_ui_callbacks_t *callbacks)
     ui.from_power = false;
     ui.list = NULL;
     ui.home_scroll = 0;
+    ui.storage_scroll = 0;
     ui.screen = mtg_screen_create();
     ui.hooks = *callbacks;
     lv_obj_set_press_lock(ui.screen, true);
@@ -1012,7 +1136,7 @@ void settings_ui_refresh(void)
     if (!prefs && !status && !wifi_change && !pair_change) return;
     // Never discard a pressed control underneath the finger.
     if (mtg_input_pressed()) return;
-    bool redraw = prefs || (status && (ui.page == SETTINGS || ui.page == POWER || ui.page == GROUPS || ui.page == DISCOVERY || ui.page == WIFI)) ||
+    bool redraw = prefs || (status && (ui.page == SETTINGS || ui.page == STORAGE || ui.page == POWER || ui.page == GROUPS || ui.page == DISCOVERY || ui.page == WIFI)) ||
                   (wifi_change && (ui.page == SETTINGS || ui.page == WIFI || ui.page == NETWORKS)) ||
                   (pair_change && (ui.page == SETTINGS || ui.page == GROUPS || ui.page == REQUEST ||
                                    ui.page == JOIN_CODE || ui.page == WIFI));
@@ -1026,7 +1150,7 @@ void settings_ui_refresh(void)
                      (ui.page == DISCOVERY && !g->storage_error) ||
                      (ui.page == GROUPS && pair_change) ||
                      ((ui.page == WIFI || ui.page == NETWORKS) && wifi_change);
-        if (notice && !stale && before == ui.page) show_error(notice);
+        if (notice && !stale && before == ui.page) show_notice(notice);
     } else {
         ui.generation = g->generation;
         ui.wifi_generation = device_wifi_status()->generation;

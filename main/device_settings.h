@@ -44,6 +44,9 @@ bool device_draft_save(device_settings_draft_t *draft, bool local_radio_off);
 // Use device_wireless_enabled() for operational availability during shutdown.
 bool device_settings_save_edits(const group_edit_t *edits, size_t count, bool local_radio_off);
 bool device_settings_save(uint16_t id, uint8_t value);
+bool device_settings_reset_preferences(void);
+// Returns an error message on failure. Successful factory reset restarts.
+const char *device_factory_reset(void);
 bool device_settings_save_brightness(uint8_t percent);
 bool device_settings_save_theme(uint8_t id);
 bool device_settings_save_font(uint8_t id);

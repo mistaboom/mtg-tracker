@@ -162,7 +162,7 @@ static bool store(void *ctx, const group_saved_t *next, const uint8_t *group, si
         blob = malloc(DISK + len);
         if (!blob) goto done;
         memcpy(blob, "MW\1", 3);
-        blob[3] = s.disabled | (s.pending << 1);
+        blob[3] = s.disabled | (s.pending << 1) | (s.forgotten << 2);
         gift(blob + 4, &s);
         pack(blob + 4 + GIFT, &s.local);
         pack(blob + 4 + GIFT + PROFILE, &s.shared);
@@ -362,12 +362,16 @@ static void receive(void *ctx, uint64_t from, const uint8_t *p, size_t len)
     mbedtls_gcm_free(&c);
     if (ok) {
         uint64_t rev = get(plain), writer = get(plain + 8);
+        // Joining peers receive a revision before its profile. A deliberate
+        // local erase also leaves the profile blank but must survive relays.
+        bool missing = !old->forgotten && !old->shared.network.ssid[0];
         bool newer = rev > old->revision || (rev == old->revision &&
-            (writer > old->writer || (writer == old->writer && !old->shared.network.ssid[0])));
+            (writer > old->writer || (writer == old->writer && missing)));
         if (rev && writer && newer) {
             wifi_saved_t s = *old;
             s.revision = rev;
             s.writer = writer;
+            s.forgotten = false;
             s.pending = false;
             if (unpack(&s.shared, plain + 16) && valid(&s.shared)) save(w, &s);
             else mbedtls_platform_zeroize(&s, sizeof(s));
@@ -393,17 +397,19 @@ bool wifi_sync_init(wifi_sync_t *w, tracker_group_t *g, uint64_t device, group_i
     w->random = random;
     wifi_saved_t *s = &w->saved;
     if (blob && len >= 2 && !memcmp(blob, "MW", 2)) {
-        if (len <= DISK || len > WIFI_STORE_MAX || blob[2] != 1 || blob[3] > 3 ||
+        if (len <= DISK || len > WIFI_STORE_MAX || blob[2] != 1 || blob[3] > 7 ||
             !read_gift(s, blob + 4) || !unpack(&s->local, blob + 4 + GIFT) ||
             !unpack(&s->shared, blob + 4 + GIFT + PROFILE)) goto invalid;
         s->disabled = blob[3] & 1;
         s->pending = blob[3] & 2;
+        s->forgotten = blob[3] & 4;
         blob += DISK;
         len -= DISK;
     }
     if (!group_init(g, device, io, legacy, blob, len) ||
         (trusted(s) && (!g->saved.id && !g->saved.joining)) ||
         (s->shared.network.ssid[0] && !s->revision) ||
+        (s->forgotten && (!s->revision || s->shared.network.ssid[0])) ||
         (s->pending && (!trusted(s) || !s->local.network.ssid[0]))) goto invalid;
     g->private_ctx = w;
     g->auth_tag = trusted(s) ? settings_tag : NULL;
@@ -443,6 +449,16 @@ bool wifi_edit(wifi_sync_t *w, const wifi_network_t *network, const char *passwo
     return save(w, &s);
 }
 
+bool wifi_forget_networks(wifi_sync_t *w)
+{
+    if (w->group->saved.joining) return false;
+    wifi_saved_t s = w->saved;
+    s.local = s.shared = (wifi_profile_t){0};
+    s.pending = false;
+    s.forgotten = s.revision != 0;
+    return save(w, &s);
+}
+
 bool wifi_enable(wifi_sync_t *w, bool enable)
 {
     if (enable == !w->saved.disabled) return true;
@@ -473,6 +489,7 @@ void wifi_sync_tick(wifi_sync_t *w, uint32_t now, bool online, bool busy)
         (!w->retry_save || now - w->last_save >= 3000)) {
         wifi_saved_t s = w->saved;
         s.shared = s.local;
+        s.forgotten = false;
         s.pending = false;
         s.revision++;
         s.writer = g->device;

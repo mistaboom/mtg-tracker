@@ -335,7 +335,7 @@ static void groups_migrate(void)
     assert(test_settings_commits == commits);
     assert(mtg_theme_current() == theme_named("Izzet") && test_panel_brightness == 36);
     press_side(1150);
-    assert(lv_obj_get_child_count_by_type(lv_obj_get_parent(button("Brightness")), &lv_button_class) == 7);
+    assert(lv_obj_get_child_count_by_type(lv_obj_get_parent(button("Brightness")), &lv_button_class) == 8);
     assert(button("Wi-Fi") && button("Font") && button("Power") && button("Update"));
     assert(button("Theme") && button("Brightness") && button("Done"));
     assert(label_on(button("Groups"), "Standalone"));
@@ -490,8 +490,12 @@ static void test_groups_matrix(void)
     press("Groups");
     test_settings_write_error = ESP_FAIL;
     press("Forget");
+    press("Cancel");
+    press("Forget");
+    press("Forget");
     assert(device_group()->saved.id == created);
     test_settings_write_error = ESP_OK;
+    step(400);
     press("Forget");
     groups_menu(false);
     assert(!group_active(device_group()));
@@ -557,6 +561,7 @@ static void test_groups_matrix(void)
     assert(!device_group()->saved.id && !device_wifi_saved());
     assert(join->state == PAIR_DENIED && label_on(settings_screen, "Join denied. Forget to try again"));
     press("Forget");
+    press("Forget");
     press("Join");
     step(3000);
     press(second);
@@ -587,6 +592,7 @@ static void test_groups_matrix(void)
     // An error returned after the durable write must not resurrect the
     // forgotten membership or its credentials on a subsequent Save.
     test_error_after_commit = ESP_FAIL;
+    press("Forget");
     press("Forget");
     test_error_after_commit = ESP_OK;
     assert(!device_group()->saved.id && !device_wifi_saved());

@@ -153,6 +153,7 @@ static void check_settings_viewport(bool more_above, bool more_below)
     assert_settings_row(button("Wi-Fi"));
     assert_settings_row(button("Power"));
     assert_settings_row(button("Update"));
+    assert_settings_row(button("Storage"));
     check_settings_edge(&viewport, true, more_above);
     check_settings_edge(&viewport, false, more_below);
 }
@@ -918,9 +919,117 @@ static void settings_matrix_origins(void)
            SETTINGS_ORIGIN_COUNT);
 }
 
+static void storage_row(const char *name)
+{
+    lv_obj_scroll_to_view(button(name), LV_ANIM_OFF);
+    step(100);
+    press(name);
+}
+
+static void settings_matrix_storage(void)
+{
+    quick_preset_t rows[QUICK_CHOICES];
+    tracker_record_t treasure = {.mode = TRACK_NONCREATURE, .name = "Treasure", .quantity = 3};
+    assert(quick_history_remember(&treasure, NULL));
+    wifi_network_t ap = {.ssid = "Storage test", .channel = 1, .bssid = {1}, .open = true};
+    assert(device_wifi_connect(&ap, ""));
+    assert(device_settings_save_brightness(40));
+    assert(tracker_adjust(&tracker, 2) && device_tracker_save(false));
+    press_side(180);
+    press("Treasure");
+    assert(button("Replace"));
+    press_side(1150);
+    storage_row("Storage");
+    screenshot_pixels("storage.ppm", framebuffer);
+    assert(lv_obj_has_state(button("Forget group"), LV_STATE_DISABLED));
+    storage_row("Clear quick actions history");
+    press("Cancel");
+    assert(quick_history_choices(rows) == 1);
+    storage_row("Clear quick actions history");
+    test_settings_write_error = ESP_FAIL;
+    press("Clear");
+    assert(label_on(settings_screen, "Could not clear history") && quick_history_choices(rows) == 1);
+    test_settings_write_error = ESP_OK;
+    step(400);
+    press("Clear");
+    assert(label_on(settings_screen, "History cleared") && tracker.active.quantity == 2);
+    press("Back");
+    press("Done");
+    // Settings covered a pending Replace. Clearing history must remove both
+    // the old row and the ability to confirm that stale selection.
+    assert(button("Reset") && !button("Replace") && !button("Treasure"));
+    press("Cancel");
+    press_side(1150);
+    storage_row("Storage");
+    storage_row("Reset preferences");
+    press("Cancel");
+    assert(test_panel_brightness == 40);
+    storage_row("Reset preferences");
+    test_settings_write_error = ESP_FAIL;
+    press("Reset");
+    assert(test_panel_brightness == 40 && button("Cancel"));
+    test_settings_write_error = ESP_OK;
+    step(400);
+    press("Reset");
+    assert(test_panel_brightness == DEVICE_BRIGHTNESS_MAX && device_wifi_saved());
+    storage_row("Clear Wi-Fi networks");
+    press("Clear");
+    assert(!device_wifi_saved());
+    assert(device_group_create());
+    step(200);
+    press("Back");
+    press("Done");
+    swipe_to_transfers();
+    press_side(180);
+    assert(button("Select all counters"));
+    press_side(1150);
+    storage_row("Storage");
+    storage_row("Forget group");
+    press("Forget");
+    assert(!device_group()->saved.id);
+    press("Back");
+    press("Done");
+    assert(lv_screen_active() == play_screen);
+    assert(device_wifi_connect(&ap, "") && device_group_create());
+    assert(quick_history_remember(&treasure, NULL));
+    assert(device_settings_save_brightness(40));
+    step(200);
+    press_side(1150);
+    storage_row("Storage");
+    storage_row("Factory reset");
+    screenshot_pixels("storage-factory.ppm", framebuffer);
+    press("Cancel");
+    assert(tracker.active.quantity == 2 && device_group()->saved.id);
+    storage_row("Factory reset");
+    unsigned before = test_restarts;
+    update.view.state = UPDATE_DEFERRED;
+    press("Erase");
+    assert(label_on(settings_screen, "Finish updates and try again") && test_restarts == before);
+    update.view.state = UPDATE_IDLE;
+    transfer_t *t = device_transfers();
+    transfer_phase_t phase = t->saved.phase;
+    t->saved.phase = TRANSFER_ACCEPTED;
+    assert(device_factory_reset() && test_restarts == before);
+    t->saved.phase = phase;
+    test_settings_write_error = ESP_FAIL;
+    step(400);
+    press("Erase");
+    assert(label_on(settings_screen, "Reset failed. Retry") && test_restarts == before);
+    test_settings_write_error = ESP_OK;
+    step(400);
+    press("Erase");
+    assert(test_restarts == before + 1);
+    reboot();
+    assert_fresh();
+    assert(!device_group()->saved.id && !device_wifi_saved());
+    assert(!quick_history_choices(rows));
+    assert(test_panel_brightness == DEVICE_BRIGHTNESS_MAX);
+}
+
 static void test_settings_matrix(void)
 {
     assert_fresh();
+    settings_matrix_storage();
     check_list_clipping();
     check_new_list_defaults();
     settings_matrix_scroll();

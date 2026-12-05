@@ -642,6 +642,17 @@ int main(void)
     run(3000);
     assert(group_value(g, PREF_BRIGHTNESS) == 51);
     assert(group_value(&nodes[8].group, PREF_BRIGHTNESS) != 51);
+    // A local erase keeps membership, survives reboot and cannot be
+    // undone by replaying the current group profile. The new revision
+    // below must still reach this peer.
+    nodes[4].fail_store = true;
+    assert(!wifi_forget_networks(&syncs[4]) && wifi_selected(&syncs[4]));
+    nodes[4].fail_store = false;
+    assert(wifi_forget_networks(&syncs[4]));
+    sim_boot(&nodes[4]);
+    group_receive(&nodes[4].group, history.source, history.bytes, history.len);
+    assert(nodes[4].group.saved.id == table && !wifi_selected(&syncs[4]));
+    assert(!contains(nodes[4].flash, nodes[4].len, first, strlen(first)));
     assert(wifi_enable(&syncs[6], false));
     sim_boot(&nodes[6]);
     sim_off(&nodes[7]);

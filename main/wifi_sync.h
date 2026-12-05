@@ -9,7 +9,7 @@ typedef struct {
     wifi_profile_t local, shared;
     uint8_t key[32];
     uint64_t revision, writer;
-    bool disabled, pending;
+    bool disabled, pending, forgotten;
 } wifi_saved_t;
 
 enum { WIFI_STORE_MAX = GROUP_STORE_MAX + 4 + PAIR_GIFT_SIZE + 2 * 106 };
@@ -45,6 +45,8 @@ bool wifi_sync_init(wifi_sync_t *w, tracker_group_t *g, uint64_t device, group_i
                     const uint8_t *legacy, const uint8_t *blob, size_t len);
 const wifi_profile_t *wifi_selected(const wifi_sync_t *w);
 bool wifi_edit(wifi_sync_t *w, const wifi_network_t *network, const char *password);
+// Forget both saved profiles locally. A newer group network can still arrive.
+bool wifi_forget_networks(wifi_sync_t *w);
 bool wifi_enable(wifi_sync_t *w, bool enable);
 bool wifi_decide(wifi_sync_t *w, uint32_t generation, const char *digits);
 // online is true only for an IP on the current selection. Run after transfers.
