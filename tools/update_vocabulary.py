@@ -122,8 +122,8 @@ def main():
             if origin not in {"ABILITY", "COUNTER"} or origin not in entries[name.casefold()][1]:
                 raise ValueError(f"Unknown creature marker origin: {name} ({origin})")
             add(name, "CREATURE_" + origin)
-    # A printed numeric parameter (Absorb N) is distinct from a cost (Ward [cost])
-    # or the quantity of physical counters. See CR 207.2c and the keyword rules in 702.
+    # Numbers belong to the ability itself. Ward optionally records a generic
+    # mana cost, with the plain entry available for other costs.
     with (ROOT / "assets/ability_parameters.csv").open(newline="") as source:
         for row in csv.DictReader(source):
             name, number = row["name"], row["number"]

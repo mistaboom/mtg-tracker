@@ -1432,7 +1432,7 @@
     {"Walker", VOC_CREATURE},
     {"Wall", VOC_CREATURE},
     {"Walrus", VOC_CREATURE},
-    {"Ward", VOC_ABILITY | VOC_CREATURE_ABILITY},
+    {"Ward", VOC_ABILITY | VOC_ABILITY_NUMBER | VOC_ABILITY_OPTIONAL_NUMBER | VOC_CREATURE_ABILITY},
     {"Warlock", VOC_CREATURE},
     {"Warp", VOC_ABILITY},
     {"Warren Warleader", VOC_CREATURE},

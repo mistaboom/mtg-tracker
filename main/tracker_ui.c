@@ -377,7 +377,7 @@ static void draw_abilities(const section_view_t *view)
     } else {
         // The label copies the text. Keep the full roster off the UI task stack.
         static char summary[PLAY_MARKER_SUMMARY_SIZE];
-        play_marker_summary(record, summary, sizeof(summary));
+        play_marker_summary(record, PLAY_MARKERS_COLLAPSED, summary, sizeof(summary));
         mtg_label_box_t box = text_box(view, right, view->top, view->bottom,
                                        summary[0] ? MTG_SECTION_SUMMARY : MTG_SECTION_TITLE);
         mtg_label_box_set_text(&box, summary[0] ? summary : "Abilities");

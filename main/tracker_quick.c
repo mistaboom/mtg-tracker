@@ -102,7 +102,7 @@ static void draw(lv_event_t *event)
     if (page == REPLACE) {
         title(name, sizeof(name));
         mtg_page_heading(screen, "Replace tracker?");
-        play_marker_summary(&selected, detail, sizeof(detail));
+        play_marker_summary(&selected, PLAY_MARKERS_EXACT, detail, sizeof(detail));
         mtg_status_message(screen, name, detail);
         mtg_footer_action(screen, "Cancel", MTG_SLOT_LEFT, MTG_ACTION_PLAIN, back, 0);
         lv_obj_t *apply = mtg_footer_action(screen, "Replace", MTG_SLOT_RIGHT, MTG_ACTION_PRIMARY, NULL, 0);
@@ -118,7 +118,7 @@ static void draw(lv_event_t *event)
         for (unsigned i = 0; i < count; ++i) {
             if (!quick_restore(&selected, &choices[i])) continue;
             title(name, sizeof(name));
-            play_marker_summary(&selected, detail, sizeof(detail));
+            play_marker_summary(&selected, PLAY_MARKERS_EXACT, detail, sizeof(detail));
             mtg_menu_value(list, name, detail, i, choose, i);
         }
         mtg_fade_scroll_edges(list);

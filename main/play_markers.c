@@ -5,26 +5,74 @@
 #include <stdio.h>
 #include <string.h>
 
-static void marker_label(const tracker_marker_t *marker, char label[static PLAY_MARKER_LABEL_SIZE])
+static uint32_t copies(const tracker_marker_t *marker)
 {
-    if (marker->kind == MARK_NUMBERED_ABILITY)
-        snprintf(label, PLAY_MARKER_LABEL_SIZE, "%s %u", marker->name, (unsigned)marker->amount);
-    else if (marker->amount == 1)
-        snprintf(label, PLAY_MARKER_LABEL_SIZE, "%s", marker->name);
-    else
-        snprintf(label, PLAY_MARKER_LABEL_SIZE, "%s%s%u", marker->name,
-                 PLAY_MARKER_MULTIPLIER, (unsigned)marker->amount);
+    return marker->kind == MARK_NUMBERED_ABILITY ? 1 : marker->amount;
 }
 
-void play_marker_summary(const tracker_record_t *record, char *summary, size_t size)
+static void marker_label(const tracker_marker_t *marker, uint32_t count, char *label, size_t size)
+{
+    if (marker->kind == MARK_NUMBERED_ABILITY)
+        snprintf(label, size, "%s %u", marker->name, (unsigned)marker->amount);
+    else
+        snprintf(label, size, "%s", marker->name);
+    if (count > 1) {
+        size_t used = strlen(label);
+        snprintf(label + used, size - used, PLAY_MARKER_MULTIPLIER "%" PRIu32, count);
+    }
+}
+
+// Keep counts by default, including consumable counters, separate triggers and
+// abilities whose name alone leaves the effect ambiguous (e.g. Protection).
+static bool redundant_copies(const char *name)
+{
+    static const char *const redundant[] = {
+        "Banding", "Changeling", "Convoke", "Deathtouch", "Defender", "Delve",
+        "Desertwalk", "Devoid", "Double strike", "Fear", "First strike", "Flash",
+        "Flying", "Forestwalk", "Haste", "Hexproof", "Horsemanship", "Improvise",
+        "Indestructible", "Infect", "Intimidate", "Islandwalk", "Legendary landwalk",
+        "Lifelink", "Menace", "Mountainwalk", "Nonbasic landwalk", "Phasing",
+        "Plainswalk", "Reach", "Read Ahead", "Rebound", "Shadow", "Shroud",
+        "Skulk", "Split second", "Swampwalk", "Trample", "Vigilance", "Wither",
+    };
+    for (unsigned i = 0; i < sizeof(redundant) / sizeof(*redundant); ++i)
+        if (!strcmp(name, redundant[i])) return true;
+    return false;
+}
+
+static bool same_effect(const tracker_marker_t *a, const tracker_marker_t *b)
+{
+    if (a->kind == MARK_NUMBERED_ABILITY || b->kind == MARK_NUMBERED_ABILITY)
+        return a->kind == b->kind && a->amount == b->amount && !strcmp(a->name, b->name);
+    return !strcmp(a->name, b->name);
+}
+
+void play_marker_summary(const tracker_record_t *record, play_marker_view_t view,
+                         char *summary, size_t size)
 {
     if (!size) return;
     summary[0] = 0;
-    char label[PLAY_MARKER_LABEL_SIZE];
+    // Keep the first occurrence in place. Combined counts can exceed one slot's
+    // uint16_t limit. Each merged slot frees room for the longer label.
+    uint32_t counts[TRACKER_MARKERS];
+    for (unsigned i = 0; i < record->used; ++i) counts[i] = copies(&record->markers[i]);
     for (unsigned i = 0; i < record->used; ++i) {
-        marker_label(&record->markers[i], label);
+        if (!counts[i]) continue;
+        const tracker_marker_t *marker = &record->markers[i];
+        if (view == PLAY_MARKERS_COLLAPSED) {
+            for (unsigned j = i + 1; j < record->used; ++j) {
+                if (!same_effect(marker, &record->markers[j])) continue;
+                counts[i] += counts[j];
+                counts[j] = 0;
+            }
+            if (counts[i] > 1 && redundant_copies(marker->name)) counts[i] = 1;
+        }
         size_t used = strlen(summary);
-        snprintf(summary + used, size - used, "%s%s", used ? PLAY_MARKER_SEPARATOR : "", label);
+        if (used) {
+            snprintf(summary + used, size - used, "%s", PLAY_MARKER_SEPARATOR);
+            used = strlen(summary);
+        }
+        marker_label(marker, counts[i], summary + used, size - used);
     }
 }
 
@@ -68,8 +116,9 @@ lv_obj_t *play_marker_list(lv_obj_t *parent, const tracker_record_t *record, int
     char row[sizeof(PLAY_COUNTER_PREFIX) - 1 + PLAY_MARKER_LABEL_SIZE] = PLAY_COUNTER_PREFIX;
     char *label = row + sizeof(PLAY_COUNTER_PREFIX) - 1;
     for (unsigned i = 0; i < record->used; ++i) {
-        marker_label(&record->markers[i], label);
-        const char *text = record->markers[i].kind == MARK_COUNTER ? row : label;
+        const tracker_marker_t *marker = &record->markers[i];
+        marker_label(marker, copies(marker), label, PLAY_MARKER_LABEL_SIZE);
+        const char *text = marker->kind == MARK_COUNTER ? row : label;
         play_marker_row(list, i, width, text, MTG_ACTION_ABILITY, choose, i);
     }
     if (play_marker_list_fit(list, record->used)) play_gesture_enable(list);

@@ -207,7 +207,7 @@ static void check_number_parameters(void)
         {"Absorb", VOC_ABILITY_NUMBER}, {"Toxic", VOC_ABILITY_NUMBER}, {"Descend", VOC_ABILITY_NUMBER},
         {"Modular", VOC_ABILITY_NUMBER}, {"Crew", VOC_ABILITY_NUMBER},
         {"Vanishing", number_flags}, {"Suspend", number_flags},
-        {"Sunburst", 0}, {"Ward", 0}, {"Station", 0}, {"Flying", 0}
+        {"Sunburst", 0}, {"Ward", number_flags}, {"Station", 0}, {"Flying", 0}
     };
     keyboard_t picker = {.pool = keyboard_abilities(false)};
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {

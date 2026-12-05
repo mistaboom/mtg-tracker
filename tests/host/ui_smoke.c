@@ -1062,6 +1062,49 @@ static void test_section_edit_controls(void)
     reset_tracker();
 }
 
+static void test_collapsed_abilities(void)
+{
+    assert_fresh();
+    press_edit(ABILITIES);
+    select_suggestion("Ward");
+    tap(240, 140);
+    tap(240, 140);
+    press("Add");
+    assert(button("Ward 3"));
+    press_edit(ABILITIES);
+    select_suggestion("Ward");
+    press("No number");
+    assert(button("Ward"));
+
+    tracker_record_t *r = &tracker.active;
+    assert(tracker_add_counters(r, "Hexproof", 3));
+    assert(tracker_add_numbered_ability(r, "Ward", 4));
+    assert(tracker_add_numbered_ability(r, "Ward", 3));
+    assert(tracker_add_marker(r, "Hexproof", MARK_ABILITY));
+    assert(tracker_add_counters(r, "Shield", 2));
+    assert(tracker_add_counters(r, "Stun", 3));
+    assert(tracker_add_marker(r, "Prowess", MARK_ABILITY));
+    assert(tracker_add_marker(r, "Prowess", MARK_ABILITY));
+    tracker_record_t original = *r;
+    focus(STATS);
+    assert_label_shown(panel(ABILITIES),
+        "Ward 3 ×2, Ward, Hexproof, Ward 4, Shield ×2, Stun ×3, Prowess ×2", true);
+    screenshot("collapsed-abilities.ppm");
+    assert(!memcmp(&original, r, sizeof(original)));
+    focus(ABILITIES);
+    assert(button(PLAY_COUNTER_PREFIX "Hexproof ×3") && button("Hexproof"));
+    assert(button("Ward 3") && button("Ward 4") && button("Ward"));
+
+    // A combined triggered ability can exceed the per-slot limit.
+    *r = (tracker_record_t){0};
+    assert(tracker_add_marker(r, "Exalted", MARK_ABILITY));
+    assert(tracker_set_marker_value(r, 0, UINT16_MAX));
+    assert(tracker_add_counters(r, "Exalted", UINT16_MAX));
+    focus(STATS);
+    assert_label_shown(panel(ABILITIES), "Exalted ×131070", true);
+    reset_tracker();
+}
+
 static void test_full_ability_summary(void)
 {
     assert_fresh();
@@ -1618,7 +1661,7 @@ static void test_paper_and_creature(void)
     assert(tracker.active.quantity == 0);
     screenshot("sections-abilities.ppm");
     focus(QUANTITY);
-    assert_label_shown(panel(ABILITIES), "Flying ×2", true);
+    assert_label_shown(panel(ABILITIES), "Flying", true);
     tap_panel(QUANTITY, 38, 40);
     press_edit(QUANTITY);
     select_suggestion("Rabbit");
@@ -1650,7 +1693,7 @@ static void test_paper_and_creature(void)
     press_edit(ABILITIES);
     select_suggestion("Deathtouch");
     focus(STATS);
-    assert_label_shown(panel(ABILITIES), "Flying ×2, Deathtouch ×3, Deathtouch", true);
+    assert_label_shown(panel(ABILITIES), "Flying, Deathtouch", true);
     focus(ABILITIES);
     lv_obj_t *row = find_button(panel(ABILITIES), PLAY_COUNTER_PREFIX "Deathtouch ×3");
     assert(row && lv_obj_get_child_count(lv_obj_get_parent(row)) == 3);
@@ -1662,7 +1705,7 @@ static void test_paper_and_creature(void)
     for (unsigned i = 0; i < 3; ++i) tap(240, 300);
     press("Remove");
     focus(STATS);
-    assert_label_shown(panel(ABILITIES), "Flying ×2, Deathtouch", true);
+    assert_label_shown(panel(ABILITIES), "Flying, Deathtouch", true);
     focus(ABILITIES);
     press("Deathtouch");
     tap(240, 300);
@@ -2281,14 +2324,14 @@ static void test_dice_navigation(void)
     swipe(100, 240, 320, 240);
     assert(section_expanded(STATS) && !memcmp(&before, &tracker.active, sizeof(before)));
     assert_section_contents();
-    assert_label_shown(panel(ABILITIES), "Flying ×2, Absorb 2", true);
+    assert_label_shown(panel(ABILITIES), "Flying, Absorb 2", true);
 
     press_side(1150);
     assert(lv_screen_active() == settings_screen);
     press("Done");
     assert(section_expanded(STATS) && !memcmp(&before, &tracker.active, sizeof(before)));
     assert_section_contents();
-    assert_label_shown(panel(ABILITIES), "Flying ×2, Absorb 2", true);
+    assert_label_shown(panel(ABILITIES), "Flying, Absorb 2", true);
 
     // Give the list enough rows to scroll. Horizontal and vertical drags
     // starting on the same row should navigate and scroll, respectively.
@@ -4057,6 +4100,7 @@ int main(int argc, char **argv)
     test_section_swipes();
     test_hidden_section_navigation();
     test_section_edit_controls();
+    test_collapsed_abilities();
     test_full_ability_summary();
     test_base_stats_editor();
     test_stat_counter_editor();
