@@ -87,6 +87,12 @@ static bool prepare_slide(lv_obj_t *from, lv_obj_t *to)
     return true;
 }
 
+static page_slide_effect_t slide_effect(lv_obj_t *page, lv_obj_t *neighbor)
+{
+    if (page == play_screen && neighbor == transfer_screen) return mtg_fade_section;
+    return NULL;
+}
+
 static void confirm_reset(lv_event_t *event)
 {
     (void)event;
@@ -129,7 +135,7 @@ static void create_screens(void)
     lv_obj_add_event_cb(dice_screen, dice_entropy, LV_EVENT_SCREEN_UNLOAD_START, NULL);
     lv_obj_add_event_cb(dice_screen, dice_entropy, LV_EVENT_DELETE, NULL);
     transfer_screen = transfer_ui_create(close_dialog, transfer_power);
-    page_slide_init(transfer_screen, play_screen, dice_screen, prepare_slide);
+    page_slide_init(transfer_screen, play_screen, dice_screen, prepare_slide, slide_effect);
 
     const settings_ui_callbacks_t hooks = {
         .set_brightness = device_settings_apply_brightness,

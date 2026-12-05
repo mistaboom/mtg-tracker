@@ -319,6 +319,155 @@ static void test_page_presentation(lv_display_t *display, lv_obj_t *screen, lv_o
     }
 }
 
+// Mirror the adapter's CO5300 area rounder, including LVGL's strip-height probes.
+static void round_window(lv_event_t *event)
+{
+    lv_area_t *area = lv_event_get_invalidated_area(event);
+    area->x1 &= ~1;
+    area->y1 &= ~1;
+    area->x2 |= 1;
+    area->y2 |= 1;
+}
+
+static void refresh(lv_display_t *display)
+{
+    lv_display_refr_timer(lv_display_get_refr_timer(display));
+}
+
+static void test_adaptive_motion(lv_display_t *display, lv_obj_t *screen, lv_obj_t *piece)
+{
+    lv_display_add_event_cb(display, round_window, LV_EVENT_INVALIDATE_AREA, NULL);
+    const lv_area_t viewport = {40, 96, 447, 383}; // Settings, including the scrollbar
+    lv_obj_set_pos(piece, 40, 96);
+    lv_obj_set_size(piece, 408, 288);
+    refresh(display);
+    complete_transfer();
+    check_scene(physical, screen, piece);
+
+    for (int i = 0; i < 6; ++i) {
+        unsigned writes = panel_writes;
+        lv_obj_set_style_bg_color(piece, lv_color_hex(0x136688 + i * 0x171310), 0);
+        board_display_present_region(display, &viewport);
+        // A second, smaller hint must not displace the list.
+        board_display_present_region(display, &(lv_area_t){18, 0, 31, 15});
+        refresh(display);
+        assert(pending && panel_writes == writes + (no_page ? 2 : 1));
+        if (!no_page)
+            assert(window.x1 == 40 && window.y1 == 96 && window.x2 == 447 && window.y2 == 383);
+
+        if (i % 2 == 0) {
+            // Switch directly from a list DMA to a full swipe. A stale request
+            // from a nested list cannot override the whole-page presentation.
+            board_display_present_frame(display);
+            board_display_present_region(display, &viewport);
+            lv_obj_set_style_bg_color(screen, lv_color_hex(0x851020 + i * 0x101010), 0);
+            writes = panel_writes;
+            refresh(display);
+            assert(panel_writes == writes + 1 && pending && lv_area_get_size(&window) == W * H);
+        }
+        complete_transfer();
+        check_scene(physical, screen, piece);
+    }
+
+    // At rest the previous request has expired and the shadow includes the
+    // complete list. Even a forced repaint of the same content costs no write.
+    unsigned writes = panel_writes;
+    lv_obj_invalidate(piece);
+    lv_flushes = 0;
+    refresh(display);
+    assert(lv_flushes > 2 && panel_writes == writes);
+
+    // Unrelated live changes before and after the list must also reach the
+    // display, even when the region finishes before LVGL's last flush.
+    lv_obj_t *status = lv_obj_create(screen);
+    lv_obj_remove_style_all(status);
+    lv_obj_set_pos(status, 100, 20);
+    lv_obj_set_size(status, 60, 24);
+    lv_obj_set_style_bg_opa(status, LV_OPA_COVER, 0);
+    refresh(display);
+    complete_transfer();
+    for (int first = 0; first < 2; ++first) {
+        lv_color_t color = lv_color_hex(first ? 0xff3010 : 0x338844);
+        writes = panel_writes;
+        if (first) lv_obj_set_style_bg_color(status, color, 0);
+        lv_obj_set_style_bg_color(piece, color, 0);
+        board_display_present_region(display, &viewport);
+        if (!first) lv_obj_set_style_bg_color(status, color, 0);
+        refresh(display);
+        complete_transfer();
+        assert(panel_writes == writes + (no_page ? 3 : 2));
+        assert(physical[30 * W + 120] == lv_color_to_u16(color));
+        assert(physical[360 * W + 120] == lv_color_to_u16(color));
+    }
+    lv_obj_delete(status);
+
+    // A moving widget can be partly offscreen. Clip and round its visible area.
+    lv_obj_set_pos(piece, -21, 95);
+    refresh(display);
+    complete_transfer();
+    lv_obj_set_style_bg_color(piece, lv_color_hex(0x338822), 0);
+    lv_area_t bounds;
+    lv_obj_get_coords(piece, &bounds);
+    board_display_present_region(display, &bounds);
+    refresh(display);
+    if (!no_page)
+        assert(pending && window.x1 == 0 && window.y1 == 94 && window.x2 == 387 && window.y2 == 383);
+    complete_transfer();
+    check_scene(physical, screen, piece);
+
+    // Force an interrupted gather, then a failed send. Neither can leave
+    // the list stuck until the next gesture.
+    if (!no_page) {
+        for (int fault = 0; fault < 3; ++fault) {
+            lv_obj_set_style_bg_color(piece, lv_color_hex(0x1155aa + fault * 0x552200), 0);
+            board_display_present_region(display, &bounds);
+            lv_flushes = 0;
+            omit_flush = fault;
+            fail_next = fault == 0;
+            refresh(display);
+            assert(!fail_next);
+            omit_flush = 0;
+            lv_tick_inc(110);
+            lv_timer_handler();
+            refresh(display);
+            complete_transfer();
+            check_scene(physical, screen, piece);
+        }
+
+        // A partially queued list can still own the spare page after the
+        // adapter reports failure. Start a swipe before the retry timer runs.
+        lv_obj_set_style_bg_color(piece, lv_color_hex(0x8381cd), 0);
+        board_display_present_region(display, &bounds);
+        fail_next = partial_failure = fail_drain = true;
+        refresh(display);
+        assert(pending && !fail_next && !fail_drain);
+        lv_obj_set_style_bg_color(screen, lv_color_hex(0x144272), 0);
+        board_display_present_frame(display);
+        refresh(display);
+        complete_transfer();
+        check_scene(physical, screen, piece);
+    }
+
+    // A local animation can be wider than the ordinary strip threshold.
+    // Its old and new positions still fit together in the larger draw buffer.
+    lv_obj_set_size(piece, 268, 110);
+    lv_obj_set_pos(piece, 40, 100);
+    refresh(display);
+    complete_transfer();
+    lv_area_t old;
+    lv_obj_get_coords(piece, &old);
+    lv_obj_set_pos(piece, 52, 106);
+    lv_obj_update_layout(piece);
+    lv_obj_get_coords(piece, &bounds);
+    board_display_present_motion(screen, &old, &bounds);
+    writes = panel_writes;
+    refresh(display);
+    assert(panel_writes == writes + 1 && window.x1 == 40 && window.x2 == 319 &&
+           window.y1 == 100 && window.y2 == 215);
+    complete_transfer();
+    check_scene(physical, screen, piece);
+}
+
 static void test_strip_switch(lv_display_t *display)
 {
     lv_display_set_flush_cb(display, flush_panel);
@@ -364,6 +513,7 @@ static void test_strip_switch(lv_display_t *display)
     check_scene(physical, screen, piece);
 
     test_page_presentation(display, screen, piece);
+    test_adaptive_motion(display, screen, piece);
     complete_transfer();
     check_inflight = false;
 }

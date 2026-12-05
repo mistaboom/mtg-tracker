@@ -284,7 +284,7 @@ static void matrix_page_trip(const dice_shape_t *shape)
     // translated row must be exactly the corresponding section of these pages.
     static uint16_t dice_view[MTG_SCREEN_SIZE * MTG_SCREEN_SIZE];
     memcpy(dice_view, framebuffer, sizeof(dice_view));
-    pager_reference_t ref = {.tracker = matrix_tracker, .dice = dice_view};
+    pager_reference_t ref = {play_screen, dice_screen, matrix_tracker, dice_view, NULL, 0};
     lv_display_add_event_cb(display, compare_pager_frame, LV_EVENT_RENDER_READY, &ref);
     finger_down(72, 245);
     finger_move(184, 245);

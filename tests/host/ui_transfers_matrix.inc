@@ -142,9 +142,11 @@ static void swipe_across_pills(void)
     assert(lv_screen_active() == transfer_screen && button("Flying ×1"));
     lv_obj_t *list = lv_obj_get_parent(button("Flying ×1"));
     point = center(button("Stun ×1"));
+    unsigned requests = region_requests;
     swipe(point.x, point.y, point.x, point.y - 100);
     step(400);
     assert(lv_screen_active() == transfer_screen && lv_obj_get_scroll_y(list) > 0);
+    assert_list_presented(list, requests);
     assert(lv_obj_has_state(button("Send"), LV_STATE_DISABLED));
     point = center(button("Lifelink ×1"));
     sampled_swipe(point, point.x - 210, point.y);

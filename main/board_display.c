@@ -10,6 +10,16 @@
 
 static esp_lcd_panel_io_handle_t display_io;
 
+// CO5300 accepts even origins and even extents. LVGL passes inclusive bounds.
+static void round_panel_area(lv_area_t *area, void *ctx)
+{
+    (void)ctx;
+    area->x1 &= ~1;
+    area->y1 &= ~1;
+    area->x2 |= 1;
+    area->y2 |= 1;
+}
+
 #ifdef ESP_PLATFORM
 #include "bsp/esp-bsp.h"
 #include "esp_check.h"
@@ -23,16 +33,6 @@ esp_err_t board_display_set_brightness(uint8_t percent)
     // BSP 2.0.1 discards failed QSPI brightness writes. The CO5300 driver
     // reports the transfer result so the slider can roll back or retry.
     return esp_lcd_panel_co5300_set_brightness(display_panel, percent);
-}
-
-// CO5300 accepts even origins and even extents. LVGL passes inclusive bounds.
-static void round_panel_area(lv_area_t *area, void *ctx)
-{
-    (void)ctx;
-    area->x1 &= ~1;
-    area->y1 &= ~1;
-    area->x2 |= 1;
-    area->y2 |= 1;
 }
 
 lv_display_t *board_display_start(void)
@@ -73,7 +73,7 @@ lv_display_t *board_display_start(void)
 
 // Pixel values here are in the packed, wire-endian format supplied by the BSP.
 static uint16_t *shadow;
-enum { SCROLL_ROWS = 36, SCROLL_PIXELS = BSP_LCD_H_RES * SCROLL_ROWS };
+enum { DAMAGE_ROWS = 36, DAMAGE_PIXELS = BSP_LCD_H_RES * DAMAGE_ROWS };
 static uint16_t *transfer;
 static uint16_t *page_buffer;
 static uint8_t *resume_buffer;
@@ -84,14 +84,38 @@ static size_t transfer_capacity;
 static bool row_known[BSP_LCD_V_RES];
 static lv_timer_t *retry_timer;
 static lv_display_t *optimized_display;
-static bool frame_requested;
+// Requests expire at render start. Ordinary damage is the default, including
+// the first refresh after a fling, snap, cancelled swipe or deleted widget.
+typedef enum { DAMAGE, LOCAL_MOTION, MOVING_REGION, FULL_PAGE } presentation_t;
+static presentation_t requested;
+static lv_area_t requested_area;
+static lv_area_t region;
+static int region_rows = -1;
+static bool page_in_flight;
 static int gathered_rows = -1;
 
 void board_display_present_frame(lv_display_t *display)
 {
-    if (display != optimized_display) return;
-    frame_requested = true;
+    if (!display || display != optimized_display) return;
+    requested = FULL_PAGE;
     lv_obj_invalidate(lv_display_get_layer_top(display));
+}
+
+void board_display_present_region(lv_display_t *display, const lv_area_t *area)
+{
+    if (!display || display != optimized_display || requested == FULL_PAGE) return;
+    lv_area_t clipped = {
+        LV_MAX(0, area->x1), LV_MAX(0, area->y1),
+        LV_MIN(BSP_LCD_H_RES - 1, area->x2), LV_MIN(BSP_LCD_V_RES - 1, area->y2),
+    };
+    if (clipped.x1 > clipped.x2 || clipped.y1 > clipped.y2) return;
+    round_panel_area(&clipped, NULL);
+    // If independent widgets move together, batch the largest one. LVGL
+    // still draws all other damage, including unrelated live status changes.
+    size_t pixels = lv_area_get_size(&clipped);
+    if (requested != DAMAGE && pixels < lv_area_get_size(&requested_area)) return;
+    requested_area = clipped;
+    requested = pixels <= transfer_capacity ? LOCAL_MOTION : MOVING_REGION;
 }
 
 static void retry_later(void)
@@ -119,31 +143,37 @@ static esp_err_t send_window(esp_lcd_panel_handle_t panel, int x1, int y1,
 static void finish_frame(lv_event_t *event)
 {
     (void)event;
-    if (gathered_rows < 0) return;
-    gathered_rows = -1;
-    retry_later();
+    // A merged invalidation can bypass region gathering altogether. Only
+    // an interrupted sequence has withheld pixels that need a fresh redraw.
+    if (gathered_rows >= 0 || region_rows > 0) retry_later();
+    gathered_rows = region_rows = -1;
 }
 
 static void note_damage(lv_event_t *event)
 {
     const lv_area_t *area = lv_event_get_invalidated_area(event);
-    if (lv_area_get_width(area) > BSP_LCD_H_RES / 2 && lv_area_get_size(area) > SCROLL_PIXELS)
+    if (lv_area_get_width(area) > BSP_LCD_H_RES / 2 && lv_area_get_size(area) > DAMAGE_PIXELS)
         wide_damage = true;
 }
 
 static void choose_strip_size(lv_event_t *event)
 {
-    // Smaller strips overlap drawing with transfer and keep the difference
-    // rectangle tight on full-page scrolls. A narrow moving piece uses the
-    // larger buffer to present its entire footprint together.
     lv_display_t *display = lv_event_get_target(event);
-    if (gathered_rows >= 0) retry_later(); // The earlier requested redraw never completed.
-    gathered_rows = frame_requested ? 0 : -1;
-    frame_requested = false;
-    size_t pixels = wide_damage && gathered_rows < 0 ? LV_MIN(transfer_capacity, SCROLL_PIXELS) : transfer_capacity;
+    if (gathered_rows >= 0 || region_rows > 0) retry_later();
+    presentation_t mode = requested;
+    requested = DAMAGE;
+    gathered_rows = mode == FULL_PAGE ? 0 : -1;
+    region_rows = mode == MOVING_REGION && page_buffer ? 0 : -1;
+    region = requested_area;
+    // Small ordinary strips keep sparse difference rectangles tight. Local
+    // animation uses the full strip capacity to keep both silhouettes together.
+    size_t pixels = wide_damage && mode == DAMAGE ? LV_MIN(transfer_capacity, DAMAGE_PIXELS) : transfer_capacity;
     wide_damage = false;
     if (!draw_buffers[1]) return;
-    if (gathered_rows == 0 && page_buffer) {
+    // A region may still be transmitting from the spare page. In that case
+    // gather the first swipe into the shadow via strips, waiting at flush as
+    // usual. Never hand an in-flight source to LVGL as a draw target.
+    if (mode == FULL_PAGE && page_buffer && !page_in_flight && !dma_unconfirmed) {
         // LVGL switched away from the last submitted source. Save that free
         // strip to resume ordinary partial updates after the swipe.
         uint8_t *active = lv_display_get_buf_active(display)->data;
@@ -176,6 +206,27 @@ static bool strip_row_matches(const uint16_t *pixels, int width, int x, int y, i
                   width * sizeof(*pixels)) == 0;
 }
 
+// Both ordinary crops and complete moving regions must leave the same shadow
+// for the next stationary update. Partial rows cannot establish unknown margins.
+static esp_err_t send_packed(esp_lcd_panel_handle_t panel, int x, int y, int width, int height,
+                             const uint16_t *packed)
+{
+    esp_err_t err = send_window(panel, x, y, x + width, y + height, packed);
+    if (err != ESP_OK) {
+        memset(row_known + y, 0, height * sizeof(*row_known));
+        return err;
+    }
+    uint16_t *dst = shadow + y * BSP_LCD_H_RES + x;
+    if (width == BSP_LCD_H_RES) {
+        memcpy(dst, packed, height * width * sizeof(*packed));
+        memset(row_known + y, true, height * sizeof(*row_known));
+    } else {
+        for (int row = 0; row < height; ++row)
+            memcpy(dst + row * BSP_LCD_H_RES, packed + row * width, width * sizeof(*packed));
+    }
+    return ESP_OK;
+}
+
 static esp_err_t draw_changed(lv_display_t *display, esp_lcd_panel_handle_t panel,
                               int x1, int y1, int x2, int y2, const void *color_map, void *ctx)
 {
@@ -188,6 +239,7 @@ static esp_err_t draw_changed(lv_display_t *display, esp_lcd_panel_handle_t pane
         }
         dma_unconfirmed = false;
     }
+    page_in_flight = false; // LVGL waited for the preceding transfer before this callback.
     if (!draw_buffers[1]) {
         uint8_t *active = lv_display_get_buf_active(display)->data;
         if (active != draw_buffers[0]) draw_buffers[1] = active;
@@ -244,6 +296,26 @@ static esp_err_t draw_changed(lv_display_t *display, esp_lcd_panel_handle_t pane
         return send_window(panel, x1, y1, x2, y2, color_map);
     }
 
+    // The spare page is large enough for any packed viewport. Only collect
+    // its exact consecutive strips. A larger merged redraw or separate damage
+    // elsewhere on the screen continues through ordinary difference cropping.
+    if (region_rows >= 0 && x1 == region.x1 && x2 == region.x2 + 1 &&
+        y1 == region.y1 + region_rows && y2 <= region.y2 + 1) {
+        memcpy(page_buffer + region_rows * width, color_map, height * width * sizeof(*page_buffer));
+        region_rows += height;
+        if (y2 != region.y2 + 1) return ESP_ERR_NOT_ALLOWED;
+        region_rows = -1;
+        page_in_flight = true;
+        return send_packed(panel, x1, region.y1, width, lv_area_get_height(&region), page_buffer);
+    }
+    // A trailing strip without its prefix also indicates an interrupted
+    // gather (the adapter may have dropped the first flush altogether).
+    if (region_rows > 0 || (region_rows == 0 && x1 == region.x1 && x2 == region.x2 + 1 &&
+                            y1 > region.y1 && y2 == region.y2 + 1)) {
+        region_rows = -1;
+        retry_later();
+    }
+
     const uint16_t *pixels = color_map;
     int top = 0, bottom = height, left = width, right = 0;
     while (top < bottom && strip_row_matches(pixels, width, x1, y1, top)) ++top;
@@ -290,21 +362,7 @@ static esp_err_t draw_changed(lv_display_t *display, esp_lcd_panel_handle_t pane
             memcpy(transfer + (y - top) * count, pixels + y * width + left, count * sizeof(*pixels));
         packed = transfer;
     }
-    esp_err_t err = send_window(panel, x1 + left, y1 + top, x1 + right, y1 + bottom, packed);
-    if (err != ESP_OK) {
-        memset(row_known + y1 + top, 0, (bottom - top) * sizeof(*row_known));
-        return err;
-    }
-    uint16_t *shadow_start = shadow + (y1 + top) * BSP_LCD_H_RES + x1 + left;
-    if (count == BSP_LCD_H_RES) {
-        memcpy(shadow_start, packed, (bottom - top) * count * sizeof(*packed));
-        memset(row_known + y1 + top, true, (bottom - top) * sizeof(*row_known));
-    } else {
-        for (int row = 0; row < bottom - top; ++row) {
-            memcpy(shadow_start + row * BSP_LCD_H_RES, packed + row * count, count * sizeof(*packed));
-        }
-    }
-    return ESP_OK;
+    return send_packed(panel, x1 + left, y1 + top, count, bottom - top, packed);
 }
 
 void board_display_optimize(lv_display_t *display)

@@ -401,6 +401,7 @@ static void wireless_off(void)
 
 static void draw(void)
 {
+    page_slide_invalidate_page(screen);
     transfer_t *t = device_transfers();
     generation = t ? t->generation : 0;
     lv_obj_clean(screen);

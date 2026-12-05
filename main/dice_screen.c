@@ -3,6 +3,7 @@
 #include "board_motion.h"
 #include "dice_motion.h"
 #include "dice_render.h"
+#include "page_slide.h"
 #include "play_gesture.h"
 #include "ui_theme.h"
 #include "src/misc/cache/instance/lv_image_cache.h"
@@ -141,21 +142,22 @@ static lv_area_t piece_bounds(const picker_item_t *item)
 
 static void pose_changed(picker_item_t *item, bool resting)
 {
+    // During a horizontal swipe a sensor update can move a piece entirely
+    // outside the exposed part of its cached tray. It may reappear on reversal.
+    page_slide_invalidate_page(lv_obj_get_screen(item->card));
     if (resting && !item->at_rest) paint_preview(item);
     item->at_rest = resting;
     lv_area_t page;
     lv_obj_get_coords(item->card, &page);
     int32_t cx = page.x1 + lv_area_get_width(&page) / 2;
     int32_t cy = page.y1 + lv_area_get_height(&page) / 2;
-    // Damage both silhouettes so a piece returning from a wall erases its old
-    // artwork. An edge-on coin needs only a fraction of its enclosing square.
+    // Keep the footprint tight even for a coin seen edge-on.
     lv_area_t previous = item->last_bounds;
     lv_area_move(&previous, cx, cy);
-    lv_obj_invalidate_area(item->card, &previous);
     item->last_bounds = piece_bounds(item);
     lv_area_t bounds = item->last_bounds;
     lv_area_move(&bounds, cx, cy);
-    lv_obj_invalidate_area(item->card, &bounds);
+    board_display_present_motion(item->card, &previous, &bounds);
 }
 
 static void advance_toss(void *target, int32_t elapsed_ms)
@@ -420,6 +422,7 @@ lv_obj_t *dice_screen_create(dice_random_fn source)
     covered = loaded = false;
     motion_enabled = true;
     lv_obj_t *screen = mtg_screen_create();
+    page_slide_prefer_full_frame(screen);
     play_gesture_enable(screen);
     lv_obj_update_layout(screen);
     int32_t width = lv_obj_get_content_width(screen);

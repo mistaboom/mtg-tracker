@@ -3,6 +3,7 @@
 #include "device_settings.h"
 #include "keyboard_ui.h"
 #include "number_picker.h"
+#include "page_slide.h"
 #include "play_gesture.h"
 #include "play_markers.h"
 #include "section_stack.h"
@@ -354,6 +355,7 @@ static void play(void)
 // leave the current gesture and diagnostic page alone.
 void tracker_ui_refresh(void)
 {
+    page_slide_invalidate_page(screen);
     view_kind = PLAY_VIEW;
     bool creature_sections = tracker_has_creature_sections(&state->active);
     const section_item_t sections[SECTION_COUNT] = {

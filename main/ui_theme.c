@@ -1,4 +1,5 @@
 #include "ui_theme.h"
+#include "board_display.h"
 #include <string.h>
 #include <math.h>
 #include <stdlib.h>
@@ -38,6 +39,7 @@ static lv_style_t shared_styles[STYLE_COUNT];
 static mtg_theme_id_t current_theme = MTG_THEME_INVALID;
 static mtg_palette_t active_palette, preview_palette;
 static bool building_preview;
+static lv_opa_t section_fade;
 static uint8_t current_font = MTG_FONT_DEFAULT;
 
 void mtg_font_select(uint8_t id)
@@ -52,6 +54,10 @@ uint8_t mtg_font_current(void)
 
 static lv_color_t style_color(const mtg_palette_t *palette, color_style_t style)
 {
+    if (style == FILL_FOCUS && section_fade) {
+        if (section_fade == LV_OPA_COVER) return palette->background;
+        return lv_color_mix(palette->background, palette->focused, section_fade);
+    }
     return *(const lv_color_t *)((const char *)palette + sources[style].offset);
 }
 
@@ -243,6 +249,16 @@ static void check_opaque_rect(lv_event_t *event)
 void mtg_mark_opaque_rect(lv_obj_t *obj)
 {
     lv_obj_add_event_cb(obj, check_opaque_rect, LV_EVENT_COVER_CHECK, NULL);
+}
+
+void mtg_fade_section(int32_t distance, int32_t width)
+{
+    // Fade only within a quarter screen of Tracker's resting position.
+    // The navigator invalidates the moving pages, including the final reset.
+    lv_opa_t fade = LV_MIN(LV_OPA_COVER, 4 * LV_OPA_COVER * distance / width);
+    if (fade == section_fade) return;
+    section_fade = fade;
+    lv_style_set_bg_color(&shared_styles[FILL_FOCUS], style_color(&active_palette, FILL_FOCUS));
 }
 
 void mtg_style_section(lv_obj_t *panel, bool expanded, bool divider)
@@ -993,6 +1009,29 @@ void mtg_action_keep_amount_visible(lv_obj_t *button, const char *name, const ch
     lv_obj_align(value, LV_ALIGN_CENTER, 0, font->line_height / 2);
 }
 
+static void scroll_list(lv_event_t *event)
+{
+    lv_obj_t *list = lv_event_get_current_target(event);
+    if (lv_event_get_target(event) != list) return;
+
+    // Even without elasticity, one large upward sample can cross the bottom
+    // in LVGL 9.6. Discard excess travel now so a reversal moves immediately.
+    int32_t y = lv_obj_get_scroll_y(list);
+    int32_t end = y + lv_obj_get_scroll_bottom(list);
+    int32_t bounded = LV_CLAMP(0, y, LV_MAX(0, end));
+    if (bounded != y) {
+        lv_obj_scroll_to_y(list, bounded, LV_ANIM_OFF);
+        return; // The corrected position emits its own scroll event.
+    }
+
+    // LVGL invalidates the viewport after each displacement, including coast.
+    lv_area_t area;
+    lv_obj_get_coords(list, &area);
+    lv_display_t *display = lv_obj_get_display(list);
+    if (lv_display_is_invalidation_enabled(display) && lv_obj_area_is_visible(list, &area))
+        board_display_present_region(display, &area);
+}
+
 lv_obj_t *mtg_action_list(lv_obj_t *parent, int x, int y, int width, int height)
 {
     lv_obj_t *list = lv_obj_create(parent);
@@ -1000,8 +1039,10 @@ lv_obj_t *mtg_action_list(lv_obj_t *parent, int x, int y, int width, int height)
     lv_obj_set_pos(list, x, y);
     lv_obj_set_size(list, width, height);
     lv_obj_set_scroll_dir(list, LV_DIR_VER);
+    lv_obj_set_scroll_elastic(list, false);
     lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_AUTO);
     mtg_style_scrollbar(list);
+    lv_obj_add_event_cb(list, scroll_list, LV_EVENT_SCROLL, NULL);
     return list;
 }
 

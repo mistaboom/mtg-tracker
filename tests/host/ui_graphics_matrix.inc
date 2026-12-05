@@ -46,10 +46,32 @@ static void compare_damage(void)
     memcpy(framebuffer, partial, sizeof(partial));
 }
 
+static void check_scroll_strip(lv_event_t *event)
+{
+    // The display can gather a moving viewport only if the real LVGL flushes
+    // cover it in consecutive strips of the requested width.
+    const lv_area_t *strip = lv_event_get_param(event);
+    int32_t *next_y = lv_event_get_user_data(event);
+    assert(strip->x1 == last_region.x1 && strip->x2 == last_region.x2);
+    assert(strip->y1 == *next_y && strip->y2 <= last_region.y2);
+    *next_y = strip->y2 + 1;
+}
+
 static void audit_settings_controls(void)
 {
     test_theme_families();
     press_side(1150);
+    lv_obj_t *list = lv_obj_get_parent(button("Brightness"));
+    lv_refr_now(display);
+    unsigned before = region_requests;
+    lv_obj_scroll_to_y(list, MTG_ROW_STEP / 2, LV_ANIM_OFF);
+    assert_list_presented(list, before);
+    int32_t next_y = last_region.y1;
+    lv_display_add_event_cb(display, check_scroll_strip, LV_EVENT_FLUSH_START, &next_y);
+    lv_refr_now(display);
+    lv_display_remove_event_cb_with_user_data(display, check_scroll_strip, &next_y);
+    assert(next_y == last_region.y2 + 1);
+    lv_obj_scroll_to_y(list, 0, LV_ANIM_OFF);
     press("Brightness");
     for (int x = 60; x <= 420; x += 15) tap(x, 248);
     settings_matrix_slider(device_settings_get().brightness);

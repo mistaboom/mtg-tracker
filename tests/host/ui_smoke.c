@@ -265,6 +265,22 @@ void board_display_present_frame(lv_display_t *disp)
     assert(disp == display);
     ++frame_requests;
 }
+static unsigned region_requests;
+static lv_area_t last_region;
+void board_display_present_region(lv_display_t *disp, const lv_area_t *area)
+{
+    assert(disp == display);
+    last_region = *area;
+    ++region_requests;
+}
+static void assert_list_presented(lv_obj_t *list, unsigned before)
+{
+    lv_area_t viewport;
+    lv_obj_get_coords(list, &viewport);
+    assert(region_requests > before);
+    assert(last_region.x1 == viewport.x1 && last_region.x2 == viewport.x2);
+    assert(last_region.y1 == viewport.y1 && last_region.y2 == viewport.y2);
+}
 lv_display_t *board_display_start(void)
 {
     display = lv_display_create(480, 480);
@@ -1249,16 +1265,25 @@ static void assert_solid_section_fills(unsigned focused)
         lv_area_t area;
         lv_obj_get_coords(panel(i), &area);
         uint16_t expected = i == focused ? active : compact;
-        // Inspect the clear margin from just below the divider to the last row.
-        for (int y = area.y1 + 2; y <= area.y2; ++y)
+        // Both outer margins stay solid, including the formerly faded edges.
+        for (int y = area.y1 + MTG_LINE_WIDTH; y <= area.y2; ++y) {
+            const uint16_t *row = framebuffer + y * MTG_SCREEN_SIZE;
+            assert(row[area.x1] == expected && row[area.x2] == expected);
             for (int x = MTG_SPACE_MD; x < MTG_SPACE_MD + MTG_SPACE_XS; ++x)
-                assert(framebuffer[y * MTG_SCREEN_SIZE + area.x1 + x] == expected);
+                assert(row[area.x1 + x] == expected);
+        }
     }
 }
 
 static void test_section_activation(void)
 {
     assert_fresh();
+    assert_solid_section_fills(QUANTITY);
+    // A live theme change must cover the entire panel.
+    mtg_theme_id_t saved = mtg_theme_current();
+    mtg_theme_select(MTG_THEME_BLACKOUT_LOTUS);
+    assert_solid_section_fills(QUANTITY);
+    mtg_theme_select(saved);
     assert_solid_section_fills(QUANTITY);
     lv_point_t title = center(label_on(panel(STATS), "Power / Toughness"));
     traced_tap(title, 16, 1, 40);
@@ -1670,42 +1695,105 @@ static void assert_sliding_artwork(lv_obj_t *page, const uint16_t *settled)
             assert(framebuffer[y * MTG_SCREEN_SIZE + x] == settled[y * MTG_SCREEN_SIZE + x - area.x1]);
 }
 
+// Render each distinct solid backing at rest. Comparing these independent
+// references keeps every glyph, divider and antialiased button edge under test.
+enum { TRACKER_FADE_END = MTG_SCREEN_SIZE / 4 };
+
 typedef struct {
-    const uint16_t *tracker;
-    const uint16_t *dice;
+    uint16_t *pixels[TRACKER_FADE_END + 1];
+} fade_reference_t;
+
+static lv_color_t expected_tracker_fill(int x)
+{
+    mtg_palette_t p = mtg_palette();
+    if (x <= 0) return p.focused;
+    if (x >= TRACKER_FADE_END) return p.background;
+    return lv_color_mix(p.background, p.focused, 255 * x / TRACKER_FADE_END);
+}
+
+static void capture_tracker_fade(fade_reference_t *fade)
+{
+    lv_obj_t *expanded = panel(QUANTITY);
+    mtg_palette_t p = mtg_palette();
+    uint16_t previous = 0;
+    for (int x = 0; x <= TRACKER_FADE_END; ++x) {
+        lv_color_t color = expected_tracker_fill(x);
+        uint16_t pixel = lv_color_to_u16(color);
+        if (x && pixel == previous) {
+            fade->pixels[x] = fade->pixels[x - 1];
+            continue;
+        }
+        previous = pixel;
+        lv_obj_set_style_bg_color(expanded, color, 0);
+        lv_refr_now(display);
+        assert(framebuffer[0] == pixel);
+        fade->pixels[x] = malloc(sizeof(framebuffer));
+        assert(fade->pixels[x]);
+        memcpy(fade->pixels[x], framebuffer, sizeof(framebuffer));
+    }
+    assert(fade->pixels[0][0] == lv_color_to_u16(p.focused));
+    assert(fade->pixels[TRACKER_FADE_END][0] == lv_color_to_u16(p.background));
+    lv_obj_remove_local_style_prop(expanded, LV_STYLE_BG_COLOR, 0);
+    lv_refr_now(display);
+    assert(!memcmp(framebuffer, fade->pixels[0], sizeof(framebuffer)));
+}
+
+static void free_tracker_fade(fade_reference_t *fade)
+{
+    for (int x = TRACKER_FADE_END; x >= 0; --x)
+        if (!x || fade->pixels[x] != fade->pixels[x - 1]) free(fade->pixels[x]);
+}
+
+typedef struct {
+    lv_obj_t *left, *right;
+    const uint16_t *left_pixels, *right_pixels;
+    const fade_reference_t *fade;
     unsigned frames;
 } pager_reference_t;
+
+static void assert_pager_frame(const pager_reference_t *reference)
+{
+    int left_x = lv_obj_get_x(reference->left), right_x = lv_obj_get_x(reference->right);
+    if (reference->fade) {
+        // Check the exact interpolation even when adjacent steps quantize
+        // to the same panel color. An inactive Tracker is reset at landing.
+        lv_obj_t *expanded = lv_obj_get_child(play_screen, QUANTITY);
+        assert(lv_color_eq(lv_obj_get_style_bg_color(expanded, 0), expected_tracker_fill(right_x)));
+    }
+    if (left_x == 0 && right_x == 0) {
+        const uint16_t *page = lv_screen_active() == reference->left ? reference->left_pixels : reference->right_pixels;
+        assert(!memcmp(framebuffer, page, sizeof(framebuffer)));
+        return;
+    }
+    assert(left_x <= 0 && right_x >= 0 && left_x + MTG_SCREEN_SIZE == right_x);
+    const uint16_t *right = reference->right_pixels;
+    if (reference->fade) right = reference->fade->pixels[LV_MIN(right_x, TRACKER_FADE_END)];
+    for (int row = 0; row < MTG_SCREEN_SIZE; ++row) {
+        int start = row * MTG_SCREEN_SIZE;
+        assert(!memcmp(framebuffer + start, reference->left_pixels + start - left_x,
+                       right_x * sizeof(*framebuffer)));
+        assert(!memcmp(framebuffer + start + right_x, right + start,
+                       (MTG_SCREEN_SIZE - right_x) * sizeof(*framebuffer)));
+    }
+}
 
 static void compare_pager_frame(lv_event_t *event)
 {
     pager_reference_t *reference = lv_event_get_user_data(event);
-    int tracker_x = lv_obj_get_x(play_screen), dice_x = lv_obj_get_x(dice_screen);
-    if (tracker_x == 0 && dice_x == 0) {
-        const uint16_t *page = lv_screen_active() == play_screen ? reference->tracker : reference->dice;
-        assert(!memcmp(framebuffer, page, sizeof(framebuffer)));
-    } else {
-        assert(tracker_x <= 0 && dice_x >= 0 && tracker_x + MTG_SCREEN_SIZE == dice_x);
-        for (int row = 0; row < MTG_SCREEN_SIZE; ++row) {
-            int start = row * MTG_SCREEN_SIZE;
-            assert(!memcmp(framebuffer + start, reference->tracker + start - tracker_x,
-                           dice_x * sizeof(*framebuffer)));
-            assert(!memcmp(framebuffer + start + dice_x, reference->dice + start,
-                           (MTG_SCREEN_SIZE - dice_x) * sizeof(*framebuffer)));
-        }
-    }
+    assert_pager_frame(reference);
     ++reference->frames;
 }
 
-static void check_partial_pager_frames(const uint16_t *tracker_view, const uint16_t *dice_view)
+static void check_partial_pager_frames(pager_reference_t reference, unsigned rows, unsigned swipes)
 {
     static uint16_t strip[MTG_SCREEN_SIZE * 128];
-    pager_reference_t reference = {.tracker = tracker_view, .dice = dice_view};
-    lv_display_set_buffers(display, strip, NULL, sizeof(strip), LV_DISPLAY_RENDER_MODE_PARTIAL);
+    assert(rows <= 128);
+    lv_display_set_buffers(display, strip, NULL, rows * MTG_SCREEN_SIZE * sizeof(*strip), LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_add_event_cb(display, compare_pager_frame, LV_EVENT_RENDER_READY, &reference);
-    for (unsigned swipe_number = 0; swipe_number < 40; ++swipe_number) {
-        bool from_tracker = lv_screen_active() == play_screen;
-        int direction = from_tracker ? -1 : 1;
-        int start = from_tracker ? 415 : 65;
+    for (unsigned swipe_number = 0; swipe_number < swipes; ++swipe_number) {
+        bool from_left = lv_screen_active() == reference.left;
+        int direction = from_left ? -1 : 1;
+        int start = from_left ? 415 : 65;
         int distance = 0;
         finger_down(start, 254);
         for (unsigned move = 0; move < 9; ++move) {
@@ -1724,11 +1812,11 @@ static void check_partial_pager_frames(const uint16_t *tracker_view, const uint1
         step(180);
         finger_up();
         step(220);
-        assert(lv_obj_get_x(play_screen) == 0 && lv_obj_get_x(dice_screen) == 0);
-        bool landed_on_tracker = reverse ? from_tracker : !from_tracker;
-        assert(lv_screen_active() == (landed_on_tracker ? play_screen : dice_screen));
+        assert(lv_obj_get_x(reference.left) == 0 && lv_obj_get_x(reference.right) == 0);
+        bool landed_on_left = reverse ? from_left : !from_left;
+        assert(lv_screen_active() == (landed_on_left ? reference.left : reference.right));
     }
-    assert(reference.frames > 400);
+    assert(reference.frames > 10 * swipes);
     printf("pager: %u complete dragged and settling frames matched both translated pages pixel-for-pixel\n",
            reference.frames);
     lv_display_remove_event_cb_with_user_data(display, compare_pager_frame, &reference);
@@ -1758,22 +1846,45 @@ static void test_page_preview_cache(void)
 {
     lv_draw_buf_handlers_t *handlers = lv_draw_buf_get_handlers();
     original_draw_alloc = handlers->buf_malloc_cb;
-    handlers->buf_malloc_cb = deny_page_preview;
     lv_obj_t *bottom = lv_display_get_layer_bottom(display);
-    unsigned draws = 0;
+    unsigned draws = 0, source_draws = 0;
+    lv_obj_add_event_cb(play_screen, count_page_draw, LV_EVENT_DRAW_MAIN, &source_draws);
     lv_obj_add_event_cb(dice_screen, count_page_draw, LV_EVENT_DRAW_MAIN, &draws);
-    // Failed allocation, restored memory, then a list starting an animation
-    // after capture. Each time, return directly to the original tracker.
-    for (unsigned attempt = 0; attempt < 3; ++attempt) {
-        if (attempt == 1) handlers->buf_malloc_cb = original_draw_alloc;
+    // Exercise both images, neither image and just the retained incoming
+    // image. Return directly to the original tracker after each drag.
+    for (unsigned attempt = 0; attempt < 4; ++attempt) {
+        handlers->buf_malloc_cb = attempt == 0 || attempt == 3 ? deny_page_preview : original_draw_alloc;
+        // Partial rendering probes INVALIDATE_AREA when sizing every strip.
+        // Those probes must not discard the outgoing image on the device.
+        static uint16_t strip[MTG_SCREEN_SIZE * 36];
+        if (attempt == 2)
+            lv_display_set_buffers(display, strip, NULL, sizeof(strip), LV_DISPLAY_RENDER_MODE_PARTIAL);
         draws = 0;
         finger_down(390, 240);
+        source_draws = 0;
         finger_move(315, 240);
         assert(lv_obj_get_x(play_screen) < 0 && lv_obj_is_hidden(bottom));
         finger_move(290, 240);
         finger_move(265, 240);
-        if (attempt == 0) assert(failed_page_previews && draws > 1);
-        else assert(draws == 1);
+        if (attempt == 0) assert(failed_page_previews >= 2 && draws > 1 && source_draws > 1);
+        else if (attempt == 3) assert(draws == 1 && source_draws > 1);
+        else assert(draws == 1 && source_draws == 1);
+
+        if (attempt == 1) {
+            // Changing active artwork while the finger is stationary must
+            // immediately repaint it, without discarding the unchanged Dice.
+            lv_obj_t *patch = lv_obj_create(play_screen);
+            lv_obj_remove_style_all(patch);
+            lv_obj_set_pos(patch, 250, 100);
+            lv_obj_set_size(patch, 16, 16);
+            lv_obj_set_style_bg_color(patch, lv_color_hex(0xff00ff), 0);
+            lv_obj_set_style_bg_opa(patch, LV_OPA_COVER, 0);
+            step(80);
+            int x = 258 + lv_obj_get_x(play_screen);
+            assert(framebuffer[108 * MTG_SCREEN_SIZE + x] == lv_color_to_u16(lv_color_hex(0xff00ff)));
+            assert(source_draws > 1 && draws == 1);
+            lv_obj_delete(patch);
+        }
 
         if (attempt == 2) {
             lv_obj_t *picker = lv_obj_get_child(dice_screen, 0);
@@ -1788,7 +1899,11 @@ static void test_page_preview_cache(void)
         page_slide_finish();
         finger_up();
         assert(!lv_obj_is_hidden(bottom) && lv_screen_active() == play_screen);
+        assert(lv_obj_get_style_opa_layered(play_screen, 0) == LV_OPA_COVER);
     }
+    handlers->buf_malloc_cb = original_draw_alloc;
+    lv_display_set_buffers(display, compare_swapped ? wire_frame : framebuffer, NULL, sizeof(framebuffer),
+                           LV_DISPLAY_RENDER_MODE_FULL);
     lv_display_t *disp = lv_obj_get_display(play_screen);
     lv_obj_t *underlay = lv_obj_create(lv_display_get_layer_bottom(disp));
     finger_down(390, 240);
@@ -1805,6 +1920,7 @@ static void test_page_preview_cache(void)
     assert(lv_obj_is_hidden(bottom));
     lv_obj_set_hidden(bottom, false);
     lv_obj_remove_event_cb_with_user_data(dice_screen, count_page_draw, &draws);
+    lv_obj_remove_event_cb_with_user_data(play_screen, count_page_draw, &source_draws);
     reboot();
 }
 
@@ -1821,6 +1937,9 @@ static void test_horizontal_pager(void)
     swipe(140, 240, 350, 240);
     assert_fresh();
 
+    // Both directions of a plain slide use cropped strip updates. Switching
+    // neighbors mid-drag must restore continuous frames for the textured tray.
+    unsigned full_frames = frame_requests;
     swipe_to_transfers();
     static uint16_t transfers_view[MTG_SCREEN_SIZE * MTG_SCREEN_SIZE];
     memcpy(transfers_view, framebuffer, sizeof(transfers_view));
@@ -1838,14 +1957,61 @@ static void test_horizontal_pager(void)
     swipe(350, 240, 95, 240);
     assert_fresh();
 
+    assert(frame_requests == full_frames);
+    fade_reference_t fade;
+    capture_tracker_fade(&fade);
+    pager_reference_t transfers = {transfer_screen, play_screen, transfers_view, tracker_view, &fade, 0};
+    pager_reference_t dice = {play_screen, dice_screen, tracker_view, dice_view, NULL, 0};
+
+    // Cross the quarter-width boundary in both directions, one pixel at a time.
+    // Cross both boundaries twice between timer ticks, without letting a
+    // previous preview settle or a stale fill survive in the Dice snapshot.
+    finger_down(140, 240);
+    const int offsets[] = {
+        60, TRACKER_FADE_END - 1, TRACKER_FADE_END, TRACKER_FADE_END + 1, 320,
+        TRACKER_FADE_END + 1, TRACKER_FADE_END, TRACKER_FADE_END - 1, 60, -100, 240, -100, 60
+    };
+    for (unsigned i = 0; i < sizeof(offsets) / sizeof(*offsets); ++i) {
+        finger = (lv_point_t){140 + offsets[i], 240};
+        lv_indev_read(touch);
+        lv_refr_now(display);
+        assert(lv_obj_get_x(play_screen) == offsets[i]);
+        assert_pager_frame(offsets[i] > 0 ? &transfers : &dice);
+    }
+    play_gesture_cancel();
+    finger_up();
+    assert(lv_screen_active() == play_screen && lv_obj_get_x(play_screen) == 0);
+    assert_pager_frame(&transfers);
+
+    // Start on Transfers too. The highlight returns only in the last quarter
+    // and disappears again if the finger backs out across that boundary.
+    swipe_to_transfers();
+    finger_down(430, 240);
+    const int remaining[] = {
+        320, TRACKER_FADE_END + 1, TRACKER_FADE_END, TRACKER_FADE_END - 1, 60,
+        TRACKER_FADE_END, TRACKER_FADE_END + 1, 60
+    };
+    for (unsigned i = 0; i < sizeof(remaining) / sizeof(*remaining); ++i) {
+        finger_move(430 - MTG_SCREEN_SIZE + remaining[i], 240);
+        assert(lv_obj_get_x(play_screen) == remaining[i]);
+        assert_pager_frame(&transfers);
+    }
+    step(180);
+    finger_up();
+    step(220);
+    assert(lv_screen_active() == play_screen && lv_obj_get_x(play_screen) == 0);
+    assert_pager_frame(&transfers);
+    full_frames = frame_requests;
+
     // Reverse across the middle page without lifting. Neither inactive
     // neighbor may leave its snapshot or page offset behind on the other side.
     finger_down(230, 240);
     finger_move(430, 240);
     assert(lv_obj_get_x(play_screen) == 200 && lv_obj_get_x(transfer_screen) == -280);
-    assert_sliding_artwork(transfer_screen, transfers_view);
-    assert_sliding_artwork(play_screen, tracker_view);
+    assert_pager_frame(&transfers);
+    assert(frame_requests == full_frames);
     finger_move(40, 240);
+    assert(frame_requests > full_frames);
     assert(lv_obj_get_x(play_screen) == -190 && lv_obj_get_x(dice_screen) == 290);
     assert(lv_obj_get_x(transfer_screen) == 0);
     assert_sliding_artwork(play_screen, tracker_view);
@@ -1918,7 +2084,11 @@ static void test_horizontal_pager(void)
     swipe_to_dice((lv_point_t){340, 240}, "Coin");
     swipe(140, 240, 350, 240);
     assert_fresh();
-    check_partial_pager_frames(tracker_view, dice_view);
+    check_partial_pager_frames(dice, 128, 40);
+    full_frames = frame_requests;
+    check_partial_pager_frames(transfers, 36, 8);
+    free_tracker_fade(&fade);
+    assert(frame_requests == full_frames);
 }
 
 static void test_dice_navigation(void)
@@ -1995,9 +2165,11 @@ static void test_dice_navigation(void)
     assert(section_expanded(ABILITIES) && button("Absorb 2"));
     lv_obj_t *list = lv_obj_get_parent(button("Absorb 2"));
     assert(lv_obj_get_scroll_y(list) == 0);
+    unsigned requests = region_requests;
     swipe(start.x, start.y, start.x, start.y - 80);
     step(300);
     assert(section_expanded(ABILITIES) && lv_obj_get_scroll_y(list) > 0);
+    assert_list_presented(list, requests);
 
     swipe_to_dice(center(section_edit(ABILITIES)), "d4");
     swipe(100, 240, 320, 240);

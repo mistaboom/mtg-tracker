@@ -82,7 +82,8 @@ static void alloc_test_slide_previews(void)
             alloc_compare_frame(frames[i], pass == 0);
         }
         assert(ui_alloc_declines_consumed());
-        assert(lv_obj_get_child_count_by_type(preview, &lv_canvas_class) == (unsigned)(pass == 0));
+        // A failed incoming allocation must still allow the outgoing capture.
+        assert(lv_obj_get_child_count_by_type(preview, &lv_canvas_class) == (pass ? 1u : 2u));
         if (pass) assert(draws >= 3);
         else assert(draws == 1);
         finger_up();

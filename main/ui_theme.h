@@ -93,13 +93,17 @@ lv_obj_t *mtg_edit_button_create(lv_obj_t *parent);
 // Skip painting behind a rectangle whose custom drawing or children cover every pixel.
 void mtg_mark_opaque_rect(lv_obj_t *obj);
 void mtg_style_section(lv_obj_t *panel, bool expanded, bool divider);
-// Vertically center short lists and allow longer ones to scroll in their bounds.
+// Slide effect for the expanded panel. A distance of zero restores its normal fill.
+void mtg_fade_section(int32_t distance, int32_t width);
+// Use these builders for new scrolling lists. Both stop at content limits,
+// follow reversals immediately, keep momentum and present the moving viewport together.
 lv_obj_t *mtg_action_list(lv_obj_t *parent, int x, int y, int width, int height);
-// Keep rows centered and put the scrollbar in the right margin. Bottom is exclusive.
+// Wraps mtg_action_list with standard margins and a scrollbar gutter. Bottom is exclusive.
 lv_obj_t *mtg_menu_list(lv_obj_t *parent, int top, int bottom);
 lv_obj_t *mtg_menu_action(lv_obj_t *list, const char *text, unsigned row, lv_event_cb_t cb, intptr_t value);
 // Blend clipped rows into the page at each edge with more content to scroll to.
 void mtg_fade_scroll_edges(lv_obj_t *list);
+// Vertically center short lists and allow longer ones to scroll in their bounds.
 bool mtg_action_list_fit(lv_obj_t *list, int content_height);
 lv_obj_t *mtg_progress_bar(lv_obj_t *parent, int y);
 void mtg_style_brightness_slider(lv_obj_t *slider);

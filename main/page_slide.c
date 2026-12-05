@@ -5,13 +5,21 @@
 
 enum { SETTLE_MS = 150, FLICK_SPEED = 550 };
 
+typedef struct {
+    lv_obj_t *canvas;
+    bool valid;
+} page_image_t;
+
 static struct {
     lv_obj_t *pages[3];
     int index, direction;
-    lv_obj_t *source, *destination, *preview, *canvas;
+    lv_obj_t *source, *destination, *preview;
+    page_image_t outgoing, incoming;
     bool (*prepare)(lv_obj_t *, lv_obj_t *);
+    page_slide_effect_for_t effect_for;
+    page_slide_effect_t source_effect, destination_effect;
     int32_t width, offset, previous_dx;
-    bool commit, cached, hid_bottom;
+    bool commit, hid_bottom, painting_source, translating, rendering, watch_damage;
 } slide;
 
 static bool opaque_page(lv_obj_t *page, int32_t width, int32_t height)
@@ -34,11 +42,40 @@ static bool page_is_moving(lv_obj_t *obj)
 
 static void free_canvas(lv_event_t *event)
 {
-    lv_draw_buf_t *buf = lv_event_get_user_data(event);
+    page_image_t *image = lv_event_get_user_data(event);
+    lv_draw_buf_t *buf = lv_canvas_get_draw_buf(image->canvas);
     lv_image_cache_drop(buf);
     lv_draw_buf_destroy(buf);
-    slide.canvas = NULL;
-    slide.cached = false;
+    *image = (page_image_t){0};
+}
+
+static bool capture(page_image_t *image, lv_obj_t *page)
+{
+    if (page_is_moving(page)) return false;
+    int32_t width = lv_obj_get_width(page), height = lv_obj_get_height(page);
+    lv_color_format_t format = lv_display_get_color_format(lv_obj_get_display(page));
+    if (!image->canvas) {
+        lv_draw_buf_t *buf = lv_draw_buf_create(width, height, format, LV_STRIDE_AUTO);
+        if (!buf) return false;
+        image->canvas = lv_canvas_create(slide.preview);
+        if (!image->canvas || !lv_obj_add_event_cb(image->canvas, free_canvas, LV_EVENT_DELETE, image)) {
+            if (image->canvas) lv_obj_delete(image->canvas);
+            image->canvas = NULL;
+            lv_draw_buf_destroy(buf);
+            return false;
+        }
+        lv_canvas_set_draw_buf(image->canvas, buf);
+        lv_obj_set_hidden(image->canvas, true);
+    }
+    lv_draw_buf_t *buf = lv_canvas_get_draw_buf(image->canvas);
+    if ((int32_t)buf->header.w != width || (int32_t)buf->header.h != height || buf->header.cf != format)
+        return false;
+    lv_image_cache_drop(buf);
+    lv_layer_t layer;
+    lv_canvas_init_layer(image->canvas, &layer);
+    lv_obj_redraw(&layer, page);
+    lv_canvas_finish_layer(image->canvas, &layer);
+    return true;
 }
 
 static void begin_preview(void)
@@ -47,76 +84,122 @@ static void begin_preview(void)
     lv_obj_t *bottom = lv_display_get_layer_bottom(display);
     int32_t width = lv_display_get_horizontal_resolution(display);
     int32_t height = lv_display_get_vertical_resolution(display);
+    lv_obj_update_layout(slide.source);
     lv_obj_update_layout(slide.destination);
+    bool source_opaque = opaque_page(slide.source, width, height);
     bool opaque = opaque_page(slide.destination, width, height);
     // LVGL fills the backdrop when neither individual page covers the display.
     // Leave an application-owned or previously hidden bottom layer alone.
-    slide.hid_bottom = opaque && opaque_page(slide.source, width, height) &&
+    slide.hid_bottom = opaque && source_opaque &&
                        !lv_obj_is_hidden(bottom) && lv_obj_get_child_count(bottom) == 0;
     if (slide.hid_bottom) lv_obj_set_hidden(bottom, true);
-    if (!opaque || page_is_moving(slide.destination)) return;
+    slide.source_effect = slide.effect_for ? slide.effect_for(slide.source, slide.destination) : NULL;
+    slide.destination_effect = slide.effect_for ? slide.effect_for(slide.destination, slide.source) : NULL;
+    slide.incoming.valid = !slide.destination_effect && opaque && capture(&slide.incoming, slide.destination);
 
-    lv_color_format_t format = lv_display_get_color_format(display);
-    if (!slide.canvas) {
-        lv_draw_buf_t *buf = lv_draw_buf_create(width, height, format, LV_STRIDE_AUTO);
-        if (!buf) return;
-        slide.canvas = lv_canvas_create(slide.preview);
-        if (!slide.canvas || !lv_obj_add_event_cb(slide.canvas, free_canvas, LV_EVENT_DELETE, buf)) {
-            if (slide.canvas) lv_obj_delete(slide.canvas);
-            slide.canvas = NULL;
-            lv_draw_buf_destroy(buf);
-            return;
-        }
-        lv_canvas_set_draw_buf(slide.canvas, buf);
-        lv_obj_set_hidden(slide.canvas, true);
+    // Suppress only LVGL's automatic paint of the active root. It remains
+    // visible to hit testing and invalidation. The preview can still draw it
+    // directly with lv_obj_redraw if its contents change during the gesture.
+    lv_style_value_t local;
+    if (!slide.source_effect && slide.watch_damage && source_opaque &&
+        lv_obj_get_style_opa_layered(slide.source, 0) == LV_OPA_COVER &&
+        lv_obj_get_local_style_prop(slide.source, LV_STYLE_OPA_LAYERED, &local, 0) == LV_STYLE_RES_NOT_FOUND &&
+        capture(&slide.outgoing, slide.source)) {
+        lv_obj_set_style_opa_layered(slide.source, LV_OPA_TRANSP, 0);
+        slide.painting_source = true;
+        slide.outgoing.valid = true;
     }
-    lv_draw_buf_t *buf = lv_canvas_get_draw_buf(slide.canvas);
-    if ((int32_t)buf->header.w != width || (int32_t)buf->header.h != height || buf->header.cf != format) return;
-    // Capture the stationary, inactive page again on every gesture, after any
-    // changes to values, theme or landed dice. The active page remains live.
-    lv_image_cache_drop(buf);
-    lv_layer_t layer;
-    lv_canvas_init_layer(slide.canvas, &layer);
-    lv_obj_redraw(&layer, slide.destination);
-    lv_canvas_finish_layer(slide.canvas, &layer);
-    slide.cached = true;
+}
+
+void page_slide_invalidate_page(lv_obj_t *page)
+{
+    if (!slide.destination) return;
+    if (page == slide.source) slide.outgoing.valid = false;
+    if (page == slide.destination) {
+        slide.incoming.valid = false;
+        lv_area_t area;
+        lv_obj_get_coords(page, &area);
+        lv_obj_invalidate_area(slide.preview, &area);
+    }
 }
 
 void page_slide_invalidate_snapshot(void)
 {
-    slide.cached = false;
+    slide.outgoing.valid = slide.incoming.valid = false;
     if (slide.preview && slide.destination) lv_obj_invalidate(slide.preview);
+}
+
+static void draw_page(lv_layer_t *layer, lv_obj_t *page, page_image_t *snapshot)
+{
+    if (snapshot->valid && lv_anim_count_running() && page_is_moving(page)) snapshot->valid = false;
+    if (!snapshot->valid) {
+        lv_obj_redraw(layer, page);
+        return;
+    }
+    lv_area_t area;
+    lv_obj_get_coords(page, &area);
+    lv_draw_image_dsc_t image;
+    lv_draw_image_dsc_init(&image);
+    image.src = lv_canvas_get_draw_buf(snapshot->canvas);
+    lv_draw_image(layer, &image, &area);
 }
 
 static void draw_preview(lv_event_t *event)
 {
     if (!slide.destination) return;
     lv_layer_t *layer = lv_event_get_layer(event);
-    // An inactive list can start a delayed scroll after the first movement.
-    if (slide.cached && lv_anim_count_running() && page_is_moving(slide.destination)) slide.cached = false;
-    if (!slide.cached) {
-        lv_obj_redraw(layer, slide.destination);
-        return;
-    }
-    lv_area_t area;
-    lv_obj_get_coords(slide.destination, &area);
-    lv_draw_image_dsc_t image;
-    lv_draw_image_dsc_init(&image);
-    image.src = lv_canvas_get_draw_buf(slide.canvas);
-    lv_draw_image(layer, &image, &area);
+    if (slide.painting_source) draw_page(layer, slide.source, &slide.outgoing);
+    draw_page(layer, slide.destination, &slide.incoming);
 }
 
 // LVGL does not invalidate an inactive screen when a marquee or list moves.
 // While the finger holds a neighbor in view, schedule its exposed portion for
 // the next refresh. The last scheduled frame also paints the settled position.
-static void refresh_neighbor(lv_event_t *event)
+static void refresh_neighbor(void)
 {
-    (void)event;
     if (!slide.destination || !lv_anim_count_running() || !page_is_moving(slide.destination)) return;
-    slide.cached = false;
-    lv_area_t area;
-    lv_obj_get_coords(slide.destination, &area);
-    lv_obj_invalidate_area(slide.preview, &area);
+    page_slide_invalidate_page(slide.destination);
+}
+
+// LVGL also sends INVALIDATE_AREA while probing strip alignment during a
+// render. Only actual damage outside our translation changes the source.
+// Full mode skips INVALIDATE_AREA and sends REFR_REQUEST directly.
+static void watch_preview(lv_event_t *event)
+{
+    switch (lv_event_get_code(event)) {
+    case LV_EVENT_RENDER_START: slide.rendering = true; break;
+    case LV_EVENT_RENDER_READY: slide.rendering = false; break;
+    case LV_EVENT_REFR_READY: refresh_neighbor(); break;
+    case LV_EVENT_INVALIDATE_AREA:
+        if (!slide.translating && !slide.rendering) slide.outgoing.valid = false;
+        break;
+    case LV_EVENT_REFR_REQUEST:
+        if (slide.outgoing.valid && !slide.translating &&
+            lv_display_get_render_mode(lv_event_get_target(event)) == LV_DISPLAY_RENDER_MODE_FULL)
+            slide.outgoing.valid = false;
+        break;
+    default: break;
+    }
+}
+
+// Reserve the first application flag on page roots for dense artwork. It
+// follows the page lifetime and works in either direction across a boundary.
+enum { FULL_FRAME_PAGE = 0 };
+
+void page_slide_prefer_full_frame(lv_obj_t *page)
+{
+    lv_obj_set_user_flag(page, FULL_FRAME_PAGE, true);
+}
+
+static void present_slide(void)
+{
+    // A single bounding box spans nearly the whole screen even on sparse
+    // slides. Let the ordinary strip renderer crop each band independently.
+    // A moving textured tray benefits from one continuous full-frame write.
+    if (lv_obj_get_user_flag(slide.source, FULL_FRAME_PAGE) ||
+        lv_obj_get_user_flag(slide.destination, FULL_FRAME_PAGE))
+        board_display_present_frame(lv_obj_get_display(slide.preview));
+    lv_obj_invalidate(slide.preview);
 }
 
 static void set_offset(void *target, int32_t offset)
@@ -125,13 +208,17 @@ static void set_offset(void *target, int32_t offset)
     if (offset == slide.offset) return;
     int32_t source_x = slide.direction * offset;
     int32_t other_x = source_x - slide.direction * slide.width;
+    slide.translating = true;
+    if (slide.source_effect) slide.source_effect(offset, slide.width);
+    if (slide.destination_effect) slide.destination_effect(slide.width - offset, slide.width);
     lv_obj_set_x(slide.source, source_x);
     lv_obj_set_x(slide.destination, other_x);
-    // LVGL lays out the active screen itself. The sibling is still an inactive root.
+    // Flush layout damage from the translation before watching for edits again.
+    lv_obj_update_layout(slide.source);
     lv_obj_update_layout(slide.destination);
     slide.offset = offset;
-    board_display_present_frame(lv_obj_get_display(slide.preview));
-    lv_obj_invalidate(slide.preview);
+    present_slide();
+    slide.translating = false;
 }
 
 lv_obj_t *page_slide_target(void)
@@ -144,16 +231,24 @@ lv_obj_t *page_slide_target(void)
 static void end_preview(void)
 {
     if (!slide.destination) return;
+    if (slide.source_effect) slide.source_effect(0, slide.width);
+    if (slide.destination_effect) slide.destination_effect(0, slide.width);
     lv_obj_set_x(slide.source, 0);
     lv_obj_set_x(slide.destination, 0);
     lv_obj_update_layout(slide.source);
     lv_obj_update_layout(slide.destination);
-    board_display_present_frame(lv_obj_get_display(slide.preview));
+    present_slide();
     if (slide.hid_bottom) {
         lv_obj_set_hidden(lv_display_get_layer_bottom(lv_obj_get_display(slide.preview)), false);
         slide.hid_bottom = false;
     }
-    slide.cached = false;
+    if (slide.painting_source) {
+        lv_obj_remove_local_style_prop(slide.source, LV_STYLE_OPA_LAYERED, 0);
+        slide.painting_source = false;
+        // Return the optional second page to the heap between swipes.
+        lv_obj_delete(slide.outgoing.canvas);
+    }
+    slide.incoming.valid = false;
     lv_obj_set_hidden(slide.preview, true);
     slide.destination = NULL;
     slide.offset = 0;
@@ -219,8 +314,8 @@ static void navigate(lv_obj_t *screen, play_navigation_phase_t phase, int32_t dx
         }
         slide.direction = direction;
         slide.destination = next;
-        begin_preview();
         lv_obj_set_hidden(slide.preview, false);
+        begin_preview();
     }
     int32_t offset = direction * x;
     if (slide.destination) set_offset(&slide, offset);
@@ -259,7 +354,7 @@ static void swallow_press(lv_event_t *event)
 }
 
 void page_slide_init(lv_obj_t *left, lv_obj_t *center, lv_obj_t *right,
-                     bool (*prepare)(lv_obj_t *, lv_obj_t *))
+                     bool (*prepare)(lv_obj_t *, lv_obj_t *), page_slide_effect_for_t effect_for)
 {
     slide.pages[0] = left;
     slide.pages[1] = center;
@@ -268,8 +363,9 @@ void page_slide_init(lv_obj_t *left, lv_obj_t *center, lv_obj_t *right,
     slide.destination = NULL;
     slide.offset = 0;
     slide.hid_bottom = false;
-    slide.cached = false;
+    slide.painting_source = false;
     slide.prepare = prepare;
+    slide.effect_for = effect_for;
     slide.preview = lv_obj_create(lv_layer_top());
     lv_obj_null_on_delete(&slide.preview);
     lv_obj_remove_style_all(slide.preview);
@@ -278,6 +374,7 @@ void page_slide_init(lv_obj_t *left, lv_obj_t *center, lv_obj_t *right,
     lv_obj_set_hidden(slide.preview, true);
     lv_obj_add_event_cb(slide.preview, draw_preview, LV_EVENT_DRAW_MAIN, NULL);
     lv_obj_add_event_cb(slide.preview, swallow_press, LV_EVENT_PRESSED, NULL);
-    lv_display_add_event_cb(lv_obj_get_display(slide.preview), refresh_neighbor, LV_EVENT_REFR_READY, NULL);
+    lv_display_t *display = lv_obj_get_display(slide.preview);
+    slide.watch_damage = lv_display_add_event_cb(display, watch_preview, LV_EVENT_ALL, NULL) != NULL;
     play_gesture_set_navigation(navigate);
 }

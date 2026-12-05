@@ -157,6 +157,97 @@ static void check_settings_viewport(bool more_above, bool more_below)
     check_settings_edge(&viewport, false, more_below);
 }
 
+static void check_list_clipping(void)
+{
+    // Only the intersection with the enclosing panel moves.
+    lv_obj_t *clip = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(clip);
+    lv_obj_set_pos(clip, 30, 25);
+    lv_obj_set_size(clip, 100, 100);
+    lv_obj_t *list = mtg_action_list(clip, 20, 30, 150, 150);
+    lv_obj_set_size(lv_obj_create(list), 50, 500);
+    lv_obj_update_layout(clip);
+    unsigned before = region_requests;
+    lv_obj_scroll_to_y(list, 10, LV_ANIM_OFF);
+    assert(region_requests == before + 1);
+    assert(last_region.x1 == 50 && last_region.x2 == 129);
+    assert(last_region.y1 == 55 && last_region.y2 == 124);
+
+    lv_obj_set_hidden(clip, true);
+    lv_obj_scroll_to_y(list, 20, LV_ANIM_OFF);
+    lv_obj_set_hidden(clip, false);
+    lv_obj_set_x(clip, 500);
+    lv_obj_update_layout(clip);
+    lv_obj_scroll_to_y(list, 30, LV_ANIM_OFF);
+    lv_obj_t *inactive = lv_obj_create(NULL);
+    lv_obj_set_parent(clip, inactive);
+    lv_obj_set_x(clip, 0);
+    lv_obj_update_layout(clip);
+    lv_obj_scroll_to_y(list, 40, LV_ANIM_OFF);
+    assert(lv_obj_get_scroll_y(list) == 40);
+    assert(region_requests == before + 1);
+    lv_obj_delete(inactive);
+}
+
+static void check_list_drag_limits(lv_obj_t *list)
+{
+    lv_obj_t *screen = lv_screen_active();
+    int end = lv_obj_get_scroll_bottom(list);
+    // Crossing the top of the viewport while still in range tracks every pixel.
+    finger_down(240, 130);
+    finger_move(240, 100);
+    finger_move(240, 70);
+    assert(lv_obj_get_scroll_y(list) == 60);
+    finger_move(240, 76);
+    assert(lv_obj_get_scroll_y(list) == 54);
+    step(150);
+    finger_up();
+    lv_obj_scroll_to_y(list, 0, LV_ANIM_OFF);
+
+    // Cross each content limit in one sample, keep pulling past it, then
+    // reverse slightly while still outside the viewport. No lift is needed.
+    finger_down(240, 300);
+    finger_move(240, 250);
+    finger_move(240, 60);
+    assert(lv_obj_get_scroll_y(list) == end);
+    finger_move(240, 30);
+    assert(lv_obj_get_scroll_y(list) == end);
+    unsigned before = region_requests;
+    finger_move(240, 36);
+    assert(lv_obj_get_scroll_y(list) == end - 6);
+    assert_list_presented(list, before);
+    finger_move(240, 410);
+    assert(lv_obj_get_scroll_y(list) == 0);
+    finger_move(240, 430);
+    assert(lv_obj_get_scroll_y(list) == 0);
+    finger_move(240, 424);
+    assert(lv_obj_get_scroll_y(list) == 6);
+    step(150);
+    finger_up();
+    assert(lv_screen_active() == screen && lv_obj_get_scroll_y(list) == 6);
+
+    // A quick release in range should still coast.
+    finger_down(240, 240);
+    finger_move(240, 210);
+    int released = lv_obj_get_scroll_y(list);
+    finger_up();
+    step(500);
+    assert(lv_obj_get_scroll_y(list) > released && lv_obj_get_scroll_y(list) <= end);
+    lv_obj_scroll_to_y(list, 0, LV_ANIM_OFF);
+}
+
+static void check_new_list_defaults(void)
+{
+    // A different viewport and content height, with no screen-specific handlers.
+    // Run the same pointer journey here and on the Settings menu below.
+    lv_obj_t *list = mtg_action_list(lv_layer_top(), 130, 120, 220, 210);
+    lv_obj_set_size(lv_obj_create(list), 180, 315);
+    lv_obj_update_layout(list);
+    assert(lv_obj_get_scroll_bottom(list) == 105);
+    check_list_drag_limits(list);
+    lv_obj_delete(list);
+}
+
 static void settings_matrix_scroll(void)
 {
     press_side(1150);
@@ -165,8 +256,12 @@ static void settings_matrix_scroll(void)
     assert(center(button("Theme")).y < center(button("Font")).y);
     assert(center(button("Font")).y < center(button("Groups")).y);
     check_settings_viewport(false, true);
+    lv_obj_t *list = lv_obj_get_parent(button("Brightness"));
+    check_list_drag_limits(list);
+    unsigned before = region_requests;
     swipe(240, 320, 240, 170);
     step(500);
+    assert_list_presented(list, before);
     check_settings_viewport(true, false);
     int bottom = center(button("Wi-Fi")).y;
     assert(bottom < pinned && center(button("Done")).y == pinned);
@@ -176,7 +271,7 @@ static void settings_matrix_scroll(void)
     step(150);
     assert_label_shown(settings_screen, "Firmware update 31%", true);
     lv_obj_t *progress = label_on(settings_screen, "Firmware update 31%");
-    lv_obj_t *list = lv_obj_get_parent(button("Wi-Fi"));
+    list = lv_obj_get_parent(button("Wi-Fi"));
     lv_area_t title_bounds, progress_bounds, list_bounds;
     lv_obj_get_coords(label_on(settings_screen, "Settings"), &title_bounds);
     lv_obj_get_coords(progress, &progress_bounds);
@@ -206,6 +301,18 @@ static void settings_matrix_scroll(void)
     step(500);
     check_settings_viewport(false, true);
     assert(center(button("Done")).y == pinned);
+
+    // Animated motion continues to request regions without a pressed finger.
+    // Once settled, ordinary invalidation must leave the display mode alone.
+    before = region_requests;
+    lv_obj_scroll_to_y(list, MTG_ROW_STEP, LV_ANIM_ON);
+    step(1000);
+    assert(region_requests > before + 1 && lv_obj_get_scroll_y(list) == MTG_ROW_STEP);
+    before = region_requests;
+    lv_obj_invalidate(list);
+    step(100);
+    assert(region_requests == before);
+    lv_obj_scroll_to_y(list, 0, LV_ANIM_OFF);
     press("Done");
 }
 
@@ -811,6 +918,8 @@ static void settings_matrix_origins(void)
 static void test_settings_matrix(void)
 {
     assert_fresh();
+    check_list_clipping();
+    check_new_list_defaults();
     settings_matrix_scroll();
     settings_matrix_fonts();
     settings_matrix_font_returns();
