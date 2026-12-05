@@ -546,27 +546,49 @@ static lv_obj_t *mtg_text_button(lv_obj_t *parent, const char *text, int32_t wid
     return button;
 }
 
-static lv_obj_t *section_icon(lv_obj_t *parent, const char *symbol, const lv_font_t *font)
+static void section_icon(lv_obj_t *circle, bool counter)
 {
-    lv_obj_t *button = mtg_button_create(parent, MTG_EDIT_SIZE, MTG_EDIT_SIZE, false);
-    lv_obj_set_style_radius(button, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_border_width(button, MTG_HAIRLINE_WIDTH, 0);
-    bind_color(button, BORDER_TITLE, 0);
-    lv_obj_set_style_border_opa(button, LV_OPA_50, 0);
-    lv_obj_t *icon = mtg_label_create(button, symbol, font);
+    lv_obj_set_style_radius(circle, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_border_width(circle, MTG_HAIRLINE_WIDTH, 0);
+    bind_color(circle, BORDER_TITLE, 0);
+    lv_obj_set_style_border_opa(circle, LV_OPA_50, 0);
+    lv_obj_t *icon = mtg_label_create(circle, counter ? MTG_SYMBOL_COUNTER : LV_SYMBOL_EDIT,
+                                      counter ? MTG_FONT_BODY : LV_FONT_DEFAULT);
     bind_color(icon, INK_TITLE, 0);
     lv_obj_center(icon);
-    return button;
 }
 
 lv_obj_t *mtg_edit_button_create(lv_obj_t *parent)
 {
-    return section_icon(parent, LV_SYMBOL_EDIT, LV_FONT_DEFAULT);
+    lv_obj_t *button = mtg_button_create(parent, MTG_EDIT_SIZE, MTG_EDIT_SIZE, false);
+    section_icon(button, false);
+    return button;
 }
 
-lv_obj_t *mtg_add_button_create(lv_obj_t *parent)
+lv_obj_t *mtg_edit_pill(lv_obj_t *parent, int x, int y, bool counter, mtg_label_box_t *value)
 {
-    return section_icon(parent, MTG_SYMBOL_COUNTER, MTG_FONT_BODY);
+    int size = MTG_EDIT_SIZE;
+    int icon_x = MTG_EDIT_PILL_WIDTH - size;
+    lv_obj_t *button = mtg_button_create(parent, MTG_EDIT_PILL_WIDTH, size, false);
+    lv_obj_set_pos(button, x, y);
+
+    // A transparent ring lets the whole pill share one pressed state and one tap target.
+    lv_obj_t *circle = lv_obj_create(button);
+    lv_obj_remove_style_all(circle);
+    lv_obj_set_clickable(circle, false);
+    lv_obj_set_scrollable(circle, false);
+    lv_obj_set_size(circle, size, size);
+    lv_obj_set_pos(circle, icon_x, 0);
+    section_icon(circle, counter);
+
+    int left = MTG_SPACE_SM;
+    int width = icon_x - left - MTG_SPACE_XS / 2;
+    int split = value ? size - MTG_FONT_BODY->line_height : size;
+    int top = value ? MTG_SPACE_XS / 2 : 0;
+    mtg_role_box(button, counter ? "Counters" : "Base", left, top, width, split - top, MTG_NOTE, false);
+    if (value)
+        *value = mtg_label_box(button, left, split, width, size - split, MTG_STAT_DETAIL, true);
+    return button;
 }
 
 // Horizontal and vertical clearance from a label's center to the display edges.

@@ -57,6 +57,7 @@ enum {
     MTG_SECTION_EDGE = MTG_SPACE_MD,
     MTG_SECTION_PADDING = MTG_SPACE_XS,
     MTG_EDIT_SIZE = MTG_MIN_TOUCH,
+    MTG_EDIT_PILL_WIDTH = 3 * MTG_EDIT_SIZE + MTG_SPACE_XS,
     MTG_EDIT_INSET = MTG_SPACE_SM,
     MTG_EDIT_GAP = MTG_SPACE_SM,
 
@@ -89,7 +90,6 @@ void mtg_theme_preview(mtg_theme_id_t id);
 mtg_theme_id_t mtg_theme_current(void);
 mtg_palette_t mtg_palette(void);
 lv_obj_t *mtg_edit_button_create(lv_obj_t *parent);
-lv_obj_t *mtg_add_button_create(lv_obj_t *parent);
 // Skip painting behind a rectangle whose custom drawing or children cover every pixel.
 void mtg_mark_opaque_rect(lv_obj_t *obj);
 void mtg_style_section(lv_obj_t *panel, bool expanded, bool divider);
@@ -139,6 +139,9 @@ typedef struct {
     int left, top, width, height;
     unsigned max_px;
 } mtg_label_box_t;
+
+// The entire pill handles input. The right-hand icon stays aligned with a collapsed pencil.
+lv_obj_t *mtg_edit_pill(lv_obj_t *parent, int x, int y, bool counter, mtg_label_box_t *value);
 
 void mtg_label_box_set_text(const mtg_label_box_t *box, const char *text);
 void mtg_label_box_refit(const mtg_label_box_t *box);

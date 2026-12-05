@@ -364,11 +364,16 @@ static void draw_abilities(const section_view_t *view)
 {
     const tracker_record_t *record = &state->active;
     int right = section_base_controls(view, add_ability, add_counter, NULL);
-    if (view->expanded && record->used) {
+    if (view->expanded) {
         int inset = mtg_action_inset(view->width);
-        marker_list = play_marker_list(view->panel, record, inset, view->top,
-                                       right - inset, view->bottom - view->top, choose_marker);
-        lv_obj_null_on_delete(&marker_list);
+        int width = right - inset, height = view->bottom - view->top;
+        if (record->used) {
+            marker_list = play_marker_list(view->panel, record, inset, view->top, width, height, choose_marker);
+            lv_obj_null_on_delete(&marker_list);
+        } else {
+            mtg_role_box(view->panel, "Abilities", inset, view->top, width, height, MTG_SECTION_TITLE, true);
+        }
+        play_gesture_on(view->panel, PLAY_INPUT_TAP, add_counter, (intptr_t)view->index);
     } else {
         // The label copies the text. Keep the full roster off the UI task stack.
         static char summary[PLAY_MARKER_SUMMARY_SIZE];
@@ -377,14 +382,14 @@ static void draw_abilities(const section_view_t *view)
                                        summary[0] ? MTG_SECTION_SUMMARY : MTG_SECTION_TITLE);
         mtg_label_box_set_text(&box, summary[0] ? summary : "Abilities");
     }
-    if (view->expanded) play_gesture_on(view->panel, PLAY_INPUT_TAP, add_counter, (intptr_t)view->index);
 }
 
 static void draw_stats(const section_view_t *view)
 {
     int right = section_base_controls(view, edit_base_stats, edit_stat_counters, stat_values);
     if (view->expanded) {
-        int left = MTG_SECTION_EDGE;
+        // Leave enough room for the largest single-digit pair beside the full pills.
+        int left = MTG_SECTION_EDGE / 2;
         stat_total = mtg_label_box(view->panel, left, view->top, right - left, view->bottom - view->top,
                                    MTG_SECTION_NUMBER, true);
         // Split vertical swipes at the displayed pair. The whole panel still accepts taps and holds.

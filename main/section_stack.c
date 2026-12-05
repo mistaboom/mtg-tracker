@@ -32,35 +32,14 @@ int section_base_controls(const section_view_t *view, lv_event_cb_t base, lv_eve
 {
     if (!view->expanded) return section_edit_button(view, base);
 
-    int width = MTG_EDIT_SIZE + 2 * MTG_SPACE_SM;
-    // Leave room for the bottom value at the rounded corner of the display.
-    int inset = values ? MTG_EDIT_SIZE / 2 : MTG_EDIT_INSET;
-    int x = view->width - inset - width;
-    int caption_y = MTG_EDIT_SIZE + MTG_SPACE_XS / 2;
-    int caption_h = mtg_font_face(mtg_font_current(), MTG_TEXT_SMALL)->line_height;
-    int value_y = caption_y + caption_h;
-    int value_h = values ? MTG_FONT_BODY->line_height : 0;
-    int height = value_y + value_h;
-    int gap = values ? MTG_SPACE_XS : MTG_SPACE_MD;
-    int y = view->top + (view->bottom - view->top - 2 * height - gap) / 2;
+    lv_obj_update_layout(view->panel);
+    int x = view->width - MTG_EDIT_INSET - MTG_EDIT_PILL_WIDTH;
+    int step = MTG_EDIT_SIZE + MTG_SPACE_MD;
+    int y = (lv_obj_get_content_height(view->panel) - MTG_EDIT_SIZE - step) / 2;
     for (unsigned i = 0; i < 2; ++i) {
-        // Tapping a caption or its value must open the same editor as the
-        // icon, without adjusting the underlying stats or adding a counter.
-        lv_event_cb_t action = i ? counter : base;
-        lv_obj_t *group = lv_obj_create(view->panel);
-        lv_obj_remove_style_all(group);
-        lv_obj_set_size(group, width, height);
-        lv_obj_set_pos(group, x, y);
-        play_gesture_on(group, PLAY_INPUT_TAP, action, (intptr_t)view->index);
-        lv_obj_t *button = i ? mtg_add_button_create(group) : mtg_edit_button_create(group);
-        lv_obj_set_pos(button, (width - MTG_EDIT_SIZE) / 2, 0);
-        play_gesture_on(button, PLAY_INPUT_TAP, action, (intptr_t)view->index);
-
-        const char *caption = i ? (values ? "Counters" : "Counter") : "Base";
-        mtg_role_box(group, caption, 0, caption_y, width, caption_h, MTG_NOTE, false);
-        if (values)
-            values[i] = mtg_label_box(group, 0, value_y, width, value_h, MTG_STAT_DETAIL, true);
-        y += height + gap;
+        lv_obj_t *button = mtg_edit_pill(view->panel, x, y, i != 0, values ? &values[i] : NULL);
+        play_gesture_on(button, PLAY_INPUT_TAP, i ? counter : base, (intptr_t)view->index);
+        y += step;
     }
     return x - MTG_EDIT_GAP;
 }
