@@ -2,7 +2,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-// These IDs are stored in local preferences. Keep their values stable.
+// These IDs are stored and shared with group members. Keep their values stable.
 enum {
     MTG_FONT_METAMORPHOUS = 0,
     MTG_FONT_CRIMSON_PRO,

@@ -1,5 +1,6 @@
 #include "transfer_ui.h"
 #include "device_settings.h"
+#include "device_power.h"
 #include "number_picker.h"
 #include "play_gesture.h"
 #include "page_slide.h"
@@ -13,6 +14,8 @@
 enum { PICK, QUANTITY, STATUS, HISTORY };
 static lv_obj_t *screen, *list;
 static int page, scroll_y;
+static bool blocked;
+static lv_event_cb_t open_play, open_power;
 static uint32_t generation;
 static unsigned editing;
 static counter_list_t available, draft;
@@ -22,14 +25,15 @@ static void draw(void);
 // Keep only handles. The service owns the lists and validates their lifetime.
 // A dismissed offer can still be opened locally on Transfers.
 static struct {
-    lv_obj_t *panel;
+    lv_obj_t *panel, *rows;
+    uint8_t font;
     transfer_key_t queue[GROUP_PEERS], dismissed[GROUP_PEERS], shown;
     unsigned count;
     uint64_t group, object;
     uint32_t generation;
     bool claiming, storage_error, uncertain, painted;
     transfer_phase_t phase;
-    const char *error;
+    const char *error, *shown_error;
 } inbox;
 
 static void refresh_inbox(transfer_t *t);
@@ -72,6 +76,7 @@ static void cancel(lv_event_t *event)
 static void send(lv_event_t *event)
 {
     (void)event;
+    if (!device_wireless_enabled()) return;
     notice = message(transfer_send(device_transfers(), &draft));
     if (!notice) {
         draft.used = 0;
@@ -158,13 +163,6 @@ static const char *status(transfer_phase_t phase)
     }
 }
 
-static bool pressed(void)
-{
-    for (lv_indev_t *p = lv_indev_get_next(NULL); p; p = lv_indev_get_next(p))
-        if (lv_indev_get_state(p) == LV_INDEV_STATE_PRESSED) return true;
-    return false;
-}
-
 static lv_obj_t *action(lv_obj_t *parent, const char *label, int x, int y, int width, int height,
                         mtg_action_style_t style, lv_event_cb_t cb)
 {
@@ -215,6 +213,7 @@ static void receive(lv_event_t *event)
 {
     (void)event;
     transfer_t *t = device_transfers();
+    if (!device_wireless_enabled()) return;
     // Use the full key we displayed, even if the slot was reused mid-touch.
     transfer_result_t result = transfer_claim(t, &inbox.shown);
     inbox.claiming = result == TX_OK || t->uncertain;
@@ -222,8 +221,9 @@ static void receive(lv_event_t *event)
     refresh_inbox(t);
 }
 
-static void show_offer(transfer_t *t, const counter_list_t *items)
+static void show_offer(transfer_t *t, const counter_list_t *items, bool refit)
 {
+    int scroll = refit ? lv_obj_get_scroll_y(inbox.rows) : 0;
     // Keep the underlying screen loaded. Dice can finish its original roll,
     // and Settings, keyboard and numeric drafts retain their actual widgets.
     if (!inbox.panel) page_slide_interrupt();
@@ -254,9 +254,12 @@ static void show_offer(transfer_t *t, const counter_list_t *items)
         bottom = inbox.claiming ? mtg_footer_y(height, h) : bottom - h - MTG_SPACE_XS;
         mtg_page_caption(panel, bottom, h, MTG_CAPTION, hint);
     }
-    lv_obj_t *rows = mtg_action_list(panel, MTG_SPACE_LG, top, width, bottom - top - MTG_SPACE_XS);
-    play_marker_list_fit(rows, items ? summary(rows, width, items) : 0);
+    inbox.rows = mtg_action_list(panel, MTG_SPACE_LG, top, width, bottom - top - MTG_SPACE_XS);
+    play_marker_list_fit(inbox.rows, items ? summary(inbox.rows, width, items) : 0);
     lv_obj_update_layout(panel);
+    if (scroll) lv_obj_scroll_to_y(inbox.rows, scroll, LV_ANIM_OFF);
+    inbox.font = mtg_font_current();
+    inbox.shown_error = inbox.error;
     inbox.phase = t->saved.phase;
     inbox.uncertain = t->uncertain;
     inbox.storage_error = t->storage_error;
@@ -295,27 +298,27 @@ static void sync_queue(const transfer_t *t)
 static void refresh_inbox(transfer_t *t)
 {
     if (inbox.generation != t->generation) sync_queue(t);
+    bool refit = inbox.panel && inbox.font != mtg_font_current() && !mtg_input_pressed();
     if (inbox.claiming && (transfer_locked(t) || t->uncertain)) {
         if (inbox.phase != t->saved.phase || inbox.uncertain != t->uncertain ||
-            inbox.storage_error != t->storage_error)
+            inbox.storage_error != t->storage_error || refit)
             show_offer(t, t->uncertain && !transfer_locked(t)
-                       ? transfer_offer_selection(t, &inbox.shown) : &t->saved.selection);
+                       ? transfer_offer_selection(t, &inbox.shown) : &t->saved.selection, refit);
         return;
     }
     // Never replace the actions under a held finger. An obsolete release
     // cannot claim anything because the service revalidates the shown key.
-    if (inbox.panel && pressed()) return;
+    if (inbox.panel && mtg_input_pressed()) return;
     inbox.claiming = false;
     if (!transfer_locked(t) && !t->uncertain) {
         for (unsigned i = 0; i < inbox.count; ++i) {
             transfer_key_t *key = &inbox.queue[i];
             if (dismissed(key)) continue;
             bool same = inbox.panel && transfer_same_key(key, &inbox.shown);
-            if (same && !inbox.error) return;
+            if (same && inbox.error == inbox.shown_error && !refit) return;
             if (!same) inbox.error = NULL;
             inbox.shown = *key;
-            show_offer(t, transfer_offer_selection(t, key));
-            inbox.error = NULL;
+            show_offer(t, transfer_offer_selection(t, key), same && refit);
             return;
         }
     }
@@ -338,6 +341,8 @@ static void review(lv_event_t *event)
 static lv_obj_t *footer(const char *text, mtg_action_style_t style, lv_event_cb_t cb)
 {
     lv_obj_t *button = mtg_footer_action(screen, text, MTG_SLOT_FULL, style, NULL, 0);
+    // Save in the Power shortcut can uncover Send with a selection intact.
+    if (cb == send) mtg_separate_taps(button);
     play_gesture_on_button(button, cb, 0);
     return button;
 }
@@ -377,11 +382,36 @@ static unsigned choices(const transfer_t *t, int width, const char **hint)
     return count;
 }
 
+static void wireless_off(void)
+{
+    const group_saved_t *saved = &device_group()->saved;
+    mtg_page_heading(screen, "Transfers");
+    if (saved->id) {
+        char member[GROUP_NAME_MAX + sizeof("Member of ")];
+        snprintf(member, sizeof(member), "Member of %s", saved->name);
+        mtg_page_caption(screen, MTG_PAGE_TITLE_BOTTOM, MTG_SPACE_LG, MTG_CAPTION, member);
+    }
+    mtg_status_message(screen, "Wireless is off.",
+                       "Counter transfers are paused.\nYour counters stay here.\n"
+                       "Turn wireless on in Power\nto resume transfers.");
+    lv_obj_t *play = mtg_footer_action(screen, "Play", MTG_SLOT_LEFT, MTG_ACTION_PLAIN, NULL, 0);
+    lv_obj_t *power = mtg_footer_action(screen, "Open Power", MTG_SLOT_RIGHT, MTG_ACTION_PRIMARY, NULL, 0);
+    play_gesture_on_button(play, open_play, 0);
+    play_gesture_on_button(power, open_power, 0);
+    mtg_guard_action_pair(play, power);
+}
+
 static void draw(void)
 {
     transfer_t *t = device_transfers();
     generation = t ? t->generation : 0;
     lv_obj_clean(screen);
+    list = NULL;
+    blocked = !device_wireless_enabled() && !transfer_locked(t) && !(t && t->uncertain);
+    if (blocked) {
+        wireless_off();
+        return;
+    }
     int width = lv_obj_get_content_width(screen) - 2 * MTG_SPACE_LG;
     int bottom = mtg_footer_y(lv_obj_get_content_height(screen), MTG_MIN_TOUCH);
     int top = MTG_PAGE_TITLE_BOTTOM;
@@ -422,8 +452,10 @@ static void draw(void)
     lv_obj_update_layout(screen);
 }
 
-lv_obj_t *transfer_ui_create(void)
+lv_obj_t *transfer_ui_create(lv_event_cb_t play, lv_event_cb_t power)
 {
+    open_play = play;
+    open_power = power;
     memset(&inbox, 0, sizeof(inbox));
     screen = mtg_screen_create();
     play_gesture_enable(screen);
@@ -457,9 +489,9 @@ void transfer_ui_refit(void)
         number_picker_refit(screen);
         return;
     }
-    int y = lv_obj_get_scroll_y(list);
+    int y = list ? lv_obj_get_scroll_y(list) : 0;
     draw();
-    lv_obj_scroll_to_y(list, y, LV_ANIM_OFF);
+    if (list) lv_obj_scroll_to_y(list, y, LV_ANIM_OFF);
 }
 
 void transfer_ui_refresh(void)
@@ -467,13 +499,14 @@ void transfer_ui_refresh(void)
     transfer_t *t = device_transfers();
     if (!t) return;
     refresh_inbox(t);
-    if (lv_screen_active() != screen || generation == t->generation || pressed()) return;
+    bool change = blocked == device_wireless_enabled();
+    if (lv_screen_active() != screen || (!change && generation == t->generation) || mtg_input_pressed()) return;
     if (page == QUANTITY) {
         number_picker_update(screen, counter_available(&t->model->active, available.items[editing].name), 0);
         generation = t->generation;
         return;
     }
-    if (page == PICK) scroll_y = lv_obj_get_scroll_y(list);
+    if (page == PICK && list) scroll_y = lv_obj_get_scroll_y(list);
     if (page == STATUS) notice = NULL;
     draw();
 }

@@ -29,7 +29,7 @@ static int32_t pitch, floor_side, drag_start;
 static dice_random_fn random_word;
 static dice_motion_t motion;
 static lv_timer_t *motion_timer;
-static bool covered;
+static bool covered, loaded, motion_enabled = true;
 
 static lv_area_t centered_square(const lv_area_t *outer, int32_t side)
 {
@@ -360,22 +360,39 @@ void dice_screen_set_covered(bool value)
 {
     if (covered == value) return;
     covered = value;
-    if (covered && motion_timer) settle_picker();
+    if (covered && loaded) settle_picker();
+}
+
+static void sync_sampling(void)
+{
+    if (loaded && motion_enabled) {
+        if (!motion_timer) motion_timer = lv_timer_create(update_motion, 20, NULL);
+    } else if (motion_timer) {
+        lv_timer_delete(motion_timer);
+        motion_timer = NULL;
+    }
+    board_motion_request(motion_enabled, motion_timer != NULL);
+}
+
+void dice_screen_set_motion(bool enabled)
+{
+    if (enabled == motion_enabled) return;
+    motion_enabled = enabled;
+    // A tap animation has its own clock. Settle only a sensor-driven pose.
+    // Keep Retry armed if the last random draw failed.
+    picker_item_t *item = &items[selected];
+    if (motion.phase != DICE_MOTION_ROLL_FAILED) dice_motion_reset(&motion);
+    if (loaded && !lv_anim_get(item, advance_toss)) advance_toss(item, DICE_ROLL_DURATION_MS);
+    sync_sampling();
 }
 
 static void screen_lifecycle(lv_event_t *event)
 {
-    if (lv_event_get_code(event) == LV_EVENT_SCREEN_LOADED) {
-        if (motion_timer) return;
+    loaded = lv_event_get_code(event) == LV_EVENT_SCREEN_LOADED;
+    sync_sampling();
+    if (loaded) {
         dice_motion_reset(&motion);
-        motion_timer = lv_timer_create(update_motion, 20, NULL);
-        if (motion_timer) board_motion_set_active(true);
         return;
-    }
-    if (motion_timer) {
-        lv_timer_delete(motion_timer);
-        motion_timer = NULL;
-        board_motion_set_active(false);
     }
     if (lv_event_get_code(event) == LV_EVENT_DELETE) {
         lv_async_call_cancel(prepare_previews, picker);
@@ -388,7 +405,8 @@ static void screen_lifecycle(lv_event_t *event)
 
 lv_obj_t *dice_screen_create(dice_random_fn source)
 {
-    covered = false;
+    covered = loaded = false;
+    motion_enabled = true;
     lv_obj_t *screen = mtg_screen_create();
     play_gesture_enable(screen);
     lv_obj_update_layout(screen);

@@ -1,5 +1,7 @@
 #include "settings_ui.h"
 #include "device_settings.h"
+#include "device_power.h"
+#include "power_page.h"
 #include "device_update.h"
 #include "device_wifi.h"
 #include "font_catalog.h"
@@ -7,32 +9,36 @@
 #include "password_ui.h"
 #include "theme_catalog.h"
 #include "ui_theme.h"
+#include "update_page.h"
+#include <string.h>
 #include <stdio.h>
 #include <inttypes.h>
 
 typedef enum {
     SETTINGS, BRIGHTNESS, FONTS, THEMES, MAGIC, HARMONIES, FAMILY_LIST, PREVIEW, GROUPS, DISCOVERY,
-    REQUEST, JOIN_CODE, WIFI, NETWORKS, NETWORK_NAME, HIDDEN_PASSWORD, PASSWORD, OPEN_NETWORK
+    REQUEST, JOIN_CODE, WIFI, NETWORKS, NETWORK_NAME, HIDDEN_PASSWORD, PASSWORD, OPEN_NETWORK, POWER, UPDATES
 } settings_page_t;
 
 static struct {
-    lv_obj_t *screen, *home_list, *home_title;
+    lv_obj_t *screen, *home_list, *home_title, *list;
     settings_ui_callbacks_t hooks;
-    settings_page_t page, network_return;
+    settings_page_t page, network_return, power_return;
     mtg_theme_id_t saved_theme;
     uint8_t saved_brightness, live_brightness;
-    uint8_t saved_font, draft_font;
+    uint8_t saved_font, draft_font, rendered_font;
     mtg_theme_family_t family;
     unsigned index;
-    mtg_label_box_t percent, detail, update;
-    int progress, home_scroll, network_scroll;
-    bool deferred;
+    mtg_label_box_t percent, eco, detail, update;
+    int home_scroll, network_scroll;
+    char running[UPDATE_RUNNING_SIZE];
     const char *notice;
     lv_point_t press_origin;
     uint32_t generation, wifi_generation, pair_generation;
     wifi_network_t selected;
     uint64_t displayed[GROUP_NEARBY];
-    bool radio_ok, storage_ok, brightness_draft;
+    bool radio_ok, storage_ok, wireless, external_power, from_power;
+    device_power_phase_t power_phase;
+    bool brightness_draft, font_draft, theme_draft;
 } ui;
 
 enum {
@@ -63,9 +69,39 @@ static intptr_t choice(lv_event_t *event)
     return (intptr_t)lv_event_get_user_data(event);
 }
 
+static void draw_power(void) { show_page(POWER); }
+static void return_settings(void) { show_page(SETTINGS); }
+
+static void leave_power(void)
+{
+    show_page(ui.power_return);
+    if (ui.external_power) ui.hooks.close(NULL);
+}
+
+static void enter_power(bool external, bool delivery)
+{
+    ui.external_power = external;
+    ui.power_return = external ? SETTINGS : ui.page;
+    power_page_enter(draw_power, leave_power, return_settings, delivery);
+    show_page(POWER);
+}
+
+static void open_power(lv_event_t *event)
+{
+    (void)event;
+    enter_power(false, false);
+}
+
+void settings_ui_open_power(void) { enter_power(true, false); }
+void settings_ui_open_delivery(void) { enter_power(true, true); }
+
 static void go(lv_event_t *event)
 {
-    show_page((settings_page_t)choice(event));
+    settings_page_t page = (settings_page_t)choice(event);
+    if (page == POWER) { open_power(event); return; }
+    if (page == WIFI && !device_wireless_enabled()) return;
+    if (page == UPDATES) update_page_enter();
+    show_page(page);
 }
 
 static mtg_label_box_t text_box(lv_obj_t *parent, const char *text, int x, int y, int w,
@@ -86,7 +122,10 @@ static void show_error(const char *text)
 
 static void footer(const char *text, lv_event_cb_t cb, intptr_t value)
 {
-    mtg_footer_action(ui.screen, text, MTG_SLOT_FULL, MTG_ACTION_PLAIN, cb, value);
+    // A second tap on Save must not close the page that opened Power.
+    lv_obj_t *button = mtg_footer_action(ui.screen, text, MTG_SLOT_FULL, MTG_ACTION_PLAIN, NULL, 0);
+    if (ui.from_power) mtg_separate_taps(button);
+    lv_obj_add_event_cb(button, cb, LV_EVENT_CLICKED, (void *)value);
 }
 
 static void action_pair(const char *primary, lv_event_cb_t cancel, lv_event_cb_t confirm)
@@ -98,40 +137,42 @@ static void action_pair(const char *primary, lv_event_cb_t cancel, lv_event_cb_t
     mtg_footer_action(ui.screen, primary, MTG_SLOT_RIGHT, MTG_ACTION_PRIMARY, confirm, 0);
 }
 
-// Reuse the same two-line control for a setting/value and a preset/color list.
-static lv_obj_t *value_row(lv_obj_t *parent, const char *name, const char *detail, int x, int y,
-                           int width, int height, bool selected, lv_event_cb_t cb, intptr_t arg)
+static void refresh_progress(const update_snapshot_t *v)
 {
-    lv_obj_t *row = mtg_button_create(parent, width, height, selected);
-    lv_obj_set_pos(row, x, y);
-    int label_width = width - 2 * MTG_SPACE_SM;
-    int name_h = height * 3 / 5;
-    mtg_label_box_t name_box = text_box(row, name, MTG_SPACE_SM, 2, label_width,
-                                         name_h - 2, MTG_HEADING, 24);
-    // The small second line sits on a raised surface, so give it the brighter title ink.
-    mtg_label_box_t detail_box = text_box(row, detail, MTG_SPACE_SM, name_h, label_width,
-                                          height - name_h - 2, MTG_SECTION_SUMMARY, 16);
-    if (selected) {
-        mtg_style_on_accent(name_box.label);
-        mtg_style_on_accent(detail_box.label);
-    }
-    lv_obj_add_event_cb(row, cb, LV_EVENT_CLICKED, (void *)arg);
-    return row;
-}
-
-static void refresh_progress(void)
-{
-    int progress = device_update_progress();
-    bool deferred = progress == 100 && !device_update_ready() && !device_update_block_input();
-    if (ui.progress == progress && ui.deferred == deferred) return;
-    ui.progress = progress;
-    ui.deferred = deferred;
-    char text[40] = "";
-    if (deferred) snprintf(text, sizeof(text), "Update on next power-on");
-    else if (progress >= 0) snprintf(text, sizeof(text), "Firmware update %d%%", progress);
+    char progress[40];
+    const char *text = "";
+    if (v->state == UPDATE_DEFERRED) text = "Update on next power-on";
+    else if (v->state == UPDATE_READY) text = "Firmware ready";
+    else if (v->state == UPDATE_DOWNLOADING) {
+        snprintf(progress, sizeof(progress), "Firmware update %d%%", v->progress);
+        text = v->verifying ? "Verifying firmware" : progress;
+    } else if (v->state == UPDATE_FAILED || v->failed_trial)
+        text = "Update failed. Open Update.";
+    if (!strcmp(text, lv_label_get_text(ui.update.label))) return;
     // Fit progress in the fixed header without moving the list under a finger.
     lv_obj_set_style_translate_y(ui.home_title, *text ? -MTG_SPACE_SM : 0, 0);
     mtg_label_box_set_text(&ui.update, text);
+}
+
+static void update_back(lv_event_t *event)
+{
+    (void)event;
+    show_page(SETTINGS);
+}
+
+static void update_play(lv_event_t *event)
+{
+    (void)event;
+    show_page(SETTINGS);
+    ui.hooks.play();
+}
+
+static void update_swipe(lv_event_t *event)
+{
+    if (ui.page != UPDATES) return;
+    lv_indev_t *pointer = lv_event_get_indev(event);
+    if (pointer) lv_indev_wait_release(pointer);
+    show_page(SETTINGS);
 }
 
 static const char *wifi_summary(void)
@@ -157,8 +198,11 @@ static void home(void)
     ui.home_title = mtg_page_heading(ui.screen, "Settings");
     ui.update = text_box(ui.screen, "", LEFT, edge - MTG_SPACE_XS - MTG_SPACE_MD,
                          WIDTH, MTG_SPACE_MD, MTG_CAPTION, 16);
-    ui.progress = -1;
-    refresh_progress();
+    update_snapshot_t v = device_update_snapshot();
+    snprintf(ui.running, sizeof(ui.running), "%s", v.running);
+    char version[sizeof(v.running) + 8];
+    snprintf(version, sizeof(version), "Version %s", *v.running ? v.running : "unavailable");
+    refresh_progress(&v);
     // Match the pinned header and footer. Leave the start of the fifth row
     // visible so the menu looks scrollable even without the scrollbar.
     lv_obj_t *list = ui.home_list = mtg_action_list(ui.screen, LEFT, edge, WIDTH + MTG_SPACE_XS,
@@ -169,15 +213,26 @@ static void home(void)
     const tracker_group_t *g = device_group();
     const char *group = device_pair_status()->state == PAIR_REQUEST ? "Join request" :
                         g->saved.id ? g->saved.name : g->saved.joining ? "Joining..." : "Standalone";
+    char power[48];
+    snprintf(power, sizeof power, "Radio %s   Motion %s", ui.wireless ? "on" : "off",
+             device_settings_get().motion ? "on" : "off");
+    ui.power_phase = device_power_status().phase;
+    bool pending = ui.power_phase != POWER_IDLE && ui.power_phase != POWER_COMPLETE;
     const struct { const char *name, *value; settings_page_t page; } rows[] = {
         {"Brightness", percent, BRIGHTNESS},
         {"Theme", mtg_theme_name(ui.saved_theme), THEMES},
         {"Font", mtg_font_name(ui.saved_font), FONTS},
         {"Groups", group, GROUPS},
-        {"Wi-Fi", wifi_summary(), WIFI},
+        {"Wi-Fi", ui.wireless ? wifi_summary() : "Battery saver", WIFI},
+        {"Power", pending ? "Review wireless shutdown" : power, POWER},
+        {"Update", version, UPDATES},
     };
-    for (unsigned i = 0; i < sizeof(rows) / sizeof(*rows); ++i)
-        value_row(list, rows[i].name, rows[i].value, 0, i * step, WIDTH, row_height, false, go, rows[i].page);
+    for (unsigned i = 0; i < sizeof(rows) / sizeof(*rows); ++i) {
+        bool disabled = rows[i].page == WIFI && !ui.wireless;
+        lv_obj_t *row = mtg_value_row(list, rows[i].name, rows[i].value, 0, i * step, WIDTH, row_height,
+                                      false, disabled ? NULL : go, rows[i].page);
+        if (disabled) mtg_button_disable(row);
+    }
     if (ui.home_scroll) lv_obj_scroll_to_y(list, ui.home_scroll, LV_ANIM_OFF);
     footer("Done", ui.hooks.close, 0);
 }
@@ -187,6 +242,7 @@ static void update_percent(void)
     char text[8];
     snprintf(text, sizeof(text), "%u%%", (unsigned)ui.live_brightness);
     mtg_label_box_set_text(&ui.percent, text);
+    mtg_label_box_set_text(&ui.eco, ui.live_brightness <= DEVICE_ECO_MAX ? "In Eco range" : "Above Eco range");
 }
 
 static void slide(lv_event_t *event)
@@ -199,7 +255,7 @@ static void slide(lv_event_t *event)
         show_error("Could not set brightness");
         return;
     }
-    ui.brightness_draft = true;
+    ui.brightness_draft = !device_group_storage_ok() || value != device_settings_get().brightness;
     ui.live_brightness = value;
     if (ui.notice) {
         ui.notice = NULL;
@@ -211,24 +267,21 @@ static void slide(lv_event_t *event)
 static void cancel_brightness(lv_event_t *event)
 {
     (void)event;
-    ui.saved_brightness = device_settings_get().brightness;
-    if (ui.live_brightness != ui.saved_brightness &&
-        !ui.hooks.set_brightness(ui.saved_brightness)) {
+    uint8_t saved = device_settings_get().brightness;
+    if (ui.brightness_draft && ui.live_brightness != saved && !ui.hooks.set_brightness(saved)) {
         show_error("Could not restore brightness");
         return;
     }
-    ui.live_brightness = ui.saved_brightness;
     show_page(SETTINGS);
 }
 
 static void save_brightness(lv_event_t *event)
 {
     (void)event;
-    if (!ui.hooks.save_brightness(ui.live_brightness)) {
+    if (ui.brightness_draft && !ui.hooks.save_brightness(ui.live_brightness)) {
         show_error(device_group()->saved.joining ? "Waiting for group settings" : "Could not save brightness");
         return;
     }
-    ui.saved_brightness = ui.live_brightness;
     show_page(SETTINGS);
 }
 
@@ -237,22 +290,40 @@ static void brightness(void)
     mtg_page_heading(ui.screen, "Brightness");
     ui.percent = text_box(ui.screen, "", LEFT, LIST_TOP, WIDTH, MTG_PRIMARY_TOUCH_HEIGHT,
                           MTG_SECTION_NUMBER, 64);
+    int track_y = MTG_SCREEN_SIZE / 2;
+    ui.eco = text_box(ui.screen, "", LEFT, track_y - MTG_SPACE_LG - MTG_SPACE_XS, WIDTH, MTG_SPACE_MD, MTG_SECTION_SUMMARY, 16);
     update_percent();
     lv_obj_t *slider = lv_slider_create(ui.screen);
     mtg_style_brightness_slider(slider);
     int inset = LEFT + MTG_SPACE_SM;
-    lv_obj_set_size(slider, MTG_SCREEN_SIZE - 2 * inset, MTG_SPACE_SM);
-    lv_obj_set_pos(slider, inset, MTG_SCREEN_SIZE / 2);
+    int width = MTG_SCREEN_SIZE - 2 * inset;
+    lv_obj_set_size(slider, width, MTG_SPACE_SM);
+    lv_obj_set_pos(slider, inset, track_y);
     lv_obj_set_ext_click_area(slider, (MTG_MIN_TOUCH - MTG_SPACE_SM) / 2);
     lv_slider_set_range(slider, DEVICE_BRIGHTNESS_MIN, DEVICE_BRIGHTNESS_MAX);
     lv_slider_set_value(slider, ui.live_brightness, LV_ANIM_OFF);
     lv_obj_add_event_cb(slider, slide, LV_EVENT_VALUE_CHANGED, NULL);
+    // The bracket and its label sit below the full slider hit area.
+    int end = inset + width * (DEVICE_ECO_MAX - DEVICE_BRIGHTNESS_MIN) /
+                       (DEVICE_BRIGHTNESS_MAX - DEVICE_BRIGHTNESS_MIN);
+    int y = track_y + MTG_SPACE_LG;
+    lv_obj_set_pos(mtg_divider_create(ui.screen, end - inset), inset, y);
+    for (int side = 0; side < 2; ++side) {
+        lv_obj_t *tick = mtg_divider_create(ui.screen, 2);
+        lv_obj_set_height(tick, MTG_SPACE_XS + 2);
+        lv_obj_set_pos(tick, side ? end - 2 : inset, y - MTG_SPACE_XS);
+    }
+    char guide[24];
+    snprintf(guide, sizeof guide, "Eco %u-%u%%", DEVICE_BRIGHTNESS_MIN, DEVICE_ECO_MAX);
+    text_box(ui.screen, guide, LEFT, y + MTG_SPACE_XS, end + inset - 2 * LEFT,
+             MTG_SPACE_MD, MTG_SECTION_SUMMARY, 16);
     action_pair("Save", cancel_brightness, save_brightness);
 }
 
 static void choose_font(lv_event_t *event)
 {
     ui.draft_font = (uint8_t)choice(event);
+    ui.font_draft = !device_group_storage_ok() || ui.draft_font != device_settings_get().font_id;
     show_page(FONTS);
 }
 
@@ -265,11 +336,10 @@ static void cancel_font(lv_event_t *event)
 static void save_font(lv_event_t *event)
 {
     (void)event;
-    if (!device_settings_save_font(ui.draft_font)) {
+    if (ui.font_draft && !device_settings_save_font(ui.draft_font)) {
         show_error("Could not save font");
         return;
     }
-    ui.saved_font = ui.draft_font;
     show_page(SETTINGS);
 }
 
@@ -311,24 +381,26 @@ static mtg_theme_id_t candidate(void)
     return mtg_theme_family_at(ui.family, ui.index);
 }
 
+static settings_page_t locate_theme(mtg_theme_id_t saved)
+{
+    unsigned count = mtg_theme_family_size(ui.family);
+    for (ui.index = 0; ui.index < count; ++ui.index)
+        if (candidate() == saved) return PREVIEW;
+    ui.index = 0;
+    return FAMILY_LIST;
+}
+
 static void choose_family(lv_event_t *event)
 {
     ui.family = (mtg_theme_family_t)choice(event);
-    unsigned count = mtg_theme_family_size(ui.family);
-    for (ui.index = 0; ui.index < count; ++ui.index) {
-        if (candidate() == ui.saved_theme) {
-            show_page(PREVIEW);
-            return;
-        }
-    }
-    ui.index = 0;
-    show_page(FAMILY_LIST);
+    show_page(locate_theme(device_settings_get().theme_id));
 }
 
 static lv_obj_t *scrolling_list(int top)
 {
     // Let the scrollbar occupy the gutter without shifting any row off center.
-    return mtg_action_list(ui.screen, LEFT, top, WIDTH + MTG_SPACE_XS, footer_y() - MTG_SPACE_SM - top);
+    ui.list = mtg_action_list(ui.screen, LEFT, top, WIDTH + MTG_SPACE_XS, footer_y() - MTG_SPACE_SM - top);
+    return ui.list;
 }
 
 static lv_obj_t *discovery_list(const char *status)
@@ -364,10 +436,16 @@ static void categories(settings_page_t page)
     footer("Back", go, page == THEMES ? SETTINGS : THEMES);
 }
 
+static void select_preview(unsigned index)
+{
+    ui.index = index;
+    ui.theme_draft = !device_group_storage_ok() || candidate() != device_settings_get().theme_id;
+    show_page(PREVIEW);
+}
+
 static void choose_preview(lv_event_t *event)
 {
-    ui.index = (unsigned)choice(event);
-    show_page(PREVIEW);
+    select_preview((unsigned)choice(event));
 }
 
 static void family_list(void)
@@ -378,7 +456,7 @@ static void family_list(void)
     unsigned count = mtg_theme_family_size(ui.family);
     for (unsigned i = 0; i < count; ++i) {
         mtg_theme_id_t id = mtg_theme_family_at(ui.family, i);
-        lv_obj_t *row = value_row(list, mtg_theme_name(id), mtg_theme_detail(id), 0, i * ROW_STEP,
+        lv_obj_t *row = mtg_value_row(list, mtg_theme_name(id), mtg_theme_detail(id), 0, i * ROW_STEP,
                                   WIDTH, ROW_H, id == ui.saved_theme,
                                   choose_preview, i);
         if (i == ui.index) selected = row;
@@ -390,8 +468,7 @@ static void family_list(void)
 static void move_preview(int delta)
 {
     int count = (int)mtg_theme_family_size(ui.family);
-    ui.index = (unsigned)(((int)ui.index + delta + count) % count);
-    show_page(PREVIEW);
+    select_preview((unsigned)(((int)ui.index + delta + count) % count));
 }
 
 static void step_preview(lv_event_t *event)
@@ -420,12 +497,10 @@ static void preview_touch(lv_event_t *event)
 static void take_theme(lv_event_t *event)
 {
     (void)event;
-    mtg_theme_id_t id = candidate();
-    if (!ui.hooks.save_theme(id)) {
+    if (ui.theme_draft && !ui.hooks.save_theme(candidate())) {
         show_error(device_group()->saved.joining ? "Waiting for group settings" : "Could not save theme");
         return;
     }
-    ui.saved_theme = id;
     show_page(SETTINGS);
 }
 
@@ -475,6 +550,7 @@ static void preview(void)
 
 static void group_action(lv_event_t *event)
 {
+    if (!device_wireless_enabled()) { show_page(GROUPS); return; }
     switch (choice(event)) {
     case 0:
         if (!device_group_create()) { show_error("Could not create group"); return; }
@@ -508,6 +584,15 @@ static void groups(void)
     } else {
         snprintf(status, sizeof(status), "Standalone");
         snprintf(detail, sizeof(detail), "Create a group or join a nearby table");
+    }
+    if (!ui.wireless) {
+        ui.detail = text_box(ui.screen, status, LEFT, LIST_TOP, WIDTH, MTG_SPACE_MD, MTG_CAPTION, 16);
+        mtg_status_message(ui.screen, "Wireless is off.", member ?
+            "Your group is saved.\nTurn wireless on in Power\nto resume automatically." :
+            "Turn wireless on in Power\nto create or join a group.");
+        mtg_footer_action(ui.screen, "Back", MTG_SLOT_LEFT, MTG_ACTION_PLAIN, go, SETTINGS);
+        mtg_footer_action(ui.screen, "Open Power", MTG_SLOT_RIGHT, MTG_ACTION_PRIMARY, open_power, 0);
+        return;
     }
     const pair_status_t *pair = device_pair_status();
     const char *hint = NULL;
@@ -567,7 +652,7 @@ static void discovery(void)
         if (!ui.displayed[i]) continue;
         char code[17];
         snprintf(code, sizeof(code), "%016" PRIX64, ui.displayed[i]);
-        value_row(list, g->nearby[i].name, code, 0, row++ * ROW_STEP, WIDTH,
+        mtg_value_row(list, g->nearby[i].name, code, 0, row++ * ROW_STEP, WIDTH,
                   ROW_H, false, join_selected, i);
     }
     if (!row) {
@@ -749,7 +834,7 @@ static void networks(void)
             display_ssid(ssid, ap);
             snprintf(detail, sizeof(detail), "Channel %u   %02X%02X%02X   %s", ap->channel,
                      ap->bssid[3], ap->bssid[4], ap->bssid[5], ap->open ? "Open" : "Password");
-            value_row(list, ssid, detail, 0, i * ROW_STEP, WIDTH, ROW_H, false, select_network, i);
+            mtg_value_row(list, ssid, detail, 0, i * ROW_STEP, WIDTH, ROW_H, false, select_network, i);
         }
         if (ui.network_scroll) lv_obj_scroll_to_y(list, ui.network_scroll, LV_ANIM_OFF);
     }
@@ -800,11 +885,9 @@ static void wifi(void)
              (unsigned)(mac >> 16) & 255, (unsigned)(mac >> 8) & 255, (unsigned)mac & 255);
     text_box(ui.screen, mac ? station : "Station unavailable", LEFT, y, WIDTH, line_h, MTG_CAPTION, 16);
     y += line_h;
-    pair_state_t pair = device_pair_status()->state;
-    bool trusted = pair == PAIR_TRUSTED || pair == PAIR_REQUEST || (pair == PAIR_WAIT && device_group()->saved.id);
     bool joining = device_group()->saved.joining != 0;
     text_box(ui.screen, joining ? "Finish Join before choosing a network" :
-             trusted ? "Wi-Fi passwords go to trusted members" : "You can play without Wi-Fi",
+             "Disconnect keeps nearby groups available",
              LEFT, y, WIDTH, line_h, MTG_CAPTION, 16);
     y = actions_top(3);
     lv_obj_t *find = mtg_row_action(ui.screen, "Find network", y, MTG_SLOT_FULL, MTG_ACTION_PLAIN, scan, 0);
@@ -819,7 +902,7 @@ static void wifi(void)
     bool editable = saved && !saved->open;
     if (editable)
         mtg_row_action(ui.screen, "Change password", y, MTG_SLOT_LEFT, MTG_ACTION_PLAIN, edit_password, 0);
-    mtg_row_action(ui.screen, enabled ? "Turn off Wi-Fi" : "Resume Wi-Fi", y,
+    mtg_row_action(ui.screen, enabled ? "Disconnect" : "Resume Wi-Fi", y,
                    editable ? MTG_SLOT_RIGHT : MTG_SLOT_FULL, MTG_ACTION_PLAIN, set_wifi, !enabled);
     footer("Back", go, SETTINGS);
 }
@@ -827,32 +910,55 @@ static void wifi(void)
 static void show_page(settings_page_t page)
 {
     const pair_status_t *pair = device_pair_status();
+    if (!device_wireless_enabled()) {
+        if (page >= WIFI && page <= OPEN_NETWORK) page = SETTINGS;
+        if (page >= GROUPS && page <= JOIN_CODE) page = GROUPS;
+    }
     if ((page == REQUEST || page == JOIN_CODE) &&
         (pair->state != PAIR_REQUEST || pair->generation != ui.pair_generation)) page = GROUPS;
     if (ui.page != page && (ui.page == PASSWORD || ui.page == JOIN_CODE ||
                             ui.page == NETWORK_NAME || ui.page == HIDDEN_PASSWORD)) password_ui_clear();
     if (page == WIFI || page == NETWORKS) ui.selected = (wifi_network_t){0};
+    if (ui.page == UPDATES && page != UPDATES) update_page_leave();
     if (ui.page == DISCOVERY && page != DISCOVERY) device_group_discover(false);
     if (ui.home_list) {
         ui.home_scroll = lv_obj_get_scroll_y(ui.home_list);
         ui.home_list = NULL;
     }
-    if (page == FONTS && ui.page != FONTS) ui.draft_font = ui.saved_font;
+    // A receive can land while Save is held and the redraw is deferred.
+    // Read the committed state on navigation too. Only an actual selection
+    // pins a draft. Automatically opening the current theme is not an edit.
+    device_settings_t saved = device_settings_get();
     if (page != BRIGHTNESS) ui.brightness_draft = false;
+    if (page != FONTS) ui.font_draft = false;
+    if (page != PREVIEW) ui.theme_draft = false;
+    if (!ui.brightness_draft) ui.live_brightness = saved.brightness;
+    if (!ui.font_draft) ui.draft_font = saved.font_id;
+    if (page == PREVIEW && !ui.theme_draft && candidate() != saved.theme_id)
+        page = locate_theme(saved.theme_id);
+    ui.saved_theme = saved.theme_id;
+    ui.saved_brightness = saved.brightness;
+    ui.saved_font = saved.font_id;
+    ui.rendered_font = mtg_font_current();
     ui.generation = device_group()->generation;
     ui.wifi_generation = device_wifi_status()->generation;
     ui.pair_generation = pair->generation;
     ui.radio_ok = device_group_radio_ok();
     ui.storage_ok = device_group_storage_ok();
+    ui.wireless = device_wireless_enabled();
     // Built-in LVGL widgets copy the preview colors into their local styles.
     // Drawing an off-screen game page still uses the saved theme.
-    mtg_theme_preview(page == PREVIEW ? candidate() : ui.saved_theme);
+    mtg_theme_preview(page == PREVIEW ? candidate() : page == POWER ? power_page_theme() : ui.saved_theme);
+    ui.list = NULL;
     lv_obj_clean(ui.screen);
     mtg_style_screen(ui.screen);
+    if (ui.page != page) ui.from_power = ui.page == POWER;
     ui.page = page;
     ui.notice = NULL;
     switch (page) {
     case SETTINGS: home(); break;
+    case POWER: power_page_draw(ui.screen); break;
+    case UPDATES: update_page_draw(ui.screen, update_back, update_play, open_power); break;
     case GROUPS: groups(); break;
     case DISCOVERY: discovery(); break;
     case REQUEST: request(); break;
@@ -880,19 +986,17 @@ static void show_page(settings_page_t page)
     mtg_theme_preview(MTG_THEME_INVALID);
 }
 
-lv_obj_t *settings_ui_create(uint8_t saved_theme, uint8_t saved_brightness,
-                             const settings_ui_callbacks_t *callbacks)
+lv_obj_t *settings_ui_create(const settings_ui_callbacks_t *callbacks)
 {
     password_ui_clear();
     ui.page = SETTINGS;
+    ui.from_power = false;
     ui.home_list = NULL;
     ui.home_scroll = 0;
     ui.screen = mtg_screen_create();
-    ui.saved_theme = saved_theme;
-    ui.saved_font = device_settings_get().font_id;
-    ui.saved_brightness = ui.live_brightness = saved_brightness;
     ui.hooks = *callbacks;
     lv_obj_set_press_lock(ui.screen, true);
+    lv_obj_add_event_cb(ui.screen, update_swipe, LV_EVENT_GESTURE_RIGHT, NULL);
     lv_obj_add_event_cb(ui.screen, preview_touch, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(ui.screen, preview_touch, LV_EVENT_RELEASED, NULL);
     show_page(SETTINGS);
@@ -901,42 +1005,49 @@ lv_obj_t *settings_ui_create(uint8_t saved_theme, uint8_t saved_brightness,
 
 bool settings_ui_brightness_preview(void)
 {
-    return ui.page == BRIGHTNESS && ui.brightness_draft;
+    return (ui.page == BRIGHTNESS && ui.brightness_draft) ||
+           (ui.page == POWER && power_page_brightness_preview());
 }
 
 void settings_ui_refresh(void)
 {
     if (!ui.screen) return;
-    if (ui.page == SETTINGS) refresh_progress();
+    if (ui.page == POWER && power_page_finish_enable()) return;
+    bool version_change = false;
+    if (ui.page == SETTINGS) {
+        update_snapshot_t v = device_update_snapshot();
+        refresh_progress(&v);
+        version_change = strcmp(ui.running, v.running) != 0;
+    } else if (ui.page == UPDATES) update_page_refresh();
     const tracker_group_t *g = device_group();
     device_settings_t saved = device_settings_get();
-    bool prefs = saved.theme_id != ui.saved_theme || saved.brightness != ui.saved_brightness ||
-                 saved.font_id != ui.saved_font;
+    bool prefs = version_change || (ui.page == SETTINGS && ui.power_phase != device_power_status().phase) ||
+                 ui.wireless != device_wireless_enabled() ||
+                 (ui.page == POWER && power_page_changed()) || saved.theme_id != ui.saved_theme || saved.brightness != ui.saved_brightness ||
+                 saved.font_id != ui.saved_font || ui.rendered_font != mtg_font_current();
     bool status = ui.generation != g->generation || ui.radio_ok != device_group_radio_ok() ||
                   ui.storage_ok != device_group_storage_ok();
     bool wifi_change = ui.wifi_generation != device_wifi_status()->generation;
     bool pair_change = ui.pair_generation != device_pair_status()->generation;
     if (!prefs && !status && !wifi_change && !pair_change) return;
     // Never discard a pressed control underneath the finger.
-    for (lv_indev_t *p = lv_indev_get_next(NULL); p; p = lv_indev_get_next(p))
-        if (lv_indev_get_state(p) == LV_INDEV_STATE_PRESSED) return;
-    if (!settings_ui_brightness_preview()) ui.live_brightness = saved.brightness;
-    ui.saved_theme = saved.theme_id;
-    ui.saved_brightness = saved.brightness;
-    ui.saved_font = saved.font_id;
-    bool redraw = prefs || (status && (ui.page == SETTINGS || ui.page == GROUPS || ui.page == DISCOVERY || ui.page == WIFI)) ||
+    if (mtg_input_pressed()) return;
+    bool redraw = prefs || (status && (ui.page == SETTINGS || ui.page == POWER || ui.page == GROUPS || ui.page == DISCOVERY || ui.page == WIFI)) ||
                   (wifi_change && (ui.page == SETTINGS || ui.page == WIFI || ui.page == NETWORKS)) ||
                   (pair_change && (ui.page == SETTINGS || ui.page == GROUPS || ui.page == REQUEST ||
                                    ui.page == JOIN_CODE || ui.page == WIFI));
     if (redraw) {
-        const char *notice = ui.notice;
+        settings_page_t before = ui.page;
+        const char *notice = ui.wireless == device_wireless_enabled() ? ui.notice : NULL;
+        int scroll = ui.list ? lv_obj_get_scroll_y(ui.list) : 0;
         show_page(ui.page);
+        if (scroll && ui.list) lv_obj_scroll_to_y(ui.list, scroll, LV_ANIM_OFF);
         // A reloaded membership can change both the saved theme and the
         // pairing generation. Keep an editor's own Save error visible.
         bool stale = (ui.page == DISCOVERY && !g->storage_error) ||
                      (ui.page == GROUPS && pair_change) ||
                      ((ui.page == WIFI || ui.page == NETWORKS) && wifi_change);
-        if (notice && !stale) show_error(notice);
+        if (notice && !stale && before == ui.page) show_error(notice);
     } else {
         ui.generation = g->generation;
         ui.wifi_generation = device_wifi_status()->generation;

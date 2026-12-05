@@ -1,6 +1,9 @@
 #include "wifi_sync.h"
+#include "preference_clock.h"
 
 #include "mbedtls/gcm.h"
+#include "mbedtls/md.h"
+#include "mbedtls/constant_time.h"
 #include "mbedtls/platform_util.h"
 #include <stdlib.h>
 #include <string.h>
@@ -31,6 +34,33 @@ static uint64_t get(const uint8_t *p)
 static bool trusted(const wifi_saved_t *s)
 {
     return memcmp(s->key, (uint8_t[32]){0}, 32) != 0;
+}
+
+_Static_assert(GROUP_REPLY_MAX + GROUP_TAG_SIZE <= GROUP_FRAME_MAX, "Paired Join must fit");
+
+// Derive a separate MAC key from the pairing secret used for profile GCM.
+// The transport address binds the relay. The record inside keeps its author.
+bool wifi_auth_tag(const wifi_sync_t *w, uint64_t source, const uint8_t *frame,
+                   size_t len, uint8_t tag[GROUP_TAG_SIZE])
+{
+    static const uint8_t label[] = "MTG group authentication v2";
+    if (!trusted(&w->saved) || !source || len > GROUP_FRAME_MAX) return false;
+    const mbedtls_md_info_t *md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+    uint8_t key[32], digest[32], data[8 + GROUP_FRAME_MAX];
+    put(data, source);
+    memcpy(data + 8, frame, len);
+    bool ok = md && !mbedtls_md_hmac(md, w->saved.key, sizeof(w->saved.key), label, sizeof(label)-1, key) &&
+              !mbedtls_md_hmac(md, key, sizeof(key), data, 8 + len, digest);
+    if (ok) memcpy(tag, digest, GROUP_TAG_SIZE);
+    mbedtls_platform_zeroize(key, sizeof(key));
+    mbedtls_platform_zeroize(digest, sizeof(digest));
+    return ok;
+}
+
+static bool settings_tag(void *ctx, uint64_t source, const uint8_t *frame,
+                         size_t len, uint8_t tag[GROUP_TAG_SIZE])
+{
+    return wifi_auth_tag(ctx, source, frame, len, tag);
 }
 
 // Keep the fixed v1 profile readable on rollback and by older group relays.
@@ -147,6 +177,7 @@ static bool store(void *ctx, const group_saved_t *next, const uint8_t *group, si
     }
     if (ok) {
         w->saved = s;
+        g->auth_tag = trusted(&s) ? settings_tag : NULL;
         g->admission_pending = next->joining && !trusted(&s);
         if (leaving || creating || starting) pair_link_reset(&w->link);
     }
@@ -215,9 +246,106 @@ static void publish(wifi_sync_t *w)
     mbedtls_platform_zeroize(plain, sizeof(plain));
 }
 
+uint64_t wifi_relative_origin(const tracker_group_t *g)
+{
+    uint64_t origin = PREF_TIME_RELATIVE;
+    for (unsigned i = 0; i < PREF_COUNT; ++i) {
+        uint64_t prior = g->saved.prefs[i].order_ms;
+        if (prior >= origin && prior < PREF_TIME_UTC) origin = prior + 4;
+    }
+    return origin;
+}
+
+// MC v1, kind, group, target (zero for request), random challenge, [time,
+// original expiry], tag. The transport source is covered by the tag too.
+enum { CLOCK_REQUEST = 32, CLOCK_REPLY = 48, MAX_RTT_MS = 1500 };
+_Static_assert(CLOCK_REPLY + TAG <= GROUP_FRAME_MAX, "clock reply bound");
+
+static void clock_tick(wifi_sync_t *w, uint32_t now, bool busy)
+{
+    wifi_clock_t *c = &w->clock;
+    tracker_group_t *g = w->group;
+    if (!c->read || !c->sample) return;
+    if (c->now) now = c->now(c->ctx);
+    unsigned peers = group_peer_count(g);
+    if (c->group != g->saved.id || c->peers != peers) {
+        c->group = g->saved.id;
+        c->peers = peers;
+        c->outstanding = false;
+        c->delay = 0;
+    }
+    if (now - c->sent > MAX_RTT_MS) c->outstanding = false;
+    if (busy || !peers || now - c->sent < c->delay) return;
+    uint64_t until;
+    bool calibrated = c->read(c->ctx, c->group, &until) != 0;
+    c->sent = now;
+    c->delay = calibrated ? 3600000 : c->delay == 0 ? 3000 : 60000;
+    c->outstanding = false;
+    uint8_t frame[CLOCK_REQUEST + TAG] = {'M','C',1,1};
+    put(frame + 4, c->group);
+    if (!random_bytes(w, c->challenge, sizeof(c->challenge))) return;
+    memcpy(frame + 20, c->challenge, sizeof(c->challenge));
+    c->outstanding = wifi_auth_tag(w, g->device, frame, CLOCK_REQUEST, frame + CLOCK_REQUEST) &&
+                     send_bytes(w, frame, sizeof(frame));
+}
+
+static void receive_clock(wifi_sync_t *w, uint64_t from, const uint8_t *p, size_t len)
+{
+    wifi_clock_t *c = &w->clock;
+    tracker_group_t *g = w->group;
+    uint8_t tag[TAG];
+    if (!c->read || !c->sample || !trusted(&w->saved) || !g->saved.id ||
+        (len != CLOCK_REQUEST + TAG && len != CLOCK_REPLY + TAG) ||
+        p[2] != 1 || get(p + 4) != g->saved.id ||
+        !wifi_auth_tag(w, from, p, len - TAG, tag) ||
+        mbedtls_ct_memcmp(tag, p + len - TAG, TAG)) return;
+    if (p[3] == 1 && len == CLOCK_REQUEST + TAG && !get(p + 12)) {
+        uint64_t until, time = c->read(c->ctx, g->saved.id, &until);
+        uint8_t frame[CLOCK_REPLY + TAG];
+        memcpy(frame, p, CLOCK_REQUEST);
+        // Kind 3 offers a floor only. Receiving a request cannot establish
+        // time. The requester must first prove freshness with its challenge.
+        frame[3] = time ? 2 : 3;
+        if (!time) {
+            time = wifi_relative_origin(g);
+            until = PREF_TIME_UTC;
+        }
+        put(frame + 12, from);
+        put(frame + 32, time);
+        put(frame + 40, until);
+        if (wifi_auth_tag(w, g->device, frame, CLOCK_REPLY, frame + CLOCK_REPLY))
+            send_bytes(w, frame, sizeof(frame));
+    } else if ((p[3] == 2 || p[3] == 3) && len == CLOCK_REPLY + TAG && c->outstanding &&
+               c->group == g->saved.id && get(p + 12) == g->device &&
+               !memcmp(p + 20, c->challenge, sizeof(c->challenge))) {
+        uint32_t rtt = (c->now ? c->now(c->ctx) : g->now) - c->sent;
+        uint64_t time = get(p + 32), until = get(p + 40), local_until;
+        if (rtt > MAX_RTT_MS || time > UINT64_MAX - rtt / 2) return;
+        uint64_t local = c->read(c->ctx, c->group, &local_until);
+        if (p[3] == 3) {
+            if (local || until != PREF_TIME_UTC || time < PREF_TIME_RELATIVE || time >= until) return;
+            uint64_t origin = wifi_relative_origin(g);
+            if (time < origin) time = origin;
+        }
+        // With equally fresh UTC clocks follow only the lowest visible ID.
+        // Relative clocks can have restarted in isolated parts of a table.
+        // They move forward together once a live exchange is possible.
+        if (local >= PREF_TIME_UTC && until == local_until) {
+            if (from >= g->device) return;
+            for (unsigned i = 0; i < GROUP_PEERS; ++i)
+                if (g->peers[i].id && !g->peers[i].reserved && g->peers[i].id < from) return;
+        }
+        c->sample(c->ctx, c->group, time + rtt / 2, until);
+    }
+}
+
 static void receive(void *ctx, uint64_t from, const uint8_t *p, size_t len)
 {
     wifi_sync_t *w = ctx;
+    if (p[1] == 'C') {
+        receive_clock(w, from, p, len);
+        return;
+    }
     if (p[1] == 'J') {
         pair_link_receive(&w->link, from, p, len);
         return;
@@ -258,7 +386,7 @@ void wifi_sync_reset(wifi_sync_t *w)
 
 bool wifi_sync_init(wifi_sync_t *w, tracker_group_t *g, uint64_t device, group_io_t io,
                     bool (*random)(void *, uint8_t *, size_t),
-                    const uint8_t *legacy, const bool *known, const uint8_t *blob, size_t len)
+                    const uint8_t *legacy, const uint8_t *blob, size_t len)
 {
     wifi_sync_reset(w);
     w->group = g;
@@ -273,11 +401,12 @@ bool wifi_sync_init(wifi_sync_t *w, tracker_group_t *g, uint64_t device, group_i
         blob += DISK;
         len -= DISK;
     }
-    if (!group_init(g, device, io, legacy, known, blob, len) ||
+    if (!group_init(g, device, io, legacy, blob, len) ||
         (trusted(s) && (!g->saved.id && !g->saved.joining)) ||
         (s->shared.network.ssid[0] && !s->revision) ||
         (s->pending && (!trusted(s) || !s->local.network.ssid[0]))) goto invalid;
     g->private_ctx = w;
+    g->auth_tag = trusted(s) ? settings_tag : NULL;
     g->private_store = store;
     g->private_receive = receive;
     g->admission_pending = g->saved.joining && !trusted(s);
@@ -286,7 +415,7 @@ bool wifi_sync_init(wifi_sync_t *w, tracker_group_t *g, uint64_t device, group_i
 
 invalid:
     mbedtls_platform_zeroize(s, sizeof(*s));
-    group_init(g, device, io, legacy, known, NULL, 0);
+    group_init(g, device, io, legacy, NULL, 0);
     g->storage_error = true;
     return false;
 }
@@ -339,6 +468,7 @@ void wifi_sync_tick(wifi_sync_t *w, uint32_t now, bool online, bool busy)
     // an offer open, so a displayed one-time code cannot outlive its window.
     pair_link_tick(p, now);
     if (!g->saved.id || !trusted(&w->saved)) return;
+    clock_tick(w, now, busy);
     if (!busy && online && w->saved.pending && !w->saved.disabled && w->saved.revision != UINT64_MAX &&
         (!w->retry_save || now - w->last_save >= 3000)) {
         wifi_saved_t s = w->saved;

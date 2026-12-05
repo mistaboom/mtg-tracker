@@ -292,6 +292,13 @@ static void lost_ack(void)
     shields(1, 1);
     assert(transfer_cancel(tx(0)) == TX_ALREADY_ACCEPTED);
 
+    // Keep the radio while a credited recipient repeats its receipt. A
+    // quiet interval can expire without changing the saved handoff.
+    assert(transfer_needs_radio(tx(0), tx(0)->now));
+    assert(!transfer_needs_radio(tx(0), tx(0)->now + 3000));
+    sim_deliver(&air, &old_ack);
+    assert(transfer_needs_radio(tx(0), tx(0)->now));
+
     // Drop the confirmation back to the credited recipient. Its receipt
     // must be confirmable even after the sender starts the next transfer.
     air.pending = 0;

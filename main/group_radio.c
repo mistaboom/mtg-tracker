@@ -43,7 +43,7 @@ typedef struct {
 } received_t;
 
 // Keep the queue alive across radio restarts so a callback can never touch
-// freed storage. Everything except the bounded enqueue runs on the UI task.
+// freed storage. Only the LVGL owner drains these bounded queues.
 static StaticQueue_t queue_control;
 // Only task-context code copies these payloads. Keep queue control blocks
 // internal and leave scarce DMA memory available to Wi-Fi and the panel.
@@ -143,6 +143,11 @@ static esp_err_t setup_station(void)
 }
 static bool wifi_initialized, wifi_started, now_initialized, ready;
 static int64_t retry_us;
+// While changing drivers, the worker owns all station and driver state.
+// Only LVGL touches the public status, entropy policy and group engine.
+static bool changing;
+static atomic_bool finished;
+static bool requested_active, transition_ok;
 
 static uint64_t device_id(const uint8_t *mac)
 {
@@ -191,8 +196,9 @@ bool group_radio_send(void *ctx, const uint8_t *data, size_t size)
 {
     (void)ctx;
     // A transient search channel is not a place for joiners to wait.
+    if (changing) return false;
     if (plan.sweep && plan.member && data && size >= GROUP_WIRE_HEADER &&
-        !memcmp(data, "MG", 2) && data[2] == GROUP_WIRE_VERSION && data[3] == 1) return false;
+        !memcmp(data, "MG", 2) && data[2] == GROUP_SETTINGS_VERSION && data[3] == 1) return false;
     // A true result means queued locally. Periodic reconciliation repairs
     // loss, including dropped RX events. No per-recipient ACK is assumed.
     return ready && data && size && size <= GROUP_FRAME_MAX &&
@@ -202,7 +208,7 @@ bool group_radio_send(void *ctx, const uint8_t *data, size_t size)
 static void log_resources(void)
 {
     const uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
-    ESP_LOGI(TAG, "internal free %u, largest %u, minimum %u, LVGL stack low %u",
+    ESP_LOGI(TAG, "internal free %u, largest %u, minimum %u, radio worker stack low %u",
              (unsigned)heap_caps_get_free_size(caps), (unsigned)heap_caps_get_largest_free_block(caps),
              (unsigned)heap_caps_get_minimum_free_size(caps), (unsigned)uxTaskGetStackHighWaterMark(NULL));
 }
@@ -228,7 +234,6 @@ static esp_err_t start(void)
     xQueueReset(queue);
     xQueueReset(bulk);
     atomic_store_explicit(&dropped, 0, memory_order_relaxed);
-    dice_entropy_radio(RADIO_TRANSITION);
     wifi_init_config_t config = WIFI_INIT_CONFIG_DEFAULT();
     config.nvs_enable = false;
     // Only small connectionless frames. Leave internal RAM for panel DMA.
@@ -258,7 +263,6 @@ static esp_err_t start(void)
     memcpy(peer.peer_addr, broadcast, sizeof(broadcast));
     ESP_RETURN_ON_ERROR(esp_now_add_peer(&peer), TAG, "broadcast peer");
     ESP_RETURN_ON_ERROR(esp_now_register_recv_cb(receive), TAG, "receive callback");
-    dice_entropy_radio(RADIO_ON);
     ready = true;
     ESP_LOGI(TAG, "channel %d, broadcast registered, RX %u bytes", tuned,
              (unsigned)(sizeof(queue_data) + sizeof(queue_control) + sizeof(bulk_data) + sizeof(bulk_control) +
@@ -280,7 +284,6 @@ static esp_err_t stop(void)
     attempting = retrying = scanning = station_error = false;
     clear_secret(&active_profile, sizeof(active_profile));
     memset(&plan, 0, sizeof(plan));
-    dice_entropy_radio(RADIO_TRANSITION);
     if (now_initialized) {
         ESP_RETURN_ON_ERROR(esp_now_deinit(), TAG, "ESP-NOW shutdown");
         now_initialized = false;
@@ -294,37 +297,64 @@ static esp_err_t stop(void)
         ESP_RETURN_ON_ERROR(esp_wifi_deinit(), TAG, "Wi-Fi shutdown");
         wifi_initialized = false;
     }
-    // A failed shutdown retains the radio claim until cleanup succeeds.
-    dice_entropy_radio(RADIO_OFF);
     return ESP_OK;
+}
+
+static void change_driver(void *unused)
+{
+    (void)unused;
+    esp_err_t err = wifi_initialized ? stop() : ESP_OK;
+    if (err == ESP_OK && requested_active) {
+        err = start();
+        if (err != ESP_OK) stop();
+    }
+    transition_ok = err == ESP_OK;
+    atomic_store(&finished, true);
+#ifdef ESP_PLATFORM
+    vTaskDelete(NULL);
+#endif
+}
+
+static bool collect_driver(void)
+{
+    if (!atomic_load(&finished)) return false;
+    changing = false;
+    // Partial cleanup can retain ADC ownership without providing RF entropy.
+    dice_entropy_radio(ready ? RADIO_ON : wifi_initialized ? RADIO_TRANSITION : RADIO_OFF);
+    retry_us = transition_ok ? 0 : esp_timer_get_time() + 5000000;
+    return transition_ok;
 }
 
 static bool group_radio_set_active(bool active)
 {
+    if (changing && !collect_driver()) return false;
     if (ready && active) return true;
     if (!active && !wifi_initialized) {
         retry_us = 0;
         return true;
     }
     if (esp_timer_get_time() < retry_us) return false;
-    esp_err_t err = wifi_initialized ? stop() : ESP_OK;
-    if (err == ESP_OK && active) {
-        err = start();
-        if (err != ESP_OK) stop();
-    }
-    if (err == ESP_OK) {
-        retry_us = 0;
-        return true;
-    }
-    retry_us = esp_timer_get_time() + 5000000;
-    return false;
+    changing = true;
+    requested_active = active;
+    atomic_store(&finished, false);
+    dice_entropy_radio(RADIO_TRANSITION);
+#ifdef ESP_PLATFORM
+    if (xTaskCreate(change_driver, "radio", 5120, NULL, 2, NULL) == pdPASS) return false;
+    transition_ok = false;
+    atomic_store(&finished, true);
+#else
+    change_driver(NULL);
+#endif
+    return collect_driver();
 }
+
+bool group_radio_transitioning(void) { return changing; }
 
 const wifi_status_t *group_radio_status(void) { return &status; }
 
 bool group_radio_online(const wifi_profile_t *profile)
 {
-    return profile && ready && attempting && status.state == NET_ONLINE &&
+    return !changing && profile && ready && attempting && status.state == NET_ONLINE &&
            atomic_load(&linked) && atomic_load(&got_ip) && !atomic_load(&disconnected) &&
            !memcmp(profile, &active_profile, sizeof(active_profile));
 }
@@ -345,6 +375,18 @@ static void report(network_state_t state, uint8_t channel, uint32_t address)
     status.channel = channel;
     memcpy(status.ip, ip, sizeof(ip));
     ++status.generation;
+}
+
+bool group_radio_suspend(bool *failed)
+{
+    // Drop queued scans too. The next start resets the driver queues, channel
+    // plan and RAM profile. No network or membership record changes here.
+    if (status.scanning || status.count || status.scan_error || status.state != NET_OFF) {
+        status = (wifi_status_t){.generation = status.generation + 1};
+    }
+    bool stopped = group_radio_set_active(false);
+    *failed = !stopped && !changing;
+    return stopped;
 }
 
 bool group_radio_scan(void)
@@ -519,6 +561,7 @@ bool group_radio_service(tracker_group_t *group, uint32_t now,
 {
     bool active = group_active(group) || profile || status.scanning;
     if (!group_radio_set_active(active)) {
+        if (changing) return true; // Boot and scans can wait without reporting failure.
         if (status.scanning) finish_scan(0);
         report(profile ? NET_ERROR : NET_OFF, 0, 0);
         return false;

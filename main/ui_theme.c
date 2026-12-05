@@ -366,6 +366,25 @@ void mtg_style_brightness_slider(lv_obj_t *slider)
     lv_obj_set_ext_click_area(slider, MTG_SPACE_SM);
 }
 
+lv_obj_t *mtg_progress_bar(lv_obj_t *parent, int y)
+{
+    int width = lv_obj_get_content_width(parent);
+    int inset = mtg_action_inset(width) + MTG_SPACE_SM;
+    lv_obj_t *bar = lv_bar_create(parent);
+    lv_obj_remove_style_all(bar);
+    lv_obj_set_clickable(bar, false);
+    lv_obj_set_scrollable(bar, false);
+    lv_obj_set_size(bar, width - 2 * inset, MTG_SPACE_MD / 2);
+    lv_obj_set_pos(bar, inset, y);
+    bind_color(bar, FILL_SURFACE, LV_PART_MAIN);
+    bind_color(bar, FILL_ACCENT, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(bar, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    lv_obj_set_style_radius(bar, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
+    return bar;
+}
+
 void mtg_button_disable(lv_obj_t *button)
 {
     lv_obj_add_state(button, LV_STATE_DISABLED);
@@ -387,6 +406,13 @@ lv_obj_t *mtg_screen_create(void)
     lv_obj_set_scrollable(screen, false);
     mtg_style_screen(screen);
     return screen;
+}
+
+bool mtg_input_pressed(void)
+{
+    for (lv_indev_t *p = lv_indev_get_next(NULL); p; p = lv_indev_get_next(p))
+        if (lv_indev_get_state(p) == LV_INDEV_STATE_PRESSED) return true;
+    return false;
 }
 
 static void overlay_painted(lv_event_t *event)
@@ -422,6 +448,13 @@ lv_obj_t *mtg_overlay_prepare(lv_obj_t *panel, bool *painted)
 void mtg_overlay_guard(lv_obj_t *button, bool *painted)
 {
     lv_obj_add_event_cb(button, require_visible_overlay, LV_EVENT_PRESSED, painted);
+}
+
+void mtg_guard_until_drawn(lv_obj_t *button, bool *painted)
+{
+    *painted = false;
+    lv_obj_add_event_cb(button, overlay_painted, LV_EVENT_DRAW_POST, painted);
+    mtg_overlay_guard(button, painted);
 }
 
 lv_obj_t *mtg_label_create(lv_obj_t *parent, const char *text, const lv_font_t *font)
@@ -686,6 +719,15 @@ mtg_label_box_t mtg_page_caption(lv_obj_t *parent, int y, int height, mtg_text_r
     return box;
 }
 
+void mtg_status_message(lv_obj_t *parent, const char *title, const char *body)
+{
+    int top = MTG_PAGE_TITLE_BOTTOM + MTG_SPACE_LG;
+    int bottom = mtg_footer_y(lv_obj_get_content_height(parent), MTG_MIN_TOUCH) - MTG_SPACE_LG;
+    mtg_page_caption(parent, top, MTG_MIN_TOUCH, MTG_HEADING, title);
+    top += MTG_MIN_TOUCH;
+    mtg_page_caption(parent, top, bottom - top, MTG_CAPTION, body);
+}
+
 mtg_label_box_t mtg_dialog_message(lv_obj_t *parent, const char *text)
 {
     int footer = mtg_footer_y(lv_obj_get_content_height(parent), MTG_MIN_TOUCH);
@@ -712,6 +754,115 @@ void mtg_refit_actions(lv_obj_t *page)
         lv_obj_t *label = lv_obj_get_child(button, 0);
         fit_action(label, lv_obj_get_width(label), lv_obj_get_height(button));
     }
+}
+
+static lv_obj_t *value_row(lv_obj_t *parent, const char *name, const char *detail, int x, int y,
+                           int width, int height, bool selected, int margin)
+{
+    lv_obj_t *row = mtg_button_create(parent, width, height, selected);
+    lv_obj_set_pos(row, x, y);
+    int label_width = width - 2 * margin;
+    int name_h = height * 3 / 5;
+    mtg_label_box_t title = mtg_label_box(row, margin, 2, label_width, name_h - 2, 24);
+    mtg_label_box_t value = mtg_label_box(row, margin, name_h, label_width, height - name_h - 2, 16);
+    mtg_label_box_style(&title, MTG_HEADING, false);
+    // Use brighter title ink for the small second line on a raised surface.
+    mtg_label_box_style(&value, MTG_SECTION_SUMMARY, false);
+    value.max_px = 16;
+    if (selected) {
+        mtg_style_on_accent(title.label);
+        mtg_style_on_accent(value.label);
+    }
+    mtg_label_box_set_text(&title, name);
+    mtg_label_box_set_text(&value, detail);
+    return row;
+}
+
+lv_obj_t *mtg_value_row(lv_obj_t *parent, const char *name, const char *detail, int x, int y,
+                        int width, int height, bool selected, lv_event_cb_t cb, intptr_t arg)
+{
+    lv_obj_t *row = value_row(parent, name, detail, x, y, width, height, selected, MTG_SPACE_SM);
+    if (cb) lv_obj_add_event_cb(row, cb, LV_EVENT_CLICKED, (void *)arg);
+    return row;
+}
+
+enum { BOLT_W = 10, BOLT_H = 16, SMALL_W = 8, SMALL_H = 13, BOLT_GAP = 2, MAX_BOLTS = 3,
+       BOLT_INSET = MTG_SPACE_XS + BOLT_GAP };
+
+// Inclusive spans of the original charging symbol. Map both endpoints to
+// whole pixels so the small diagonal stays solid down to its one-pixel tip.
+static void draw_bolt(lv_layer_t *layer, int x, int y, lv_color_t ink, int width, int height)
+{
+    static const uint8_t spans[BOLT_H][2] = {
+        {5,8}, {4,7}, {4,7}, {3,6}, {3,6}, {2,5}, {2,9}, {1,8},
+        {0,7}, {4,6}, {3,5}, {3,5}, {3,4}, {2,3}, {1,2}, {1,1},
+    };
+    lv_draw_fill_dsc_t fill;
+    lv_draw_fill_dsc_init(&fill);
+    fill.color = ink;
+    for (int i = 0; i < height; ++i) {
+        int src = (i * (BOLT_H - 1) + (height - 1) / 2) / (height - 1);
+        int left = (spans[src][0] * (width - 1) + (BOLT_W - 1) / 2) / (BOLT_W - 1);
+        int right = (spans[src][1] * (width - 1) + (BOLT_W - 1) / 2) / (BOLT_W - 1);
+        lv_draw_fill(layer, &fill, &(lv_area_t){x + left, y + i, x + right, y + i});
+    }
+}
+
+void mtg_draw_charging_bolt(lv_layer_t *layer, int x, int y, lv_color_t ink)
+{
+    draw_bolt(layer, x, y, ink, BOLT_W, BOLT_H);
+}
+
+static void draw_rating(lv_event_t *event)
+{
+    lv_obj_t *row = lv_event_get_current_target(event);
+    unsigned count = (uintptr_t)lv_event_get_user_data(event);
+    lv_area_t bounds;
+    lv_obj_get_coords(row, &bounds);
+    int x = bounds.x1 + BOLT_INSET;
+    int y = bounds.y1 + (lv_area_get_height(&bounds) - SMALL_H) / 2;
+    lv_color_t ink = lv_obj_get_style_text_color(row, 0);
+    for (unsigned i = 0; i < count; ++i, x += SMALL_W + BOLT_GAP)
+        draw_bolt(lv_event_get_layer(event), x, y, ink, SMALL_W, SMALL_H);
+}
+
+lv_obj_t *mtg_rated_value_row(lv_obj_t *parent, const char *name, const char *detail, int x, int y,
+                              int width, int height, bool selected, unsigned bolts)
+{
+    // Mirror the strip on the right. Keep the same room in both states,
+    // and leave the full gutter empty for an unrated row.
+    bolts = LV_MIN(bolts, MAX_BOLTS);
+    int strip = (bolts ? bolts : MAX_BOLTS) * (SMALL_W + BOLT_GAP);
+    int margin = BOLT_INSET + strip + MTG_SPACE_XS / 2;
+    lv_obj_t *row = value_row(parent, name, detail, x, y, width, height, selected, margin);
+    if (bolts) {
+        bind_color(row, selected ? INK_ON_ACCENT : INK_TEXT, 0);
+        lv_obj_add_event_cb(row, draw_rating, LV_EVENT_DRAW_MAIN, (void *)(uintptr_t)bolts);
+    }
+    return row;
+}
+
+static void separate_taps(lv_event_t *event)
+{
+    // Only the current contact can generate the next Clicked event.
+    static bool repeated;
+    switch (lv_event_get_code(event)) {
+    case LV_EVENT_PRESSED: repeated = false; break;
+    case LV_EVENT_SHORT_CLICKED: {
+        lv_indev_t *finger = lv_event_get_indev(event);
+        repeated = finger && lv_indev_get_short_click_streak(finger) > 1;
+        break;
+    }
+    case LV_EVENT_CLICKED:
+        if (repeated) lv_event_stop_processing(event);
+        break;
+    default: break;
+    }
+}
+
+void mtg_separate_taps(lv_obj_t *button)
+{
+    lv_obj_add_event_cb(button, separate_taps, LV_EVENT_ALL, NULL);
 }
 
 lv_obj_t *mtg_action(lv_obj_t *parent, const char *text, int x, int y, int width, int height,

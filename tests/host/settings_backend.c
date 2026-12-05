@@ -20,6 +20,7 @@ static uint32_t scan_start;
 int test_panel_brightness = 100;
 esp_err_t test_panel_error, test_settings_read_error, test_settings_write_error;
 unsigned test_settings_commits;
+bool test_radio_starting, test_radio_failed;
 esp_err_t test_error_after_commit;
 
 // Each key keeps its pre-commit value so a failed Save can be followed by a
@@ -62,6 +63,7 @@ void test_settings_backend_reset(void)
     test_panel_brightness = 100;
     test_panel_error = test_settings_read_error = test_settings_write_error = ESP_OK;
     test_settings_commits = 0;
+    test_radio_starting = test_radio_failed = false;
     test_error_after_commit = ESP_OK;
 }
 
@@ -257,6 +259,8 @@ bool group_radio_online(const wifi_profile_t *p)
 
 bool group_radio_service(tracker_group_t *g, uint32_t now, const wifi_profile_t *p, bool busy)
 {
+    if (test_radio_starting) return true;
+    if (test_radio_failed) return false;
     if (radio_status.scanning && (busy || now - scan_start >= 12000)) {
         radio_status.scan_error = true;
         test_wifi_finish(radio_status.state);
@@ -301,10 +305,8 @@ void test_pair_host(tracker_group_t *g)
     group_saved_t saved = g->saved;
     assert(saved.id);
     g->io.store = peer_store;
-    assert(wifi_sync_init(&peer_wifi, g, g->device, g->io, peer_random, NULL, NULL, NULL, 0));
+    assert(wifi_sync_init(&peer_wifi, g, g->device, g->io, peer_random, NULL, NULL, 0));
     assert(group_create(g, saved.id, saved.name));
-    for (unsigned i = 0; i < PREF_COUNT; ++i)
-        assert(group_save(g, pref_at(i)->id, saved.prefs[i].value));
     wifi_sync_tick(&peer_wifi, lv_tick_get(), false, false);
 }
 
@@ -313,7 +315,7 @@ void test_pair_guest(tracker_group_t *g)
     assert(g->saved.joining);
     g->io.store = peer_store;
     assert(group_checkpoint(g));
-    assert(wifi_sync_init(&peer_wifi, g, g->device, g->io, peer_random, NULL, NULL, peer_record, peer_len));
+    assert(wifi_sync_init(&peer_wifi, g, g->device, g->io, peer_random, NULL, peer_record, peer_len));
     wifi_sync_tick(&peer_wifi, lv_tick_get(), false, false);
 }
 
@@ -336,4 +338,17 @@ void test_pair_network(const wifi_network_t *net, const char *password)
     unsigned pending = rx_count;
     wifi_sync_tick(&peer_wifi, lv_tick_get(), true, false);
     if (!peer_count) rx_count = pending;
+}
+
+bool group_radio_transitioning(void) { return test_radio_starting; }
+
+bool group_radio_suspend(bool *failed)
+{
+    *failed = false;
+    if (requested || radio_status.scanning || radio_status.state != NET_OFF) {
+        requested = false;
+        station = (wifi_profile_t){0};
+        test_wifi_finish(NET_OFF);
+    }
+    return group_radio_set_active(false);
 }

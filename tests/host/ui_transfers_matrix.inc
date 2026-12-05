@@ -34,7 +34,7 @@ static void connect_transfer_peer(transfer_peer_t *p, uint64_t id)
 {
     group_io_t io = {.ctx = p, .send = peer_transfer_send, .store = peer_accept_store,
                      .message = peer_transfer_message};
-    assert(group_init(&p->group, id, io, NULL, NULL, NULL, 0));
+    assert(group_init(&p->group, id, io, NULL, NULL, 0));
     assert(group_create(&p->group, device_group()->saved.id, "Table"));
     assert(transfer_init(&p->tx, &p->group, &p->model, id, peer_accept_store, NULL, NULL, 0));
     test_radio_connect(&p->group);
@@ -220,6 +220,16 @@ static void offer_during_settings(void)
     finger_up();
     assert_offer("From 000000123456", "Shield ×2");
     assert(!transfer_locked(device_transfers()));
+    // Exercise the same committed output path as a remote Font while the
+    // offer covers the brightness draft. Refit without dismissing or claiming.
+    uint8_t original_font = mtg_font_current();
+    assert(device_settings_save_font((original_font + 1) % MTG_FONT_COUNT));
+    advance_transfers(150);
+    assert_offer("From 000000123456", "Shield ×2");
+    assert_current_family(label_on(lv_layer_top(), "From 000000123456"));
+    assert(device_settings_save_font(original_font));
+    advance_transfers(150);
+    assert_current_family(label_on(offer_button("Receive"), "Receive"));
     tap_offer("Dismiss");
     advance_transfers(3000);
     assert_offer_closed(settings_screen);

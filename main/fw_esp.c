@@ -2,6 +2,7 @@
 #include "board_diagnostics.h"
 #include "board_restart.h"
 #include "esp_image_format.h"
+#include "esp_app_desc.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "esp_system.h"
@@ -19,7 +20,9 @@ static const char *TAG = "firmware";
 static const esp_partition_t *slot[2], *meta; // indexed by 'running'
 static esp_ota_handle_t writer;
 static esp_timer_handle_t deadline;
-static bool trial;
+static bool trial, missing_seal;
+
+bool fw_esp_missing_seal(void) { return missing_seal; }
 
 static void expired(void *unused)
 {
@@ -45,7 +48,13 @@ static size_t sector(bool running)
 
 static bool manifest(void *ctx, bool running, fw_manifest_t *m)
 {
-    return esp_partition_read(meta, sector(running), m, sizeof *m) == ESP_OK;
+    if (esp_partition_read(meta, sector(running), m, sizeof *m) != ESP_OK) return false;
+    if (running) {
+        missing_seal = true;
+        for (size_t j = 0; j < sizeof m->bytes; ++j)
+            if (m->bytes[j] != 0xff) missing_seal = false;
+    }
+    return true;
 }
 
 static bool read_slot(void *ctx, bool running, uint32_t off, uint8_t *out, size_t n)
@@ -171,8 +180,8 @@ bool fw_esp_start(fw_install_t *f, bool self_test_ok, bool safe)
     if (ok && r.phase == FW_IDLE && f->record.phase == FW_READY)
         board_diagnostics_fw(DIAG_SRC_USB, DIAG_UPDATE_STAGED);
     if (f->record.failed > r.failed) board_diagnostics_event(DIAG_FW_FAILED, f->record.failed);
-    ESP_LOGI(TAG, "slot=%s verified=%d running=%" PRIu32 " phase=%" PRIu32 " candidate=%" PRIu32
-             " failed-through=%" PRIu32 " handoff-safe=%d", slot[true]->label, ok, fw_version(&f->running),
+    ESP_LOGI(TAG, "slot=%s verified=%d running=%.32s phase=%" PRIu32 " candidate=%" PRIu32
+             " failed-through=%" PRIu32 " handoff-safe=%d", slot[true]->label, ok, esp_app_get_description()->version,
              f->record.phase, f->record.candidate, f->record.failed, safe);
     return ok;
 }

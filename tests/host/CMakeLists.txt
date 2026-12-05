@@ -19,8 +19,10 @@ add_executable(mtg_font_test test_font_faces.c)
 target_link_libraries(mtg_font_test PRIVATE mtg_fonts lvgl m)
 set(TRANSFER ${MAIN}/counter_inventory.c ${MAIN}/counter_transfer.c ${MAIN}/transfer_codec.c
     ${MAIN}/keyboard.c ${MAIN}/tracker_state.c)
-add_executable(mtg_ui_smoke ui_smoke.c settings_backend.c ${TRANSFER} ${MAIN}/device_transfers.c ${MAIN}/transfer_ui.c ${MAIN}/update_ui.c
-    ${MAIN}/preference.c ${MAIN}/tracker_group.c ${MAIN}/dice_entropy.c
+add_executable(mtg_ui_smoke ui_smoke.c settings_backend.c ${MAIN}/battery.c ${MAIN}/battery_ui.c ${TRANSFER} ${MAIN}/device_transfers.c ${MAIN}/transfer_ui.c
+    ${MAIN}/power_page.c ${MAIN}/device_power.c ${MAIN}/screen_timeout.c
+    ${MAIN}/update_ui.c ${MAIN}/update_page.c
+    ${MAIN}/preference.c ${MAIN}/tracker_group.c ${MAIN}/group_shutdown.c ${MAIN}/dice_entropy.c
     ${MAIN}/device_settings.c ${MAIN}/settings_ui.c ${MAIN}/theme_catalog.c
     ${MAIN}/keyboard_ui.c ${MAIN}/tracker_ui.c ${MAIN}/section_stack.c ${MAIN}/play_gesture.c ${MAIN}/page_slide.c ${MAIN}/play_markers.c
     ${MAIN}/ui_theme.c ${MAIN}/ui_palette.c ${MAIN}/number_picker.c
@@ -54,26 +56,29 @@ add_executable(mtg_motion_test ../test_dice_motion.c ${MAIN}/dice_motion.c
 target_link_libraries(mtg_motion_test PRIVATE m)
 
 set(QMI ../../managed_components/waveshare__qmi8658)
-add_executable(mtg_motion_worker_test test_board_motion.c ${MAIN}/board_motion.c ${QMI}/qmi8658.c)
+add_executable(mtg_motion_worker_test test_board_motion.c ${MAIN}/board_motion.c ${MAIN}/board_power_bus.c ${QMI}/qmi8658.c)
 target_include_directories(mtg_motion_worker_test PRIVATE stubs ${QMI}/include)
 target_link_libraries(mtg_motion_worker_test PRIVATE m)
 
+add_executable(mtg_clock_test test_preference_clock.c ${MAIN}/preference_clock.c)
 add_executable(mtg_restart_test test_board_restart.c)
 target_include_directories(mtg_restart_test PRIVATE stubs)
 
 add_executable(mtg_journal_test test_board_journal.c ${MAIN}/board_journal.c)
 target_include_directories(mtg_journal_test PRIVATE stubs)
-add_executable(mtg_power_log_test test_board_power_log.c ${MAIN}/board_power_log.c)
+add_executable(mtg_battery_test test_battery.c ${MAIN}/battery.c ${MAIN}/board_battery.c ${MAIN}/board_power_bus.c)
+target_include_directories(mtg_battery_test PRIVATE stubs)
+add_executable(mtg_power_log_test test_board_power_log.c ${MAIN}/board_power_log.c ${MAIN}/board_power_bus.c)
 target_include_directories(mtg_power_log_test PRIVATE stubs)
 
 add_executable(mtg_inventory_test test_inventory.c ${MAIN}/counter_inventory.c ${MAIN}/tracker_state.c ${MAIN}/keyboard.c)
-add_executable(mtg_transfer_test test_transfers.c group_sim.c ${TRANSFER} ${MAIN}/tracker_group.c
+add_executable(mtg_transfer_test test_transfers.c group_sim.c ${TRANSFER} ${MAIN}/tracker_group.c ${MAIN}/group_shutdown.c
     ${MAIN}/preference.c ${MAIN}/theme_catalog.c)
-add_executable(mtg_group_test test_groups.c ${TRANSFER} group_sim.c ${MAIN}/tracker_group.c
+add_executable(mtg_group_test test_groups.c ${TRANSFER} group_sim.c ${MAIN}/tracker_group.c ${MAIN}/group_shutdown.c
     ${MAIN}/preference.c ${MAIN}/theme_catalog.c)
 add_executable(mtg_group_radio_test test_group_radio.c ${MAIN}/radio_plan.c ${MAIN}/dice_entropy.c)
 target_include_directories(mtg_group_radio_test PRIVATE stubs)
-add_executable(mtg_schema_test test_group_schema.c ${TRANSFER} group_sim.c ${MAIN}/tracker_group.c
+add_executable(mtg_schema_test test_group_schema.c ${TRANSFER} group_sim.c ${MAIN}/tracker_group.c ${MAIN}/group_shutdown.c
     ${MAIN}/preference.c ${MAIN}/theme_catalog.c)
 target_include_directories(mtg_schema_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(mtg_schema_test PRIVATE PREFERENCE_DEFINITIONS="schema_preferences.def")
@@ -81,7 +86,7 @@ add_executable(mtg_entropy_test test_dice_entropy.c ${MAIN}/dice_entropy.c)
 target_include_directories(mtg_entropy_test PRIVATE stubs)
 
 enable_testing()
-foreach(suite mtg_inventory_test mtg_transfer_test mtg_schema_test mtg_group_radio_test mtg_group_test mtg_entropy_test mtg_state_test mtg_keyboard_test mtg_motion_test mtg_motion_worker_test mtg_restart_test mtg_journal_test mtg_power_log_test mtg_display_test mtg_touch_test mtg_cst_report_test mtg_ui_smoke mtg_font_test)
+foreach(suite mtg_inventory_test mtg_transfer_test mtg_schema_test mtg_group_radio_test mtg_group_test mtg_entropy_test mtg_state_test mtg_keyboard_test mtg_motion_test mtg_motion_worker_test mtg_clock_test mtg_restart_test mtg_journal_test mtg_battery_test mtg_power_log_test mtg_display_test mtg_touch_test mtg_cst_report_test mtg_ui_smoke mtg_font_test)
     target_include_directories(${suite} PRIVATE ${MAIN})
     # These test programs use C assertions, including in optimized builds.
     if(MSVC)
@@ -108,7 +113,7 @@ set_tests_properties(mtg_ui_smoke PROPERTIES FIXTURES_SETUP mtg_reference_frames
 add_test(NAME mtg_ui_swapped COMMAND mtg_ui_smoke --compare-swapped)
 set_tests_properties(mtg_ui_swapped PROPERTIES FIXTURES_REQUIRED mtg_reference_frames TIMEOUT 180)
 
-foreach(matrix play settings groups wifi transfers updates dice dice-swapped rapid graphics graphics-swapped)
+foreach(matrix radio power timeout battery play settings groups wifi transfers updates manual dice dice-swapped rapid graphics graphics-swapped)
     add_test(NAME mtg_ui_matrix_${matrix} COMMAND mtg_ui_smoke --matrix-${matrix})
     set_tests_properties(mtg_ui_matrix_${matrix} PROPERTIES TIMEOUT 900)
 endforeach()
@@ -124,8 +129,8 @@ set(WIFI ${MAIN}/wifi_sync.c ${MAIN}/pair_link.c)
 target_sources(mtg_ui_smoke PRIVATE ${WIFI} ${MAIN}/password_ui.c)
 target_link_libraries(mtg_ui_smoke PRIVATE mbedtls)
 add_executable(mtg_pair_test test_pair_link.c ${MAIN}/pair_link.c)
-add_executable(mtg_wifi_test test_wifi.c group_sim.c ${TRANSFER} ${WIFI}
-    ${MAIN}/radio_plan.c ${MAIN}/tracker_group.c ${MAIN}/preference.c ${MAIN}/theme_catalog.c)
+add_executable(mtg_wifi_test test_wifi.c ${MAIN}/preference_clock.c group_sim.c ${TRANSFER} ${WIFI}
+    ${MAIN}/radio_plan.c ${MAIN}/tracker_group.c ${MAIN}/group_shutdown.c ${MAIN}/preference.c ${MAIN}/theme_catalog.c)
 foreach(suite mtg_pair_test mtg_wifi_test)
     target_include_directories(${suite} PRIVATE ${MAIN})
     target_compile_options(${suite} PRIVATE -UNDEBUG)

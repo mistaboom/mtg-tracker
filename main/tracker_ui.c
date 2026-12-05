@@ -28,6 +28,11 @@ static mtg_label_box_t stat_rows[STAT_ROWS];
 
 static void play(void);
 
+bool tracker_ui_playing(void)
+{
+    return view_kind == PLAY_VIEW && lv_screen_active() == screen;
+}
+
 static void dismiss_save_error(lv_event_t *event)
 {
     (void)event;

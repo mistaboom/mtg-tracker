@@ -33,7 +33,7 @@ BAD_REDIRECTS = {
     "back_to_latest": f"https://{GITHUB}{RELEASES}/latest/download/tracker.bin",
 }
 CASES = (
-    "success", "chunked", "simultaneous", "peer_first", "handoff",
+    "success", "decline", "replaced_signature", "chunked", "simultaneous", "peer_first", "handoff",
     "empty", "empty_redirect", "current", "bad_tag", "wrong_repo", "other_repo",
     *BAD_REDIRECTS, "loop", *BAD_CERTS, "corrupt", "truncated", "extra",
     "disconnect", "bad_signature", "wrong_board", "wrong_version",
@@ -93,7 +93,8 @@ def plan(case, old_manifest, old_bin, new_manifest, new_bin):
     manifest = new_manifest.read_bytes()
     number = version(manifest)
     if case == "current":
-        number = version(old_manifest.read_bytes())
+        manifest = old_manifest.read_bytes()
+        number = version(manifest)
     if case == "wrong_version":
         number += 1
     tag = f"v{number}"
@@ -109,10 +110,12 @@ def plan(case, old_manifest, old_bin, new_manifest, new_bin):
     if case == "other_repo":
         destination = destination.replace("/mtg-tracker/", "/mtg-tracker-other/")
     yield GITHUB, RELEASES + "/latest", 404 if case == "empty" else destination
-    if case in ("empty", "empty_redirect", "current", "bad_tag", "wrong_repo", "other_repo", "overflow_tag"):
+    if case in ("empty", "empty_redirect", "bad_tag", "wrong_repo", "other_repo", "overflow_tag"):
         return
 
-    for name in ("tracker.manifest", "tracker.bin"):
+    # A check stops after the first manifest. Approval re-fetches the
+    # pinned manifest and must reject a replacement before requesting bytes.
+    for step, name in enumerate(("tracker.manifest", "tracker.manifest", "tracker.bin")):
         # A long, opaque query must survive the redirect unchanged.
         path = f"/asset/{name}?sig=mock%2Bvalue%3D&padding=" + "x" * 640
         url = f"https://{CDN}{path}"
@@ -143,9 +146,16 @@ def plan(case, old_manifest, old_bin, new_manifest, new_bin):
                 manifest += b"x"
             if case == "short_manifest":
                 manifest = manifest[:-1]
+            if step and case == "replaced_signature":
+                manifest = changed(manifest, -1)
+            if step and case == "replaced_image":
+                # A valid signature for this version but a different digest.
+                manifest = new_manifest.with_name("wrong_descriptor.manifest").read_bytes()
             yield CDN, path, manifest
-            if case in ("wrong_board", "bad_signature", "long_manifest", "short_manifest",
-                        "wrong_version", "peer_first", "factory_plan"):
+            if case in ("decline", "current", "wrong_board", "bad_signature", "long_manifest",
+                        "short_manifest", "wrong_version", "factory_plan"):
+                return
+            if step and case in ("peer_first", "replaced_signature", "replaced_image"):
                 return
         else:
             image = (old_bin if case == "wrong_descriptor" else new_bin).read_bytes()
@@ -189,6 +199,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def redirect(self, location):
         self.send_response(302)
+        if self.server.case == "empty_redirect":
+            # Duplicate Date invalidates only this optional time sample.
+            self.send_header("Date", "Thu, 01 Jan 2026 00:00:00 GMT")
         # GitHub redirects can carry large unrelated policy headers.
         self.send_header("X-Long-Unrelated-Header-Name-For-Fragment-Handling", "ignored")
         self.send_header("Content-Security-Policy", "default-src " + "https://example.invalid " * 250)
@@ -267,7 +280,7 @@ if __name__ == "__main__":
     files = list(map(Path, paths))
     cases = list(CASES)
     if files[2].with_name("wrong_descriptor.manifest").exists():
-        cases.append("wrong_descriptor")
+        cases.extend(("wrong_descriptor", "replaced_image"))
     with tempfile.TemporaryDirectory() as temp:
         trust, contexts = certificates(Path(temp))
         for case in cases:

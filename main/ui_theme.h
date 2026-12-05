@@ -54,6 +54,7 @@ lv_obj_t *mtg_action_list(lv_obj_t *parent, int x, int y, int width, int height)
 // Blend clipped rows into the page at each edge with more content to scroll to.
 void mtg_fade_scroll_edges(lv_obj_t *list);
 bool mtg_action_list_fit(lv_obj_t *list, int content_height);
+lv_obj_t *mtg_progress_bar(lv_obj_t *parent, int y);
 void mtg_style_brightness_slider(lv_obj_t *slider);
 lv_obj_t *mtg_divider_create(lv_obj_t *parent, int width);
 void mtg_style_overlay_label(lv_obj_t *label);
@@ -68,6 +69,10 @@ lv_obj_t *mtg_screen_create(void);
 // button against a press that still belongs to the preceding frame.
 lv_obj_t *mtg_overlay_prepare(lv_obj_t *panel, bool *painted);
 void mtg_overlay_guard(lv_obj_t *button, bool *painted);
+// Reuse the draw-before-press guard for a changing action outside a modal.
+// Keep its flag alive for the lifetime of the button.
+void mtg_guard_until_drawn(lv_obj_t *button, bool *painted);
+bool mtg_input_pressed(void);
 lv_obj_t *mtg_label_create(lv_obj_t *parent, const char *text, const lv_font_t *font);
 lv_obj_t *mtg_button_create(lv_obj_t *parent, int32_t width, int32_t height, bool primary);
 typedef enum { MTG_ACTION_PLAIN, MTG_ACTION_PRIMARY, MTG_ACTION_ACCENT_TEXT, MTG_ACTION_ABILITY } mtg_action_style_t;
@@ -116,6 +121,8 @@ void mtg_label_box_style(mtg_label_box_t *box, mtg_text_role_t role, bool expand
 
 mtg_label_box_t mtg_page_caption(lv_obj_t *parent, int y, int height, mtg_text_role_t role,
                                  const char *text);
+// A status page leaves room for context below the heading and a note above the footer.
+void mtg_status_message(lv_obj_t *parent, const char *title, const char *body);
 mtg_label_box_t mtg_dialog_message(lv_obj_t *parent, const char *text);
 lv_obj_t *mtg_page_heading(lv_obj_t *parent, const char *text);
 
@@ -126,6 +133,15 @@ typedef struct {
 
 void mtg_titled_value_set_text(const mtg_titled_value_t *boxes, const char *title, const char *value);
 
+// Two-line settings and preset controls share the same sizing and selected ink.
+lv_obj_t *mtg_value_row(lv_obj_t *parent, const char *name, const char *detail, int x, int y,
+                        int width, int height, bool selected, lv_event_cb_t cb, intptr_t arg);
+// Rated rows reserve matching margins even for zero bolts. The rating is decorative.
+lv_obj_t *mtg_rated_value_row(lv_obj_t *parent, const char *name, const char *detail, int x, int y,
+                              int width, int height, bool selected, unsigned bolts);
+void mtg_draw_charging_bolt(lv_layer_t *layer, int x, int y, lv_color_t ink);
+// Keep a rapid repeat from accepting a different action that replaced a button.
+void mtg_separate_taps(lv_obj_t *button);
 lv_obj_t *mtg_action(lv_obj_t *parent, const char *text, int x, int y, int width, int height,
                      mtg_action_style_t style, lv_event_cb_t cb, intptr_t value);
 // A lone action fills the same span as a pair, including on narrower editors.

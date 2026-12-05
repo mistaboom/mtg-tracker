@@ -12,7 +12,9 @@
 #include <string.h>
 
 enum { LEAVE_DICE_MS = 8000 };
-typedef enum { SINGLE_LOSS, OUTAGE, DISCONNECTED, LEAVE_DURING_WARMUP, LEAVE_DURING_READ } scenario_t;
+typedef enum {
+    SINGLE_LOSS, OUTAGE, DISCONNECTED, LEAVE_DURING_WARMUP, LEAVE_DURING_READ, BOOT_OFF, STOP_FAULT
+} scenario_t;
 static scenario_t scenario;
 static jmp_buf parked;
 static void (*run_worker)(void *);
@@ -37,7 +39,7 @@ i2c_master_bus_handle_t bsp_i2c_get_handle(void) { return registers; }
 static void leave_tray(void)
 {
     on_tray = false;
-    board_motion_set_active(false);
+    board_motion_request(true, false);
     left_at = now;
 }
 
@@ -74,10 +76,15 @@ uint32_t ulTaskNotifyTake(int clear, TickType_t wait)
     return 0;
 }
 
+static bool may_configure(void)
+{
+    return on_tray || scenario == BOOT_OFF || scenario == STOP_FAULT;
+}
+
 esp_err_t i2c_master_bus_add_device(i2c_master_bus_handle_t bus, const i2c_device_config_t *config,
                                     i2c_master_dev_handle_t *handle)
 {
-    assert(bus == registers && config->device_address == QMI8658_ADDRESS_HIGH && !attached && on_tray);
+    assert(bus == registers && config->device_address == QMI8658_ADDRESS_HIGH && !attached && may_configure());
     attached = true;
     *handle = registers;
     ++attachments;
@@ -86,7 +93,7 @@ esp_err_t i2c_master_bus_add_device(i2c_master_bus_handle_t bus, const i2c_devic
 
 esp_err_t i2c_master_bus_rm_device(i2c_master_dev_handle_t handle)
 {
-    assert(attached && handle == registers && !awake);
+    assert(attached && handle == registers && (!awake || scenario == STOP_FAULT));
     attached = false;
     ++releases;
     return ESP_OK;
@@ -95,7 +102,13 @@ esp_err_t i2c_master_bus_rm_device(i2c_master_dev_handle_t handle)
 esp_err_t i2c_master_transmit(i2c_master_dev_handle_t handle, const uint8_t *data, size_t size, int timeout_ms)
 {
     assert(attached && handle == registers && size == 2 && timeout_ms > 0);
-    assert(on_tray || (data[0] == QMI8658_CTRL7 && data[1] == QMI8658_DISABLE_ALL));
+    if (scenario == STOP_FAULT && !on_tray && faults < 4) {
+        assert(data[0] == QMI8658_CTRL7 && data[1] == QMI8658_DISABLE_ALL);
+        ++faults;
+        return ESP_ERR_TIMEOUT;
+    }
+    if (!on_tray && data[0] == QMI8658_CTRL7) assert(data[1] == QMI8658_DISABLE_ALL);
+    assert(may_configure() || (data[0] == QMI8658_CTRL7 && data[1] == QMI8658_DISABLE_ALL));
     registers[data[0]] = data[1];
     if (data[0] == QMI8658_CTRL7) awake = data[1] != QMI8658_DISABLE_ALL;
     return ESP_OK;
@@ -104,11 +117,11 @@ esp_err_t i2c_master_transmit(i2c_master_dev_handle_t handle, const uint8_t *dat
 esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t handle, const uint8_t *command, size_t command_size,
                                       uint8_t *data, size_t size, int timeout_ms)
 {
-    assert(attached && handle == registers && on_tray && command_size == 1);
+    assert(attached && handle == registers && may_configure() && command_size == 1);
     unsigned reg = command[0];
     assert(reg + size <= sizeof(registers));
     if (reg >= QMI8658_STATUS0) {
-        assert(awake && timeout_ms > 0 && timeout_ms <= 20);
+        assert(on_tray && awake && timeout_ms > 0 && timeout_ms <= 20);
         assert((reg == QMI8658_STATUS0 && size == 1) || (reg == QMI8658_AX_L && size == 12));
     }
     if (reg == QMI8658_WHO_AM_I && scenario == DISCONNECTED) {
@@ -139,7 +152,7 @@ static void run_scenario(scenario_t next)
     faults = published = attachments = releases = recovered = deadlines = 0;
     attached = awake = false;
     on_tray = true;
-    board_motion_set_active(true);
+    board_motion_request(true, true);
     if (!setjmp(parked)) run_worker(NULL);
     // Each scenario ends with an inactive session. A configured handle is
     // intentionally retained by the parked worker for the next visit.
@@ -149,6 +162,7 @@ static void run_scenario(scenario_t next)
         assert(!attached && !published && attachments == 2 && now == LEAVE_DICE_MS);
     board_motion_sample_t stale;
     assert(!board_motion_read(&stale));
+    if (next == STOP_FAULT) assert(faults == 4 && !awake && now > left_at && attachments == 3);
     if (next == SINGLE_LOSS) assert(faults == 1 && recovered > 0 && attachments == 1);
     if (next == OUTAGE) assert(faults > 1 && recovered > 0 && attachments == 2);
     if (next == LEAVE_DURING_WARMUP) assert(!published && left_at == 35 && now == left_at);
@@ -161,11 +175,17 @@ int main(void)
     registers[QMI8658_STATUS0] = 3;
     put_axis(QMI8658_AX_L, 4096); put_axis(QMI8658_AY_L, -8192); put_axis(QMI8658_AZ_L, -2048);
     put_axis(QMI8658_GX_L, 11520); put_axis(QMI8658_GY_L, -5760); put_axis(QMI8658_GZ_L, 2880);
+    scenario = BOOT_OFF;
+    awake = true; // MCU reset with both sensors left on.
+    board_motion_request(false, false);
     board_motion_init();
+    if (!setjmp(parked)) run_worker(NULL);
+    assert(!awake && !published && attachments == 1 && !now);
+    run_scenario(STOP_FAULT);
     run_scenario(SINGLE_LOSS);
     run_scenario(OUTAGE);
     run_scenario(DISCONNECTED);
     run_scenario(LEAVE_DURING_WARMUP);
     run_scenario(LEAVE_DURING_READ);
-    puts("motion worker: sample units, transfer budget, lost read, reattach, and interrupted sessions passed");
+    puts("motion worker: saved Off, park retries, sample units, bus faults and interrupted sessions passed");
 }

@@ -17,6 +17,10 @@ REPO = "mistaboom/mtg-tracker"
 PAGES = "https://mistaboom.github.io/mtg-tracker/"
 WEB = f"https://github.com/{REPO}/releases"
 POINTER = "install/index.html"
+# Git blob of the recovery guide generated before Settings → Update (82901eb).
+# Permit only this predecessor when staging a new version with the revised guide.
+RECOVERY = "recovery/index.html"
+PRE_MANUAL_GUIDE = "c121af8443f362af43fedbb9d42f6df4829bdbcc"
 # The publisher installation's public bot identity, also the author of the v11 Pages commits.
 PUBLISHER = dict(name="mistaboom-mtg-tracker-releases[bot]",
                  email="364689029+mistaboom-mtg-tracker-releases[bot]@users.noreply.github.com")
@@ -296,7 +300,8 @@ def publish(gh, version, validation, root, versioned, assets, validation_pointer
     check_source(gh, source)
     head = gh.pages_head()
     tree = gh.tree(head)
-    require(all(tree.get(p) == blob(d) for p, d in root.items() if p != POINTER),
+    root_changes = {p: d for p, d in root.items() if p != POINTER and tree.get(p) != blob(d)}
+    require(not root_changes or (root_changes.keys() == {RECOVERY} and tree.get(RECOVERY) == PRE_MANUAL_GUIDE),
             "install or review the public root files before releasing")
     pointers = {blob(root[POINTER])}
     for p in tree:
@@ -324,6 +329,7 @@ def publish(gh, version, validation, root, versioned, assets, validation_pointer
     current = {p: oid for p, oid in tree.items() if p.startswith(prefix)}
     message = f"Stage {tag} at {prefix} from public source {source}"
     if current:
+        require(not root_changes, "public root files changed since staging")
         require(current == {p: blob(d) for p, d in files.items()}, "conflicting versioned Pages files")
         # A retry must use the same source even if interrupted before tag creation.
         history = gh.api(f"/commits?sha={head}&path={quote(prefix + 'index.html')}&per_page=2")
@@ -334,7 +340,7 @@ def publish(gh, version, validation, root, versioned, assets, validation_pointer
                 "versioned directory changed since staging")
     else:
         require(tag not in tags and not matching, "tag or release already exists without matching Pages")
-        head = gh.commit(head, files, message)
+        head = gh.commit(head, {**root_changes, **files}, message)
     if tag in tags:
         check_tag(gh, tag, source)
     else:

@@ -5,6 +5,7 @@
 
 typedef struct {
     lv_color_t background, accent, text, muted, surface, surface_pressed, accent_pressed, on_accent;
+    lv_color_t battery_mint, battery_amber, battery_red;
     lv_color_t action_ink;   // Accent lettering stays readable on pressed controls.
     lv_color_t title;        // Bright title ink for tracker labels and edit controls.
     lv_color_t focused;      // Solid material shade for the expanded section.

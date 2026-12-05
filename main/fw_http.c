@@ -12,13 +12,14 @@
 enum { URL_LIMIT = 4096, REDIRECTS = 3, BATCH = 10 * FW_CHUNK };
 
 // Use IDF's streaming HTTP/1 parser on both targets. Retain only the
-// Location and two encoding headers. GitHub's unrelated headers can be large.
+// Location, two encoding headers and an optional Date. Other headers can be large.
 typedef struct {
     fw_tls_t tls;
     fw_sink_t sink;
     fw_manifest_t manifest;
     uint8_t input[2048], pending[BATCH];
-    char location[URL_LIMIT], field[40], encoding[32];
+    char location[URL_LIMIT], field[40], encoding[32], date[30];
+    bool seen_date, bad_date;
     size_t field_len, value_len, buffered;
     bool in_value, seen_location, transfer, encoded, discovery, binary, complete;
     uint32_t expected, received;
@@ -28,7 +29,10 @@ typedef struct {
 
 static bool finish_header(fetch_t *f)
 {
-    if (!strcasecmp(f->field, "Location")) {
+    if (!strcasecmp(f->field, "Date")) {
+        if (f->seen_date || f->value_len != sizeof(f->date) - 1) f->bad_date = true;
+        f->seen_date = true;
+    } else if (!strcasecmp(f->field, "Location")) {
         if (f->seen_location || !f->value_len) return false;
         f->seen_location = true;
     } else if (!strcasecmp(f->field, "Transfer-Encoding")) {
@@ -67,6 +71,15 @@ static int value(http_parser *p, const char *s, size_t n)
 {
     fetch_t *f = p->data;
     f->in_value = true;
+    // A malformed or duplicated Date can only disqualify the clock sample.
+    if (!strcasecmp(f->field, "Date")) {
+        if (!f->bad_date && n < sizeof(f->date) - f->value_len && !memchr(s, 0, n)) {
+            memcpy(f->date + f->value_len, s, n);
+            f->value_len += n;
+            f->date[f->value_len] = 0;
+        } else f->bad_date = true;
+        return 0;
+    }
     bool location = !strcasecmp(f->field, "Location");
     if (!location && strcasecmp(f->field, "Transfer-Encoding") &&
         strcasecmp(f->field, "Content-Encoding")) return 0;
@@ -84,6 +97,7 @@ static int headers(http_parser *p)
     fetch_t *f = p->data;
     if (!finish_header(f) || p->upgrade) return -1;
     f->status = p->status_code;
+    if (f->tls.date && f->seen_date && !f->bad_date) f->tls.date(f->date);
     if (f->discovery || f->status != 200) {
         // Never parse release HTML, an error page or a redirect body.
         http_parser_pause(p, 1);
@@ -166,6 +180,7 @@ static fw_result_t request(fetch_t *f, const char *host, const char *path)
     // path can point into location. It is safe to reuse it after sending.
     f->field[0] = f->location[0] = 0;
     f->field_len = f->value_len = f->received = f->buffered = f->status = 0;
+    f->seen_date = f->bad_date = false;
     f->in_value = f->seen_location = f->transfer = f->encoded = f->complete = false;
     f->result = HTTP_OK_MORE;
     http_parser parser = {0};
@@ -258,22 +273,27 @@ static fw_result_t asset(fetch_t *f, uint32_t version, bool binary)
     return HTTP_PROTOCOL;
 }
 
-fw_result_t fw_http_fetch(fw_tls_t tls, fw_sink_t sink, uint32_t floor)
+fw_result_t fw_http_fetch(fw_tls_t tls, fw_sink_t sink,
+                          const fw_manifest_t *approved, fw_manifest_t *found)
 {
+    if (!sink.active || (approved ? !sink.submit : !found)) return HTTP_REJECTED;
     fetch_t *f = calloc(1, sizeof *f);
     if (!f) return HTTP_NETWORK;
     f->tls = tls;
     f->sink = sink;
-    uint32_t version = 0;
-    fw_result_t result = discover(f, &version);
-    if (result == HTTP_OK_MORE && version <= floor) result = HTTP_CURRENT;
+    uint32_t version = approved ? fw_version(approved) : 0;
+    fw_result_t result = approved ? HTTP_OK_MORE : discover(f, &version);
     if (result == HTTP_OK_MORE) result = asset(f, version, false);
     if (result == HTTP_OK_MORE && fw_version(&f->manifest) != version) result = HTTP_REJECTED;
-    if (result == HTTP_OK_MORE) {
+    if (result == HTTP_OK_MORE && !sink.active(sink.ctx)) result = HTTP_CANCELLED;
+    if (result == HTTP_OK_MORE && !approved) {
+        *found = f->manifest;
+        result = HTTP_FOUND;
+    } else if (result == HTTP_OK_MORE) {
         fw_delivery_t offer = {.manifest = &f->manifest};
-        result = sink.active(sink.ctx) ? sink.submit(sink.ctx, &offer) : HTTP_CANCELLED;
+        result = sink.submit(sink.ctx, &offer);
+        if (result == HTTP_OK_MORE) result = asset(f, version, true);
     }
-    if (result == HTTP_OK_MORE) result = asset(f, version, true);
     free(f);
     return result;
 }

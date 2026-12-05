@@ -1,12 +1,12 @@
 #include "group_sim.h"
 #include <assert.h>
 
-// Inspect actual v1 frames. The reply adds a destination and ticket before
-// the snapshot, whose records are stable-ID/value/revision/writer tuples.
-enum { SNAPSHOT = 1, REPLY = 3, RECORD = 19 };
+// Inspect actual v2 frames. A reply adds a destination and ticket.
+enum { SNAPSHOT = 1, REPLY = 3, RECORD = 29 };
 
 static uint8_t *record(sim_frame_t *f, uint16_t id)
 {
+    assert(f->bytes[2] == 2);
     assert(f->bytes[3] == SNAPSHOT || f->bytes[3] == REPLY);
     size_t count = f->bytes[3] == REPLY ? 44 : 28;
     assert(f->len == count + 1 + RECORD * f->bytes[count]);
@@ -38,14 +38,14 @@ int main(void)
     group_discover(b, true);
     sim_tick(&air, 50);
     sim_frame_t beacon = sim_take(&air, 0);
-    assert(!record(&beacon, PREF_PRIVATE) && !record(&beacon, PREF_FONT));
+    assert(!record(&beacon, PREF_PRIVATE) && record(&beacon, PREF_FONT));
     sim_deliver(&air, &beacon);
     assert(group_join(b, 42));
     sim_tick(&air, 50);
     sim_frame_t request = sim_take(&air, 0);
     sim_deliver(&air, &request);
     sim_frame_t reply = sim_take(&air, 0);
-    assert(!record(&reply, PREF_PRIVATE) && !record(&reply, PREF_FONT));
+    assert(!record(&reply, PREF_PRIVATE) && record(&reply, PREF_FONT));
 
     // Model another schema that lacks OPTIONAL and treats our PRIVATE ID
     // as shared. Its revision must never replace our local-only value.
@@ -58,20 +58,25 @@ int main(void)
     assert(group_value(b, PREF_OPTIONAL) == pref_find(PREF_OPTIONAL)->default_value);
     sim_tick(&air, 50);
     sim_frame_t first = sim_take(&air, 0);
-    assert(!record(&first, PREF_OPTIONAL) && !record(&first, PREF_PRIVATE));
+    uint8_t *optional = record(&first, PREF_OPTIONAL);
+    assert(optional && !record(&first, PREF_PRIVATE));
+    assert(optional[2] == pref_find(PREF_OPTIONAL)->default_value);
+    for (unsigned j = 3; j < RECORD; ++j) assert(!optional[j]);
+    sim_deliver(&air, &first);
+    assert(group_value(a, PREF_OPTIONAL) == 61);
 
     // A private Save persists without advancing shared time or queuing a send.
     uint64_t clock = b->saved.clock;
     assert(group_save(b, PREF_PRIVATE, 73));
-    assert(group_save(b, PREF_FONT, MTG_FONT_CRIMSON_PRO));
     sim_tick(&air, 50);
     assert(!air.pending && b->saved.clock == clock);
+    assert(group_save(b, PREF_FONT, MTG_FONT_CRIMSON_PRO));
     assert(group_save(b, PREF_OPTIONAL, 81));
     sim_tick(&air, 50);
     sim_frame_t update = sim_take(&air, 0);
-    assert(update.bytes[3] == SNAPSHOT && !record(&update, PREF_PRIVATE) && !record(&update, PREF_FONT));
+    assert(update.bytes[3] == SNAPSHOT && !record(&update, PREF_PRIVATE) && record(&update, PREF_FONT));
     sim_frame_t foreign = update;
-    uint8_t *font = record(&foreign, PREF_OPTIONAL);
+    uint8_t *font = record(&foreign, PREF_OPTIONAL); // A duplicate shared ID rejects the packet.
     relabel(font, PREF_FONT);
     font[2] = MTG_FONT_MONOSPACE;
     sim_deliver(&air, &foreign);
@@ -84,6 +89,7 @@ int main(void)
     sim_boot(&air.node[0]);
     sim_boot(&air.node[1]);
     assert(group_value(a, PREF_OPTIONAL) == 81);
+    assert(group_value(a, PREF_FONT) == MTG_FONT_CRIMSON_PRO);
     assert(group_value(a, PREF_PRIVATE) == 62 && group_value(b, PREF_PRIVATE) == 73);
     return 0;
 }

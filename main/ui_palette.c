@@ -101,6 +101,11 @@ mtg_palette_t mtg_palette_for(mtg_theme_id_t id)
     lv_color_t panels = hardest_backing(pole, bg, p.focused);
     lv_color_t buttons = hardest_backing(pole, p.surface, p.surface_pressed);
     lv_color_t controls = hardest_backing(pole, panels, buttons);
+    // Preserve the status hues on both the page and the expanded play panel.
+    bool light = lv_color_eq(pole, lv_color_black());
+    p.battery_mint = readable(lv_color_hex(light ? 0x087455 : 0x79c6a5), panels, pole);
+    p.battery_amber = readable(lv_color_hex(light ? 0x975600 : 0xe5af58), panels, pole);
+    p.battery_red = readable(lv_color_hex(light ? 0xbb2338 : 0xff606a), panels, pole);
     lv_color_t title = lv_color_hex(seeds.title);
     p.title = readable(lv_color_mix(title, pole, 224), controls, pole);
     p.text = readable(lv_color_mix(pole, title, 220), hardest_backing(pole, controls, tray), pole);

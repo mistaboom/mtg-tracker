@@ -22,7 +22,7 @@ def slot(sequence, kind, detail, value):
 
 class UpdateDiagnostics(unittest.TestCase):
     def test_decode(self):
-        events = [(12, 0, 42), (16, 0, 75), (17, 1, 5), (17, 2, 10),
+        events = [(12, 0, 42), (16, 0, 75), (17, 1, 1), (17, 2, 1), (17, 1, 5), (17, 2, 10),
                   (17, 3, 11), (17, 255, 255), (255, 255, 255)]
         image = b"".join(slot(i, *event) for i, event in enumerate(events))
         output = StringIO()
@@ -30,8 +30,9 @@ class UpdateDiagnostics(unittest.TestCase):
             diag.decode(image)
         log = output.getvalue()
         for expected in ("firmware ready release=42", "firmware progress 75%",
-                         "source=https status=network", "source=peer status=start",
-                         "source=usb-or-recovered-seal status=staged",
+                         "source=https status=check (metadata)", "source=peer status=check (metadata)",
+                         "source=https status=network", "source=peer status=start (transfer)",
+                         "source=usb-or-recovered-seal status=staged (saved image)",
                          "source=unknown status=unknown", "unsupported version=1 kind=255"):
             self.assertIn(expected, log)
         self.assertNotIn("private-query", log)

@@ -1,4 +1,8 @@
 #include "board_touch.h"
+#ifdef ESP_PLATFORM
+#include "board_battery.h"
+#include "board_preference_clock.h"
+#endif
 #include "board_diagnostics.h"
 #include "board_motion.h"
 #include "board_cst_report.h"
@@ -207,6 +211,10 @@ void board_inputs_start(lv_display_t *display)
     esp_err_t err;
     while ((err = bsp_i2c_init()) != ESP_OK) wait_for_input_retry("I2C bus", err);
     board_diagnostics_power();
+#ifdef ESP_PLATFORM
+    board_preference_clock_start();
+    board_battery_start();
+#endif
     err = attach_touch(display);
     board_motion_init();
     while (err != ESP_OK) {

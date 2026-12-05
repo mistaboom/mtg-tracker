@@ -2,4 +2,7 @@
 // Never reuse an ID. Rows can be reordered. Values currently fit in one byte.
 PREFERENCE(THEME,      1, "theme",      MTG_THEME_DEFAULT,     mtg_theme_valid,     true, true, set_theme)
 PREFERENCE(BRIGHTNESS, 2, "brightness", DEVICE_BRIGHTNESS_MAX, pref_brightness_valid, true, true, set_brightness)
-PREFERENCE(FONT,       3, NULL,         MTG_FONT_DEFAULT,      mtg_font_valid,        false, false, set_font)
+PREFERENCE(FONT,       3, NULL,         MTG_FONT_DEFAULT,      mtg_font_valid,        true,  false, set_font)
+PREFERENCE(RADIO,      4, NULL,         1,                     pref_switch_valid,    true,  false, set_radio)
+PREFERENCE(MOTION,     5, NULL,         1,                     pref_switch_valid,    true,  false, set_motion)
+PREFERENCE(TIMEOUT,    6, NULL,         0,                     pref_timeout_valid,   true,  false, set_timeout)

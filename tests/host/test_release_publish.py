@@ -136,6 +136,36 @@ class Transaction(unittest.TestCase):
         self.publish(source=SOURCE)
         self.assertEqual(self.gh.tags["v8"], SOURCE)
 
+    def test_manual_guide_transition_only_on_fresh_stage(self):
+        import distribution
+        guide = distribution.root_files()[p.RECOVERY]
+        with patch.dict(ROOT, {p.RECOVERY: guide}):
+            tree = self.gh.tree(self.gh.tip)
+            tree[p.RECOVERY] = p.blob(b"unexpected guide")
+            with self.assertRaisesRegex(ValueError, "public root"):
+                self.publish(13, False)
+            tree[p.RECOVERY] = p.PRE_MANUAL_GUIDE
+            tree["README.md"] = p.blob(b"unreviewed")
+            with self.assertRaisesRegex(ValueError, "public root"):
+                self.publish(13, False)
+            self.assertEqual(self.gh.events, [])
+
+            tree["README.md"] = p.blob(ROOT["README.md"])
+            tree["versions/12/index.html"] = p.blob(b"historical")
+            self.publish(13, False)
+            final = self.gh.tree(self.gh.tip)
+            self.assertEqual(final[p.RECOVERY], p.blob(guide))
+            self.assertEqual(final["versions/12/index.html"], tree["versions/12/index.html"])
+            self.assertEqual(self.gh.history[p.RECOVERY], self.gh.history["versions/13/index.html"])
+            self.gh.events.clear()
+            self.publish(13, False)
+            self.assertEqual(self.gh.events, ["browser", "anonymous", "browser"])
+            self.gh.events.clear()
+            final[p.RECOVERY] = p.PRE_MANUAL_GUIDE
+            with self.assertRaisesRegex(ValueError, "changed since staging"):
+                self.publish(13, False)
+            self.assertEqual(self.gh.events, [])
+
     def test_unexpected_pages_root_rejected_before_write(self):
         self.gh.tree(self.gh.tip)["main/main.c"] = "unexpected"
         with self.assertRaisesRegex(ValueError, "unexpected file"):

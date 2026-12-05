@@ -2,6 +2,41 @@
 #include <assert.h>
 #include <string.h>
 
+static void legacy_u64(uint8_t *p, uint64_t n)
+{
+    for (unsigned j = 0; j < 8; ++j) p[j] = (uint8_t)(n >> (8*j));
+}
+
+size_t sim_legacy_member(uint8_t *out, uint64_t table, uint64_t writer, int font)
+{
+    // Original stable IDs in non-catalog order. Font was local and unversioned.
+    const size_t len = 45 + 19 * (font < 0 ? 2 : 3);
+    memset(out, 0, len);
+    memcpy(out, "MS\1", 3);
+    legacy_u64(out + 4, table);
+    legacy_u64(out + 20, 14);
+    memcpy(out + 28, "Table", 5);
+    out[44] = font < 0 ? 2 : 3;
+    out[45] = 2;
+    out[47] = 71;
+    legacy_u64(out + 48, 7);
+    legacy_u64(out + 56, writer);
+    out[64] = 1;
+    out[66] = 18;
+    legacy_u64(out + 67, 9);
+    legacy_u64(out + 75, writer);
+    if (font >= 0) {
+        out[83] = 3;
+        out[85] = (uint8_t)font;
+    }
+    return len;
+}
+
+static uint64_t edit_time(void *ctx)
+{
+    return ((sim_node_t *)ctx)->edit_ms;
+}
+
 static bool transmit(void *ctx, const uint8_t *bytes, size_t len)
 {
     sim_node_t *node = ctx;
@@ -101,13 +136,16 @@ void sim_boot(sim_node_t *node)
     node->ms = 0;
     group_io_t io = {
         .ctx = node, .send = transmit, .store = persist,
-        .apply = apply, .message = receive_message,
+        .apply = apply, .message = receive_message, .edit_time = edit_time,
     };
     if (node->restore) assert(node->restore(node, io));
-    else assert(group_init(&node->group, node->id, io, NULL, NULL,
+    else assert(group_init(&node->group, node->id, io, NULL,
                       node->len ? node->flash : NULL, node->len));
-    for (unsigned i = 0; i < PREF_COUNT; ++i)
-        node->applied[i] = group_value(&node->group, pref_at(i)->id);
+    for (unsigned i = 0; i < PREF_COUNT; ++i) {
+        uint16_t id = pref_at(i)->id;
+        node->applied[i] = id == PREF_RADIO ? group_radio_enabled(&node->group)
+                                           : group_value(&node->group, id);
+    }
     if (node->transfers) sim_enable_transfers(node);
 }
 
@@ -141,6 +179,7 @@ void sim_tick(sim_t *air, uint32_t ms)
 {
     for (unsigned i = 0; i < SIM_NODES; ++i) {
         sim_node_t *node = &air->node[i];
+        if (node->edit_ms) node->edit_ms += ms;
         if (!node->on) continue;
         node->ms += ms;
         if (node->service) node->service(node);

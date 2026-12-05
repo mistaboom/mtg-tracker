@@ -95,7 +95,7 @@ strong{{color:#653400}}footer{{margin-top:2rem;padding-top:1rem;border-top:1px s
 
 
 def root_files() -> dict[str, bytes]:
-    """Bootstrap only. Preserve any already promoted install/index.html."""
+    """Reviewed site root. Preserve any already promoted install/index.html."""
     readme = f"""# MTG Tracker installation site
 
 [Install MTG Tracker]({PAGES}install/)
@@ -119,8 +119,11 @@ This branch serves the installer. See the [project guide]({REPO}#readme),
 <p><a href="../recovery/">Help for existing trackers</a></p>"""),
         "recovery/index.html": _page("Keep your tracker data", """<p><strong>Stop before using the factory installer on an existing tracker.</strong> It erases games, settings and network information.</p>
 <h2>Normal updates</h2>
-<p>On a tracker with online updates, hold KEY3 and open Settings → Wi-Fi to join a 2.4 GHz network. The tracker checks for newer signed releases. You can also receive an update offline from a compatible tracker in your confirmed group.</p>
-<p>Check Settings for progress. Finish any counter handoff. When prompted, use Restart now after your game, or Next power-on to keep playing.</p>
+<p>Hold KEY3. The version under Update in Settings is the one running now. Open <b>Settings → Update</b> to check once. GitHub needs Wi-Fi. A nearby paired tracker can supply its verified running version without a router. If wireless is off, turn it on in Power, save and return to Update.</p>
+<p>Review the version and source on each receiving tracker. Choose <b>Download</b> or <b>Not now</b>. You can keep playing during a download. If a check fails, fix the connection and tap Check again.</p>
+<p>When firmware is ready, finish any handoff and protect unsaved play. Choose Restart now or Next power-on. You can revisit Restart choices without wireless.</p>
+<p>If there is no Update row, older signed builds may check on their own while online and idle. Connect to a 2.4 GHz network in Settings and check progress there. Use compatible firmware across the group for nearby updates.</p>
+<p>An unsigned development build needs signed firmware over USB. Only if every bit of data is disposable, you can set it up as new with the current signed factory installer. This erases the entire board.</p>
 <h2>Older trackers or interrupted installations</h2>
 <p>If you need saved data, leave the board unchanged. Contact the person who set it up or the project maintainer for a data-preserving migration or recovery. They must check the layout and signing key and verify a private backup before writing. Never post a backup, password or pairing code publicly.</p>
 <p>Maintainers can follow the <a href="https://github.com/mistaboom/mtg-tracker/blob/main/docs/firmware-releases.md">backup, migration and recovery guide</a>.</p>

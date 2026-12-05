@@ -3,7 +3,7 @@
 #include "lvgl.h"
 
 // Prepare the left neighbor before the slide takes its snapshot.
-lv_obj_t *transfer_ui_create(void);
+lv_obj_t *transfer_ui_create(lv_event_cb_t play, lv_event_cb_t power);
 void transfer_ui_prepare(void);
 bool transfer_ui_can_leave(void);
 // Service on every screen, including Settings and Dice.

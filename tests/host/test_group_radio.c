@@ -116,6 +116,25 @@ static void shutdown_failures(void)
     }
 }
 
+static void suspend_during_scan(void)
+{
+    tracker_group_t g = {.device = 4, .saved.id = 123};
+    assert(group_radio_scan() && group_radio_service(&g, 0, NULL, false));
+    assert(rf && espnow && scan_in_progress);
+    bool failed;
+    fault = NOW_STOP;
+    assert(!group_radio_suspend(&failed) && failed && !dice_entropy_word());
+    fault = NONE;
+    now += 5000000;
+    assert(group_radio_suspend(&failed) && !failed);
+    assert(!rf && !driver && !espnow && !scan_in_progress && !status.scanning);
+    assert(host_entropy_active && dice_entropy_word() && !group_radio_send(NULL, mac, 1));
+    assert(group_radio_suspend(&failed) && !failed);
+    assert(g.saved.id == 123 && group_radio_service(&g, 20, NULL, false));
+    assert(rf && espnow && !host_entropy_active && group_radio_send(NULL, mac, 1));
+    assert(group_radio_suspend(&failed));
+}
+
 static void station_lifecycle(void)
 {
     tracker_group_t g = {.device = 4};
@@ -291,7 +310,7 @@ static void rendezvous(void)
 {
     tracker_group_t g = {.device = 12, .discovering = true};
     radio_plan_t p = {0};
-    uint8_t frame[40] = {'M','G',1,1,99};
+    uint8_t frame[40] = {'M','G',GROUP_SETTINGS_VERSION,1,99};
     uint32_t ms = UINT32_MAX - 500;
     unsigned visited = 0;
     for (unsigned i = 0; i < 100; ++i, ms += 25) {
@@ -358,6 +377,7 @@ int main(void)
     startup_failures();
     queue_handoff();
     shutdown_failures();
+    suspend_during_scan();
     station_lifecycle();
     scan_results();
     hidden_station();

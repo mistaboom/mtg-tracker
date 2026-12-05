@@ -97,7 +97,10 @@ def describe(kind, detail, data):
     if kind == 17:
         source = SOURCES[detail] if detail < len(SOURCES) else "unknown"
         status = UPDATE_STATES[data[0]] if data[0] < len(UPDATE_STATES) else "unknown"
-        return f"source={source} status={status}"
+        # Older records use the same event numbers. Describe the phase
+        # without inferring consent or activation from a single record.
+        phase = {"check": " (metadata)", "start": " (transfer)", "staged": " (saved image)"}
+        return f"source={source} status={status}{phase.get(status, '')}"
     if kind == 9:
         error, = struct.unpack_from("<i", data)
         return f"esp_err={error} (0x{error & MASK:x})"
@@ -143,7 +146,10 @@ def main():
 
 Records run oldest to newest. Idle time measures the gap since the preceding
 input or boot. Internal heap and producing-task stack figures use bytes.
-Dropped events accumulate per boot. Power registers are hexadecimal.
+Dropped events accumulate per boot. Keep touch coordinates private.
+On manual-update firmware, a check reads metadata. Download authorizes the
+transfer. A staged image still needs activation. Older records cannot prove
+approval. Power registers are hexadecimal.
 Latched power events may predate the latest restart.
 A retained PMIC marker can survive an MCU restart or a brief voltage dip.
 An oscillator stop flag makes the RTC time unreliable.""")

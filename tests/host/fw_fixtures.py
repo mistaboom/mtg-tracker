@@ -46,7 +46,7 @@ Path(sys.argv[1]).write_text("\n".join([
     "const char fw_public_pem[] = " + json.dumps(Path(sys.argv[2]).read_text()) + ";",
     "#else",
     "const char fw_public_pem[] = " + json.dumps(public.decode()) + ";",
-    manifest("v1", 1), manifest("v2"), manifest("v3", 3),
+    manifest("v1", 1), manifest("v2"), manifest("v2_resigned"), manifest("v3", 3),
     manifest("wrong_board", board=b"other"),
     manifest("wrong_project", project=b"other"),
     manifest("wrong_key", signer=ec.generate_private_key(ec.SECP256R1())),

@@ -9,7 +9,9 @@
 #include <string.h>
 #include <strings.h>
 #include "../../main/main.c"
+#include "device_power.h"
 #include "board_motion.h"
+#include "board_battery.h"
 #include "dice_roll.h"
 #include "keyboard_ui.h"
 #include "number_picker.h"
@@ -20,43 +22,105 @@
 #include "theme_catalog.h"
 #include "nvs.h"
 
-// Drive the board UI independently of the firmware worker and flash backend.
+// Script worker snapshots behind the same command boundary as the board.
+// The installer and command mailbox themselves have separate host tests.
 static struct {
-    bool ready, block, busy, fail, failed, inputs, restart;
-    unsigned choices;
-    int progress;
+    update_snapshot_t view;
+    bool block, busy, fail, inputs, restart;
+    unsigned choices, checks, leaves, requests, downloads;
 } update;
 
 void device_update_init(void)
 {
     memset(&update, 0, sizeof(update));
-    update.progress = -1;
+    update.view = (update_snapshot_t){.state = UPDATE_IDLE, .running = "42", .radio = true,
+                                      .verified = true, .progress = -1};
 }
 
 void device_update_inputs_ready(bool ok) { update.inputs = ok; }
 void device_update_tick(uint32_t now, bool busy) { (void)now; update.busy = busy; }
-bool device_update_ready(void) { return update.ready; }
+bool device_update_prepare_radio_off(void) { return !update.view.busy && !update.view.verifying; }
+void device_update_release_radio(void) {}
+update_snapshot_t device_update_snapshot(void)
+{
+    update_snapshot_t v = update.view;
+    v.radio &= device_wireless_enabled();
+    return v;
+}
+bool device_update_ready(void) { return update.view.state == UPDATE_READY; }
 bool device_update_block_input(void) { return update.block; }
-bool device_update_choice_failed(void) { return update.failed; }
-uint32_t device_update_version(void) { return 4294967295u; }
-int device_update_progress(void) { return update.progress; }
+bool device_update_choice_failed(void) { return update.view.choice_failed; }
+uint32_t device_update_version(void) { return device_update_ready() ? update.view.candidate.version : 0; }
+int device_update_progress(void) { return update.view.progress; }
+
+uint64_t device_update_check(void)
+{
+    update_snapshot_t *v = &update.view;
+    ++update.checks;
+    if (!v->verified || !v->radio || v->draining || v->state == UPDATE_CHECKING ||
+        v->state == UPDATE_DOWNLOADING || v->state == UPDATE_READY || v->state == UPDATE_DEFERRED) return 0;
+    v->state = UPDATE_CHECKING;
+    v->failed_trial = 0;
+    v->verification_failed = false;
+    v->candidate = (update_identity_t){.ticket = update.checks};
+    v->internet = v->nearby = SOURCE_IDLE;
+    v->internet_version = v->nearby_version = 0;
+    v->source = UPDATE_NONE;
+    v->busy = true;
+    return v->candidate.ticket;
+}
+
+void device_update_leave(uint64_t ticket)
+{
+    update_snapshot_t *v = &update.view;
+    if (ticket && ticket == v->candidate.ticket && (v->state == UPDATE_CHECKING || v->state == UPDATE_OFFER)) {
+        ++update.leaves;
+        v->state = UPDATE_IDLE;
+        v->busy = false;
+        v->candidate = (update_identity_t){0};
+    }
+}
+
+bool device_update_download(update_identity_t shown)
+{
+    ++update.requests;
+    update_snapshot_t *v = &update.view;
+    if (v->state != UPDATE_OFFER || shown.ticket != v->candidate.ticket ||
+        shown.version != v->candidate.version ||
+        memcmp(shown.digest, v->candidate.digest, sizeof shown.digest)) return false;
+    ++update.downloads;
+    v->state = UPDATE_DOWNLOADING;
+    v->busy = true;
+    v->progress = 0;
+    return true;
+}
+
+static void stage_update(uint32_t version)
+{
+    update.view.state = UPDATE_READY;
+    update.view.candidate.version = version;
+    update.view.busy = update.view.verifying = false;
+    update.view.progress = 100;
+}
 
 bool device_update_choose(bool restart)
 {
-    assert(update.ready && !update.block && !update.busy);
-    update.failed = update.fail;
+    assert((device_update_ready() || (restart && update.view.state == UPDATE_DEFERRED)) &&
+           !update.block && !update.busy);
+    update.view.choice_failed = update.fail;
     if (update.fail) return true; // Queued, then failed in the worker.
-    update.progress = 100;
     ++update.choices;
-    update.restart = restart;
-    update.ready = false;
-    update.block = restart;
+    update.restart = update.block = restart;
+    if (!restart) update.view.state = UPDATE_DEFERRED;
     return true;
 }
 
 void board_diagnostics_event(diagnostic_event_t event, uint32_t value) { (void)event; (void)value; }
 static bool private_touch;
 void board_touch_private(bool active) { private_touch = active; }
+
+static battery_icon_t simulated_battery;
+battery_icon_t board_battery_icon(void) { return simulated_battery; }
 
 bool host_entropy_active;
 static int key_level = 1;
@@ -97,8 +161,9 @@ void board_motion_init(void)
     imu.acceleration.z = 1;
 }
 
-void board_motion_set_active(bool active)
+void board_motion_request(bool enabled, bool visiting)
 {
+    bool active = enabled && visiting;
     if (imu.active == active) return;
     imu.active = active;
     if (active) {
@@ -3255,9 +3320,12 @@ static void test_theme_families(void)
         "Azorius", "Dimir", "Rakdos", "Gruul", "Selesnya", "Orzhov", "Izzet", "Golgari", "Boros", "Simic",
         "Bant", "Esper", "Grixis", "Jund", "Naya", "Abzan", "Jeskai", "Sultai", "Mardu", "Temur",
         "Lagoon", "Afterglow", "Twilight", "Kingfisher", "Orchid", "Emberglass", "Carnival", "Citrus", "Prism",
+        "Blackout Lotus",
     };
     for (unsigned i = 0; i < sizeof(saved_ids) / sizeof(*saved_ids); ++i)
         assert(mtg_theme_valid(i) && !strcmp(mtg_theme_name(i), saved_ids[i]));
+    assert(mtg_theme_family_at(MTG_FAMILY_MONO, 8) == MTG_THEME_BLACKOUT_LOTUS);
+    assert(mtg_theme_colors(MTG_THEME_BLACKOUT_LOTUS).background == 0);
     bool seen[MTG_THEME_COUNT] = {false};
     press_side(1150);
     assert_footer_button("Done");
@@ -3415,14 +3483,20 @@ static void test_settings(void)
     assert(test_panel_brightness == DEVICE_BRIGHTNESS_MAX && device_settings_get().theme_id == izzet);
     assert(!device_settings_apply_brightness(0) && !device_settings_save_theme(MTG_THEME_COUNT));
 
-    // A boot-time read failure displays factory defaults. Explicitly choosing
-    // that same theme must replace the still-stored Izzet once flash recovers.
+    // Opening the fallback preview during a read failure isn't a choice.
+    // Explicitly selecting Forest must replace Izzet once flash recovers.
     test_settings_read_error = ESP_FAIL;
     reboot();
     test_settings_read_error = ESP_OK;
     press_side(1150);
     open_theme_family(MTG_FAMILY_MONO);
     assert_preview(MTG_THEME_DEFAULT);
+    unsigned untouched = test_settings_commits;
+    press("Save");
+    assert(test_settings_commits == untouched && button("Theme"));
+    open_theme_family(MTG_FAMILY_MONO);
+    press("Cancel");
+    open_theme_row(MTG_THEME_DEFAULT);
     test_settings_write_error = ESP_FAIL;
     press("Save");
     assert(label_on(settings_screen, "Could not save theme"));
@@ -3544,11 +3618,16 @@ static void test_partial_dice_frames(void)
 #include "ui_transfers_matrix.inc"
 #include "ui_wifi_matrix.inc"
 #include "ui_updates_matrix.inc"
+#include "ui_manual_matrix.inc"
+#include "ui_power_matrix.inc"
+#include "ui_battery_matrix.inc"
 #include "ui_graphics_matrix.inc"
 #ifdef MTG_TEST_THEME_SEEDS
 #include "ui_theme_matrix.inc"
 #endif
 #include "ui_dice_matrix.inc"
+#include "ui_timeout_matrix.inc"
+#include "ui_radio_matrix.inc"
 #ifdef MTG_UI_ALLOC_FAULTS
 #include "ui_alloc_matrix.inc"
 #endif
@@ -3569,12 +3648,17 @@ int main(int argc, char **argv)
 #ifdef MTG_UI_ALLOC_FAULTS
         else if (!strcmp(argv[1], "--matrix-alloc")) test_alloc_matrix();
 #endif
+        else if (!strcmp(argv[1], "--matrix-timeout")) test_timeout_matrix();
         else if (!strcmp(argv[1], "--matrix-play")) test_play_matrix();
         else if (!strcmp(argv[1], "--matrix-settings")) test_settings_matrix();
         else if (!strcmp(argv[1], "--matrix-groups")) test_groups_matrix();
         else if (!strcmp(argv[1], "--matrix-wifi")) test_wifi_matrix();
         else if (!strcmp(argv[1], "--matrix-transfers")) test_transfers_matrix();
+        else if (!strcmp(argv[1], "--matrix-radio")) test_radio_matrix();
+        else if (!strcmp(argv[1], "--matrix-battery")) test_battery_matrix();
         else if (!strcmp(argv[1], "--matrix-updates")) test_updates_matrix();
+        else if (!strcmp(argv[1], "--matrix-power")) test_power_matrix();
+        else if (!strcmp(argv[1], "--matrix-manual")) test_manual_matrix();
         else if (!strcmp(argv[1], "--matrix-dice") || !strcmp(argv[1], "--matrix-dice-swapped")) test_dice_matrix();
         else if (!strcmp(argv[1], "--matrix-rapid") || !strcmp(argv[1], "--emit-device-tour"))
             test_rapid_matrix(!strcmp(argv[1], "--emit-device-tour"));

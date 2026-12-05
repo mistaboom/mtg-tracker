@@ -32,7 +32,7 @@ void radio_plan_hear(radio_plan_t *p, tracker_group_t *g, uint32_t now,
         return;
     }
     if (!channel || len < GROUP_WIRE_HEADER + GROUP_NAME_MAX + 1 ||
-        memcmp(bytes, "MG", 2) || bytes[2] != GROUP_WIRE_VERSION || bytes[3] != 1) return;
+        memcmp(bytes, "MG", 2) || bytes[2] != GROUP_SETTINGS_VERSION || bytes[3] != 1) return;
     uint64_t id = 0;
     for (unsigned i = 0; i < 8; ++i) id |= (uint64_t)bytes[4+i] << (8*i);
     if (!id) return;

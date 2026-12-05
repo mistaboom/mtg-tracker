@@ -13,6 +13,7 @@ typedef struct {
 // Start one lifetime worker after the BSP display has initialized the shared bus.
 void board_motion_init(void);
 // These UI-thread calls never perform I2C or wait for the worker.
-void board_motion_set_active(bool active);
+// A saved Off before worker startup also skips the boot sample.
+void board_motion_request(bool enabled, bool visiting);
 uint32_t board_motion_now_ms(void);
 bool board_motion_read(board_motion_sample_t *sample);

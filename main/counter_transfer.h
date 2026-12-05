@@ -53,7 +53,8 @@ typedef struct {
     transfer_saved_t saved, draft;
     transfer_offer_t offers[GROUP_PEERS]; // Ready rows can wait across a local transaction.
     uint8_t blob[TRANSFER_STORE_MAX];
-    uint32_t generation, now, last_tx;
+    uint32_t generation, now, last_tx, last_radio_work;
+    bool settling;
     uint64_t observed_group, nonce;
     unsigned part, withdrawals;
     // Volatile local submissions for the current offer. These never imply
@@ -72,6 +73,8 @@ bool transfer_init(transfer_t *t, tracker_group_t *group, tracker_state_t *model
                    uint64_t seed, bool (*store)(void *, const uint8_t *, size_t),
                    void *ctx, const uint8_t *blob, size_t len);
 bool transfer_locked(const transfer_t *t);
+// Includes offers and the final receipt exchange. Poll after transfer_tick.
+bool transfer_needs_radio(transfer_t *t, uint32_t now);
 bool transfer_has_group(const transfer_t *t);
 bool transfer_edit(transfer_t *t, bool new_object);
 transfer_result_t transfer_send(transfer_t *t, const counter_list_t *selection);

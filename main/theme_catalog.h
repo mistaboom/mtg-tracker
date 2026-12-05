@@ -6,7 +6,7 @@
 // A saved theme is identified independently of its position in the picker.
 typedef uint8_t mtg_theme_id_t;
 enum {
-    MTG_THEME_DEFAULT = 0, MTG_THEME_INVALID = UINT8_MAX,
+    MTG_THEME_DEFAULT = 0, MTG_THEME_BLACKOUT_LOTUS = 37, MTG_THEME_INVALID = UINT8_MAX,
     MTG_THEME_COUNT = 0
 #define MTG_PRESET(...) + 1
 #include "theme_presets.def"

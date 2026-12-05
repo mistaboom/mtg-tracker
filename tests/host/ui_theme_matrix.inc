@@ -62,6 +62,11 @@ static void check_theme_controls(const theme_controls_t *ui, const char *name)
         check_contrast(name, roles[i], ink, ground);
         check_contrast(name, roles[i], ink, p.background);
     }
+    const lv_color_t battery[] = {p.battery_mint, p.battery_amber, p.battery_red};
+    for (unsigned i = 0; i < 3; ++i) {
+        check_contrast(name, "battery on play", battery[i], ground);
+        check_contrast(name, "battery on page", battery[i], p.background);
+    }
     check_theme_button(name, ui->plain, p.text, p.surface, p.surface_pressed);
     check_theme_button(name, ui->primary, p.on_accent, p.accent, p.accent_pressed);
     check_theme_button(name, ui->accent, p.action_ink, p.surface, p.surface_pressed);
@@ -123,6 +128,10 @@ static void test_theme_matrix(void)
     for (unsigned id = 0; id < MTG_THEME_COUNT; ++id) {
         mtg_theme_select(id);
         check_theme_controls(&ui, mtg_theme_name(id));
+        // Power uses the primary and plain button inks above for its bolts.
+        // Every shipped palette must also make the saving choice brighter.
+        p = mtg_palette();
+        assert(panel_light(p.accent) > panel_light(p.surface));
     }
 
     static const struct { const char *name; mtg_theme_colors_t colors; } fixtures[] = {

@@ -107,11 +107,15 @@ static int distance_from_background(uint16_t pixel)
 
 static void check_settings_edge(const lv_area_t *viewport, bool top, bool clipped)
 {
-    lv_obj_t *button_at_edge = button(top ? "Brightness" : "Wi-Fi");
-    assert(lv_obj_is_visible(button_at_edge));
-    lv_area_t row;
-    lv_obj_get_coords(button_at_edge, &row);
+    // At either scroll limit the opposite edge now cuts an interior row.
+    lv_obj_t *list = lv_obj_get_parent(button("Brightness"));
     int edge = top ? viewport->y1 : viewport->y2;
+    lv_area_t row = {0};
+    for (unsigned i = 0; i < lv_obj_get_child_count(list); ++i) {
+        lv_obj_get_coords(lv_obj_get_child(list, i), &row);
+        if (row.y1 <= edge && edge <= row.y2) break;
+    }
+    assert(row.y1 <= edge && edge <= row.y2);
     int visible = top ? row.y2 - edge + 1 : edge - row.y1 + 1;
     assert(visible > 2 && visible <= lv_area_get_height(&row));
     assert((visible < lv_area_get_height(&row)) == clipped);
@@ -121,7 +125,8 @@ static void check_settings_edge(const lv_area_t *viewport, bool top, bool clippe
     int x = row.x1 + MTG_MIN_TOUCH, direction = top ? 1 : -1;
     uint16_t outer_pixel = framebuffer[(edge + direction) * MTG_SCREEN_SIZE + x];
     if (clipped) {
-        int depth = LV_MIN(lv_area_get_height(&row) - visible, MTG_SPACE_MD);
+        int depth = LV_MIN(top ? lv_obj_get_scroll_top(list) : lv_obj_get_scroll_bottom(list), MTG_SPACE_MD);
+        assert(visible > depth);
         int middle = edge + direction * (depth / 2);
         uint16_t middle_pixel = framebuffer[middle * MTG_SCREEN_SIZE + x];
         int inner = edge + direction * depth;
@@ -144,6 +149,8 @@ static void check_settings_viewport(bool more_above, bool more_below)
     assert(done.y1 - viewport.y2 - 1 == MTG_SPACE_XS);
     assert_settings_row(button("Brightness"));
     assert_settings_row(button("Wi-Fi"));
+    assert_settings_row(button("Power"));
+    assert_settings_row(button("Update"));
     check_settings_edge(&viewport, true, more_above);
     check_settings_edge(&viewport, false, more_below);
 }
@@ -162,7 +169,8 @@ static void settings_matrix_scroll(void)
     int bottom = center(button("Wi-Fi")).y;
     assert(bottom < pinned && center(button("Done")).y == pinned);
     ++test_wifi_radio()->generation;
-    update.progress = 31;
+    update.view.state = UPDATE_DOWNLOADING;
+    update.view.progress = 31;
     step(150);
     assert_label_shown(settings_screen, "Firmware update 31%", true);
     lv_obj_t *progress = label_on(settings_screen, "Firmware update 31%");
@@ -175,19 +183,21 @@ static void settings_matrix_scroll(void)
     check_settings_viewport(true, false);
     assert(center(button("Wi-Fi")).y == bottom && center(button("Done")).y == pinned);
     screenshot_pixels("settings-menu-progress.ppm", framebuffer);
-    update.progress = -1;
+    update.view.state = UPDATE_IDLE;
+    update.view.progress = -1;
     press("Wi-Fi");
     press("Back");
     assert(center(button("Wi-Fi")).y == bottom);
-    press("Font");
-    press("Cancel");
+    press("Power");
+    press("Back");
     assert(center(button("Wi-Fi")).y == bottom);
     press("Done");
     press_side(1150);
     assert(center(button("Wi-Fi")).y == bottom);
     check_settings_viewport(true, false);
     list = lv_obj_get_parent(button("Wi-Fi"));
-    lv_obj_scroll_to_y(list, lv_obj_get_scroll_y(list) / 2, LV_ANIM_OFF);
+    // Keep enough of each clipped row visible to sample through the fade.
+    lv_obj_scroll_to_y(list, MTG_SPACE_MD / 2, LV_ANIM_OFF);
     check_settings_viewport(true, true);
     screenshot_pixels("settings-menu-middle.ppm", framebuffer);
     swipe(240, 170, 240, 320);

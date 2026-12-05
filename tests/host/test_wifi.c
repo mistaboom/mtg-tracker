@@ -2,6 +2,8 @@
 // production discovery planner, group codec, TLS enrollment and private sync.
 // Only RF tuning, association, DHCP and flash are simulated.
 #include "group_sim.h"
+#include "fw_peer.h"
+#include "preference_clock.h"
 #include "radio_plan.h"
 #include "wifi_sync.h"
 #include <assert.h>
@@ -47,7 +49,7 @@ static bool restore(sim_node_t *n, group_io_t io)
     station[i] = NET_OFF;
     n->channel = 6;
     return wifi_sync_init(&syncs[i], &n->group, n->id, io, random_bytes,
-                          NULL, NULL, n->flash, n->len);
+                          NULL, n->flash, n->len);
 }
 
 static void hear(sim_node_t *n, const sim_frame_t *f)
@@ -168,6 +170,131 @@ static void handoffs(void)
     assert(a->saved.phase == TRANSFER_SENT && b->saved.phase == TRANSFER_RECEIVED);
 }
 
+static pref_clock_t clocks[SIM_NODES];
+
+static uint64_t clock_read(void *ctx, uint64_t group, uint64_t *until)
+{
+    sim_node_t *n = ctx;
+    pref_clock_t c = clocks[n - nodes];
+    *until = c.until;
+    return pref_clock_read(c, group, n->ms);
+}
+
+static uint64_t edit_time(void *ctx)
+{
+    uint64_t until;
+    return clock_read(ctx, ((sim_node_t *)ctx)->group.saved.id, &until);
+}
+
+static void clock_sample(void *ctx, uint64_t group, uint64_t time, uint64_t until)
+{
+    sim_node_t *n = ctx;
+    pref_clock_peer(&clocks[n - nodes], group, n->ms, time, until);
+}
+
+static sim_frame_t clock_frame(unsigned kind)
+{
+    for (unsigned i = 0; i < air.pending; ++i) {
+        sim_frame_t *f = &air.queue[i];
+        if (!memcmp(f->bytes, "MC\1", 3) && f->bytes[3] == kind) return sim_take(&air, i);
+    }
+    assert(false);
+    return (sim_frame_t){0};
+}
+
+static void bind_clock(unsigned i)
+{
+    syncs[i].clock = (wifi_clock_t){.ctx=&nodes[i], .read=clock_read, .sample=clock_sample};
+    nodes[i].group.io.edit_time = edit_time;
+}
+
+static void migrated_clocks(void)
+{
+    // Two already-paired MW1 members, neither with an RTC mapping, router,
+    // creator designation or edit clock. Reboot alone cannot invent an epoch.
+    enum { PREFIX = 4 + 48 + 2 * 106 };
+    sim_init(&air, 2);
+    memset(clocks, 0, sizeof(clocks));
+    for (unsigned i = 0; i < 2; ++i) {
+        sim_node_t *n = &nodes[i];
+        memcpy(n->flash, "MW\1", 3);
+        memset(n->flash+4, 0x42, 32);
+        n->len = PREFIX + sim_legacy_member(n->flash+PREFIX, table, nodes[0].id, 0);
+        n->restore = restore;
+        n->service = service;
+        sim_boot(n);
+        bind_clock(i);
+    }
+    sim_connect(&air, 0, 1, false);
+    run(10000);
+    assert(!edit_time(&nodes[0]) && !edit_time(&nodes[1]));
+    sim_connect(&air, 0, 1, true);
+    run(10000);
+    assert(edit_time(&nodes[0]) >= PREF_TIME_RELATIVE);
+    assert(edit_time(&nodes[1]) == edit_time(&nodes[0]));
+    for (unsigned i = 0; i < 2; ++i) {
+        // Remember the newly authenticated seat once. Clock calibration
+        // and repeated synchronization still create no preference edits.
+        assert(nodes[i].commits == 1);
+        assert(nodes[i].group.saved.delivery.known[0] == nodes[1-i].id);
+        assert(!group_revision(&nodes[i].group, PREF_BRIGHTNESS)->human);
+    }
+
+    // An isolated, later timeline may initially be too far ahead for the
+    // public snapshot. Recalibrate through the private exchange and retry.
+    sim_connect(&air, 0, 1, false);
+    run(11000);
+    clocks[1].time += 600000;
+    uint64_t edited = edit_time(&nodes[1]) & ~UINT64_C(3); // 4 ms wire resolution
+    assert(group_save(&nodes[1].group, PREF_BRIGHTNESS, 51));
+    sim_connect(&air, 0, 1, true);
+    run(12000);
+    assert(edit_time(&nodes[1]) == edit_time(&nodes[0]));
+    assert(group_revision(&nodes[0].group, PREF_BRIGHTNESS)->edited_ms == edited);
+
+    // Lose both RTC references. An authenticated exchange must start
+    // beyond the saved floor without refreshing the old edit.
+    memset(clocks, 0, sizeof(clocks));
+    for (unsigned i = 0; i < 2; ++i) {
+        sim_boot(&nodes[i]);
+        bind_clock(i);
+    }
+    run(10000);
+    for (unsigned i = 0; i < 2; ++i) {
+        assert(edit_time(&nodes[i]) > edited);
+        assert(group_revision(&nodes[i].group, PREF_BRIGHTNESS)->edited_ms == edited);
+    }
+}
+
+static void offline_clock(void)
+{
+    for (unsigned i = 0; i < 2; ++i) bind_clock(i);
+    memset(clocks, 0, sizeof(clocks));
+    clocks[0] = (pref_clock_t){table, PREF_TIME_RELATIVE, nodes[0].ms, PREF_TIME_UTC};
+    unsigned commits = nodes[1].commits;
+    wifi_sync_tick(&syncs[1], nodes[1].ms, false, false);
+    sim_frame_t ask = clock_frame(1);
+    sim_deliver(&air, &ask);
+    sim_frame_t reply = clock_frame(2);
+    assert(ask.len == 48 && reply.len == 64);
+    sim_frame_t forged = reply;
+    forged.bytes[32] ^= 1;
+    sim_deliver(&air, &forged);
+    forged = reply;
+    forged.source++;
+    sim_deliver(&air, &forged);
+    assert(!edit_time(&nodes[1]));
+    run(2000);
+    sim_deliver(&air, &reply); // authentic but too late
+    assert(!edit_time(&nodes[1]));
+    sim_tick(&air, 1100);
+    sim_deliver(&air, &reply); // stale challenge inside the new window
+    assert(!edit_time(&nodes[1]));
+    sim_flush(&air);
+    assert(edit_time(&nodes[1]) == edit_time(&nodes[0]));
+    assert(nodes[1].commits == commits);
+}
+
 static void offline_join(void)
 {
     // Start over with no router or profile. A newly created table must
@@ -188,9 +315,12 @@ static void offline_join(void)
     assert(wifi_decide(&syncs[0], syncs[0].link.status.generation, syncs[1].link.status.code));
     run(10000);
     assert(nodes[1].group.saved.id == table && !wifi_selected(&syncs[1]));
+    offline_clock();
+    uint64_t edited = edit_time(&nodes[1]) & ~UINT64_C(3); // 4 ms wire resolution
     assert(group_save(&nodes[1].group, PREF_BRIGHTNESS, 63));
     run(3000);
     assert(group_value(&nodes[0].group, PREF_BRIGHTNESS) == 63);
+    assert(group_revision(&nodes[0].group, PREF_BRIGHTNESS)->edited_ms == edited);
     // Later setup on a non-creator brings the offline table onto the AP.
     assert(wifi_edit(&syncs[1], &ap[0], second));
     run(45000);
@@ -248,6 +378,202 @@ static void hidden_network(void)
     assert(wifi_selected(writer)->network.hidden && !strcmp(wifi_selected(writer)->network.ssid, hidden.ssid));
 }
 
+// Old groups without a pairing secret still share logical edits. A public
+// sender cannot introduce clock evidence or turn off a receiver's radio.
+static void unpaired_settings(void)
+{
+    sim_init(&air, 2);
+    sim_node_t *a = &nodes[0], *b = &nodes[1];
+    a->len = sim_legacy_member(a->flash, table, b->id, MTG_FONT_DEFAULT);
+    a->restore = restore;
+    sim_boot(a);
+    b->channel = a->channel;
+    assert(group_create(&b->group, table, "Table"));
+    a->edit_ms = b->edit_ms = PREF_TIME_UTC + 4000;
+    assert(group_save(&b->group, PREF_BRIGHTNESS, 44));
+    b->edit_ms = 0;
+    assert(group_save(&b->group, PREF_RADIO, 0));
+    run(3000);
+    assert(group_value(&a->group, PREF_BRIGHTNESS) == 71 && group_radio_enabled(&a->group));
+    assert(group_save(&a->group, PREF_MOTION, 0));
+    const group_pref_t *edit = group_revision(&a->group, PREF_MOTION);
+    assert(edit->human && edit->writer == a->id && !edit->edited_ms && !edit->order_ms);
+    assert(group_save(&b->group, PREF_TIMEOUT, 5));
+    run(3000);
+    assert(group_value(&b->group, PREF_MOTION) == 0);
+    assert(group_value(&a->group, PREF_TIMEOUT) == 5);
+    sim_boot(a);
+    assert(group_radio_enabled(&a->group) && group_value(&a->group, PREF_BRIGHTNESS) == 71);
+}
+
+// Replace only the embedded public record with a known historical MS1.
+// A failed lazy upgrade and a subsequent successful Save must preserve
+// the complete MW envelope, including two different profiles and pending work.
+static void migrate_private(void)
+{
+    enum { PREFIX = 4 + 48 + 2 * 106 };
+    sim_init(&air, 1);
+    sim_node_t *n = &nodes[0];
+    wifi_sync_t *w = &syncs[0];
+    n->restore = restore;
+    sim_boot(n);
+    assert(group_create(&n->group, table, "Table"));
+    assert(wifi_edit(w, &ap[0], first));
+    wifi_sync_tick(w, 1, true, false);
+    assert(w->saved.revision && !w->saved.pending);
+    assert(wifi_edit(w, &ap[1], local));
+    assert(wifi_enable(w, false));
+    uint8_t prefix[PREFIX];
+    memcpy(prefix, n->flash, sizeof(prefix));
+    assert(!memcmp(prefix, "MW\1\3", 4));
+    n->len = PREFIX + sim_legacy_member(n->flash + PREFIX, table, n->id, MTG_FONT_MONOSPACE);
+    unsigned commits = n->commits;
+    n->fail_store = true;
+    sim_boot(n);
+    assert(!group_save(&n->group, PREF_TIMEOUT, 5));
+    assert(n->commits == commits && n->flash[PREFIX + 2] == 1);
+    n->fail_store = false;
+    sim_boot(n);
+    assert(n->group.saved.id == table && !n->group.admission_pending);
+    assert(group_value(&n->group, PREF_FONT) == MTG_FONT_MONOSPACE);
+    assert(group_save(&n->group, PREF_TIMEOUT, 5));
+    assert(n->commits == commits + 1 && n->flash[PREFIX + 2] == 2);
+    assert(!memcmp(prefix, n->flash, sizeof(prefix)));
+    sim_boot(n);
+    assert(n->group.saved.id == table && !n->group.admission_pending);
+    assert(group_value(&n->group, PREF_TIMEOUT) == 5);
+    assert(group_value(&n->group, PREF_BRIGHTNESS) == 71);
+    assert(w->saved.pending && w->saved.disabled);
+    assert(!strcmp(w->saved.local.password, local) && !strcmp(w->saved.shared.password, first));
+    assert(w->saved.revision == 1 && w->saved.writer == n->id);
+    assert(!memcmp(w->saved.key, prefix + 4, 32));
+}
+
+// Use actual pairing keys for the firmware topic, including a full-size
+// data frame. The generic message path must authenticate before delivery.
+static unsigned delivered;
+static void counted(void *ctx, uint64_t from, uint16_t topic, const uint8_t *data, size_t n)
+{
+    assert(from == nodes[0].id && topic == FW_PEER_TOPIC);
+    assert(n == GROUP_MESSAGE_MAX - GROUP_TAG_SIZE && data[0] == 42);
+    ++delivered;
+}
+
+static void authenticate_firmware(void)
+{
+    tracker_group_t *a = &nodes[0].group, *b = &nodes[1].group;
+    group_io_t orig_a = a->io, orig_b = b->io;
+    a->io.authenticated_topic = b->io.authenticated_topic = FW_PEER_TOPIC;
+    b->io.message = counted;
+    uint8_t block[GROUP_MESSAGE_MAX - GROUP_TAG_SIZE] = {42};
+    assert(!air.pending && group_send(a, FW_PEER_TOPIC, block, sizeof block));
+    sim_frame_t f = sim_take(&air, 0);
+    assert(f.len == GROUP_FRAME_MAX);
+    group_receive(b, nodes[2].id, f.bytes, f.len);
+    group_receive(b, a->device, f.bytes, f.len - GROUP_TAG_SIZE);
+    f.bytes[14] ^= 1;
+    group_receive(b, a->device, f.bytes, f.len);
+    f.bytes[14] ^= 1;
+    assert(!delivered);
+    group_receive(b, a->device, f.bytes, f.len);
+    assert(delivered == 1);
+    a->io = orig_a;
+    b->io = orig_b;
+}
+
+// A public beacon can advertise a table, but possession of its ID and an
+// observed valid tag cannot authorize a changed value, time or relay.
+static void authenticate_settings(void)
+{
+    tracker_group_t *a = &nodes[0].group, *b = &nodes[1].group;
+    assert(group_save(a, PREF_RADIO, 0));
+    assert(!air.pending);
+    group_tick(a, a->now);
+    assert(air.pending == 1);
+    sim_frame_t f = sim_take(&air, 0);
+    assert(f.len == GROUP_REPLY_MAX - 16 + GROUP_TAG_SIZE);
+    unsigned commits = nodes[1].commits;
+    group_receive(b, nodes[2].id, f.bytes, f.len);
+    group_receive(b, f.source, f.bytes, f.len - GROUP_TAG_SIZE);
+    for (size_t i = 0; i < f.len; ++i) {
+        f.bytes[i] ^= 1;
+        group_receive(b, f.source, f.bytes, f.len);
+        f.bytes[i] ^= 1;
+    }
+    assert(nodes[1].commits == commits && !b->saved.radio_pending);
+    group_receive(b, f.source, f.bytes, f.len);
+    assert(nodes[1].commits == commits + 1 && b->saved.radio_pending && group_radio_enabled(b));
+    assert(group_save(b, PREF_RADIO, 1));
+    group_receive(b, f.source, f.bytes, f.len);
+    assert(!b->saved.radio_pending && group_value(b, PREF_RADIO));
+    run(4000);
+    for (unsigned i = 0; i < 8; ++i)
+        assert(group_revision(&nodes[i].group, PREF_RADIO)->writer == nodes[1].id);
+    printf("Paired snapshot %zu B, Join %u B, wrapped settings %zu B\n",
+           f.len, GROUP_REPLY_MAX + GROUP_TAG_SIZE, nodes[1].len);
+}
+
+// Repeat the delayed relay with actual pairing keys and the wrapped NVS
+// record. B must authenticate its own envelope around exactly A's bytes.
+static void paired_relay(void)
+{
+    tracker_group_t *a = &nodes[0].group, *b = &nodes[1].group, *c = &nodes[2].group;
+    // Only A starts with a reference. The other seven must learn it
+    // through the real authenticated radio exchange before partition.
+    memset(clocks, 0, sizeof(clocks));
+    clocks[0] = (pref_clock_t){table, wifi_relative_origin(a), nodes[0].ms, PREF_TIME_UTC};
+    for (unsigned i = 0; i < 8; ++i) bind_clock(i);
+    run(5000);
+    for (unsigned i = 0; i < 8; ++i) {
+        uint64_t t = edit_time(&nodes[i]);
+        assert(t >= PREF_TIME_RELATIVE && t < PREF_TIME_UTC);
+        assert(t <= edit_time(&nodes[0]) + 100 && t + 100 >= edit_time(&nodes[0]));
+    }
+    for (unsigned i = 0; i < 2; ++i)
+        for (unsigned j = 2; j < 8; ++j) sim_connect(&air, i, j, false);
+    assert(group_save(a, PREF_TIMEOUT, 2) && group_save(a, PREF_TIMEOUT, 5));
+    assert(group_save(a, PREF_MOTION, 0));
+    group_tick(a, a->now);
+    sim_frame_t original = sim_take(&air, 0);
+    sim_deliver(&air, &original);
+    assert(group_value(b, PREF_TIMEOUT) == 5);
+    sim_boot(&nodes[1]);
+    clocks[1] = (pref_clock_t){0}; // Even loss of calibration cannot erase A's timestamp.
+    bind_clock(1);
+    assert(!edit_time(&nodes[1]));
+    run(12000);
+    assert(edit_time(&nodes[1]) > group_revision(b, PREF_TIMEOUT)->edited_ms);
+    assert(group_save(c, PREF_TIMEOUT, 10));
+    group_pref_t newer = *group_revision(c, PREF_TIMEOUT);
+    assert(newer.counter < group_revision(b, PREF_TIMEOUT)->counter);
+    assert(newer.edited_ms > group_revision(b, PREF_TIMEOUT)->edited_ms);
+    sim_connect(&air, 1, 2, true);
+    b->due = true;
+    group_tick(b, b->now);
+    sim_frame_t relay = sim_take(&air, 0);
+    assert(relay.len == original.len && relay.len > GROUP_TAG_SIZE);
+    size_t body = relay.len - GROUP_TAG_SIZE;
+    assert(!memcmp(original.bytes, relay.bytes, body));
+    assert(memcmp(original.bytes + body, relay.bytes + body, GROUP_TAG_SIZE));
+    sim_deliver(&air, &relay);
+    // Applying Motion proves C accepted the relay while rejecting stale Timeout.
+    assert(!group_value(c, PREF_MOTION) && group_value(c, PREF_TIMEOUT) == 10);
+    run(15000); // B is the sole bridge.
+    for (unsigned i = 0; i < 8; ++i) {
+        tracker_group_t *g = &nodes[i].group;
+        const group_pref_t *v = group_revision(g, PREF_TIMEOUT);
+        assert(v->value == 10 && v->writer == nodes[2].id && v->edited_ms == newer.edited_ms);
+        assert(v->counter == newer.counter && v->order_ms == newer.order_ms);
+        assert(!group_value(g, PREF_MOTION) && group_revision(g, PREF_MOTION)->writer == nodes[0].id);
+    }
+    for (unsigned i = 0; i < 2; ++i)
+        for (unsigned j = 2; j < 8; ++j) sim_connect(&air, i, j, true);
+    run(4000);
+    puts("Eight paired trackers converged through rebooted B. Only B's authentication tag changed.");
+}
+
+#include "group_shutdown_cases.inc"
+
 int main(void)
 {
     sim_init(&air, SIM_NODES);
@@ -276,15 +602,22 @@ int main(void)
     assert(wifi_edit(&syncs[8], &ap[1], local));
     run(5000);
     request(1, 0);
-    // A public reply for the right ticket still cannot admit a waiting guest.
+    // An unsigned request cannot reserve a slot. Even a correctly tagged
+    // reply for the ticket cannot bypass a pending private grant.
     tracker_group_t *g = &nodes[1].group;
-    uint8_t req[20] = {'M','G',1,2};
+    uint8_t req[20 + GROUP_TAG_SIZE] = {'M','G',GROUP_SETTINGS_VERSION,2};
     for (unsigned j = 0; j < 8; ++j) {
         req[4+j] = table >> (8*j);
         req[12+j] = g->saved.clock >> (8*j);
     }
+    assert(!air.pending);
+    group_receive(&nodes[0].group, nodes[1].id, req, 20);
+    assert(!air.pending);
+    assert(wifi_auth_tag(&syncs[0], nodes[1].id, req, 20, req + 20));
     group_receive(&nodes[0].group, nodes[1].id, req, sizeof(req));
-    sim_flush(&air);
+    assert(air.pending == 1 && air.queue[0].len == GROUP_REPLY_MAX + GROUP_TAG_SIZE);
+    sim_frame_t reply = sim_take(&air, 0);
+    group_receive(g, reply.source, reply.bytes, reply.len);
     assert(g->admission_pending && !g->saved.id);
     assert(wifi_decide(&syncs[0], syncs[0].link.status.generation, NULL));
     run(1000);
@@ -300,6 +633,10 @@ int main(void)
         assert(group_peer_count(&nodes[i].group) == 7);
         assert(!strcmp(wifi_selected(&syncs[i])->password, first));
     }
+    capture_pairing();
+    authenticate_firmware();
+    authenticate_settings();
+    paired_relay();
     handoffs();
     assert(group_save(&nodes[3].group, PREF_BRIGHTNESS, 51));
     run(3000);
@@ -371,6 +708,10 @@ int main(void)
     assert(!wifi_selected(&syncs[7]));
     offline_join();
     hidden_network();
+    migrate_private();
+    unpaired_settings();
+    migrated_clocks();
+    shutdown_cases();
     for (unsigned i = 0; i < SIM_NODES; ++i) wifi_sync_reset(&syncs[i]);
     puts("Eight private members, adjacent table, denial, offline opt-out, rotation, channel moves, hidden profiles and Forget passed");
 }

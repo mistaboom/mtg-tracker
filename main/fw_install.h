@@ -43,7 +43,9 @@ typedef struct {
     fw_io_t io;
     fw_record_t record;
     fw_manifest_t running, incoming;
-    uint32_t offset;
+    uint32_t offset, failed_trial;
+    void (*on_verify)(void); // optional worker notification before final flash readback
+    bool verification_failed;
     bool healthy, writing, restarting;
 } fw_install_t;
 
@@ -53,7 +55,12 @@ typedef struct {
 bool fw_boot(fw_install_t *, fw_io_t, fw_record_t, bool trial_boot,
              bool self_test_ok, bool power_on, bool safe);
 bool fw_choose(fw_install_t *, bool restart_now, bool safe);
-// Discovery supplies one complete manifest. Deliver a contiguous, bounded
+// Explicitly revisit a deferred release without changing the durable choice on failure.
+bool fw_restart_deferred(fw_install_t *, bool safe);
+// Compare all signed fields. Independent valid ECDSA signatures may differ.
+bool fw_same_image(const fw_manifest_t *, const fw_manifest_t *);
+bool fw_eligible(const fw_install_t *, const fw_manifest_t *); // read-only, including signature
+// Only after consent call fw_offer. Deliver a contiguous, bounded
 // stream, stopping at the signed length. On EOF, oversize input, a false
 // feed result or source abandonment, cancel any open writer. The last feed
 // verifies and seals. Only a subsequent choice can select a new boot slot.

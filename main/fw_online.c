@@ -18,10 +18,13 @@ typedef struct {
 static QueueHandle_t requests, replies;
 static atomic_uint generation = 1;
 static unsigned ticket;
-static uint32_t floor_version;
+// Job inputs are immutable from task creation until completion. The
+// completion queue publishes found from the network task to the owner.
+static bool downloading;
+static fw_manifest_t approval, found;
+static atomic_bool cancelled;
 static int64_t started;
 static fw_download_t download;
-static fw_schedule_t schedule;
 
 unsigned fw_online_permit(bool allowed)
 {
@@ -40,7 +43,9 @@ unsigned fw_online_permit(bool allowed)
 
 static bool active(void *ctx)
 {
-    return ticket == atomic_load(&generation) && esp_timer_get_time() - started < 300000000LL;
+    int64_t limit = downloading ? 300000000LL : 60000000LL;
+    return !atomic_load(&cancelled) && ticket == atomic_load(&generation) &&
+           esp_timer_get_time() - started < limit;
 }
 
 static fw_result_t deliver(void *ctx, const fw_delivery_t *delivery)
@@ -55,13 +60,20 @@ static fw_result_t deliver(void *ctx, const fw_delivery_t *delivery)
 static void network(void *unused)
 {
     fw_result_t result = HTTP_CLOCK;
-    while (active(NULL) && esp_timer_get_time() - started < 30000000LL) {
-        if (fw_time_ready()) {
-            fw_sink_t sink = {.active = active, .submit = deliver};
-            result = fw_http_fetch(fw_tls_esp(), sink, floor_version);
-            break;
+    bool ready = false;
+    if (active(NULL) && fw_time_begin()) {
+        while (active(NULL) && esp_timer_get_time() - started < 30000000LL) {
+            if (fw_time_ready()) {
+                ready = true;
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(500));
         }
-        vTaskDelay(pdMS_TO_TICKS(500));
+    }
+    fw_time_end(); // No recurring DNS or SNTP work after a manual operation.
+    if (ready && active(NULL)) {
+        fw_sink_t sink = {.active = active, .submit = deliver};
+        result = fw_http_fetch(fw_tls_esp(), sink, downloading ? &approval : NULL, &found);
     }
     if (result != HTTP_STAGED && !active(NULL)) result = HTTP_CANCELLED;
     ESP_LOGI("firmware", "source=https stack-free-min=%u",
@@ -87,42 +99,53 @@ static diagnostic_update_t status(fw_result_t result)
     }
 }
 
-void fw_online_tick(fw_install_t *f, uint32_t now, unsigned permit, bool playing, uint32_t jitter)
-{
-    bool allowed = permit && permit == atomic_load(&generation);
-    if (!ticket) {
-        if (playing || !fw_check_due(&schedule, now, f, allowed)) return;
-        if (!requests) requests = xQueueCreate(1, sizeof(message_t));
-        if (!replies) replies = xQueueCreate(1, sizeof(fw_result_t));
-        ticket = permit;
-        floor_version = fw_download_floor(f);
-        started = esp_timer_get_time();
-        if (!requests || !replies ||
-            xTaskCreate(network, "fw_https", 12288, NULL, 1, NULL) != pdPASS) {
-            ticket = 0;
-            board_diagnostics_fw(DIAG_SRC_HTTPS, DIAG_UPDATE_NETWORK);
-            fw_checked(&schedule, now, HTTP_NETWORK, jitter);
-        } else board_diagnostics_fw(DIAG_SRC_HTTPS, DIAG_UPDATE_CHECK);
-        return;
-    }
+bool fw_online_busy(void) { return ticket != 0; }
 
-    // Release an interrupted writer promptly, even inside DNS or a TLS read.
-    // A stale delivery cannot reclaim it or cancel a subsequent peer writer.
-    allowed = allowed && permit == ticket && active(NULL);
-    if (!allowed) fw_download_end(&download, f);
-    else if (playing) return; // leave the single batch queued, applying backpressure
+bool fw_online_start(unsigned permit, const fw_manifest_t *approved)
+{
+    if (ticket || !permit || permit != atomic_load(&generation)) return false;
+    if (!requests) requests = xQueueCreate(1, sizeof(message_t));
+    if (!replies) replies = xQueueCreate(1, sizeof(fw_result_t));
+    downloading = approved != NULL;
+    if (downloading) approval = *approved;
+    started = esp_timer_get_time();
+    atomic_store(&cancelled, false);
+    ticket = permit;
+    if (!requests || !replies ||
+        xTaskCreate(network, "fw_https", 12288, NULL, 1, NULL) != pdPASS) {
+        ticket = 0;
+        board_diagnostics_fw(DIAG_SRC_HTTPS, DIAG_UPDATE_NETWORK);
+        return false;
+    }
+    if (!downloading) board_diagnostics_fw(DIAG_SRC_HTTPS, DIAG_UPDATE_CHECK);
+    return true;
+}
+
+bool fw_online_tick(fw_install_t *f, unsigned permit, bool playing,
+                    fw_result_t *result, fw_manifest_t *manifest)
+{
+    if (!ticket) return false;
+    // Cancellation sticks even if the caller restores the same permit while
+    // a TLS read drains. Only this transport's writer may be released.
+    if (permit != ticket) atomic_store(&cancelled, true);
+    if (!active(NULL)) fw_download_end(&download, f);
+    else if (playing && downloading) return false; // bounded backpressure between flash batches
+
     message_t msg;
-    if (xQueueReceive(requests, &msg, 0) != pdTRUE) return;
+    if (xQueueReceive(requests, &msg, 0) != pdTRUE) return false;
     if (msg.done) {
         fw_download_end(&download, f);
-        if (msg.result != HTTP_STAGED) board_diagnostics_fw(DIAG_SRC_HTTPS, status(msg.result));
-        fw_checked(&schedule, now, msg.result, jitter);
+        *result = msg.result == HTTP_STAGED || active(NULL) ? msg.result : HTTP_CANCELLED;
+        if (*result == HTTP_FOUND) *manifest = found;
+        else if (*result != HTTP_STAGED) board_diagnostics_fw(DIAG_SRC_HTTPS, status(*result));
         ticket = 0;
-        return;
+        return true;
     }
-    fw_result_t result = fw_download_accept(&download, f, allowed && active(NULL), &msg.delivery);
-    if (msg.delivery.manifest && result == HTTP_OK_MORE)
+    const fw_manifest_t *approved = downloading && active(NULL) ? &approval : NULL;
+    fw_result_t reply = fw_download_accept(&download, f, approved, &msg.delivery);
+    if (msg.delivery.manifest && reply == HTTP_OK_MORE)
         board_diagnostics_fw(DIAG_SRC_HTTPS, DIAG_UPDATE_START);
-    if (result == HTTP_STAGED) board_diagnostics_fw(DIAG_SRC_HTTPS, DIAG_UPDATE_STAGED);
-    xQueueSend(replies, &result, 0);
+    if (reply == HTTP_STAGED) board_diagnostics_fw(DIAG_SRC_HTTPS, DIAG_UPDATE_STAGED);
+    xQueueSend(replies, &reply, 0);
+    return false;
 }

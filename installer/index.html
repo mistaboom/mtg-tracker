@@ -32,7 +32,7 @@
         <a href="https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-2.16#onboard-resources" target="_blank" rel="noopener">Compare Waveshare’s board photos</a>
         <details id="battery"><summary>Buying the board and battery</summary>
           <p>USB powers the board during installation. For portable play, <a href="https://www.waveshare.com/esp32-s3-touch-amoled-2.16.htm">order from Waveshare</a> with the battery included, or buy the board alone and supply your own battery.</p>
-          <p>The board takes a <b>3.7 V rechargeable lithium battery with a two-pin MX1.25 plug</b>. Many batteries use another plug. Check the fit and the positive and negative pin positions. If the plug differs, ask the supplier for a matching pack or have a qualified technician replace the connector.</p>
+          <p>The board takes a <b>3.7 V rechargeable lithium battery with a two-pin MX1.25 plug</b>. Many batteries use another plug. Check the fit, the positive and negative pin positions, and the pack’s protection and charging limits against your board. If the plug differs, ask the supplier for a matching pack or have a qualified technician replace the connector.</p>
           <p>We’re waiting for Waveshare to confirm the included battery model and the largest dimensions that fit the case. The included option is the simplest choice for now.</p>
         </details>
       </div>
@@ -45,7 +45,7 @@
       </div>
       <p>Already using a tracker? <a href="#owners">Use wireless updates or migration instead.</a></p>
       <ol>
-        <li>Connect only the new board to your computer.</li>
+        <li>Connect only the board you intend to erase.</li>
         <li>Choose its USB port and select <b>Connect</b>. You’ll confirm the erase separately.</li>
         <li>Keep USB connected until verification finishes. Then restart with BOOT released.</li>
       </ol>
@@ -54,7 +54,7 @@
       <div id="confirm" hidden>
         <h3>Erase this board and install?</h3>
         <p>Connecting may restart it. The chip check cannot identify the Waveshare model or tell if you have saved data.</p>
-        <label><input id="agree" type="checkbox" autocomplete="off"> <span>I checked the exact model and selected its port. This is a new board and I can lose everything on it.</span></label>
+        <label><input id="agree" type="checkbox" autocomplete="off"> <span>I checked the exact model and selected its port. I am setting this board up as new and can lose everything on it.</span></label>
         <div class="actions"><button id="install" disabled>Erase and install</button><button id="cancel">Cancel</button></div>
       </div>
       <progress hidden aria-label="Installation progress" max="100"></progress>
@@ -69,15 +69,17 @@
       <p>Try a known data cable directly in another USB socket. Charging alone doesn’t prove the cable carries data. Close other tabs, serial monitors and apps using the port. Allow serial access in your browser and operating system. Use a desktop browser with Web Serial on the secure installer page.</p>
     </details>
     <details><summary>The board won’t connect, or installation stopped</summary>
-      <p>If writing started, the board may be partly erased. Retry only on the same disposable new board. If you might need existing data, stop and use the recovery guide below.</p>
+      <p>If writing started, the board may be partly erased. Retry only on the same disposable board. If you might need existing data, stop and use the recovery guide below.</p>
       <p>With installation stopped, fully power off. Hold <b>BOOT</b> while powering on again, then release it and choose the port again. Its name may change. See <a href="https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-2.16/FAQ">Waveshare’s instructions for this model</a>.</p>
     </details>
     <details><summary>How do I restart after verification?</summary>
       <p>Fully power off, then power on with <b>BOOT released</b>. If USB is the only power source, unplug it and reconnect. A battery can keep the board on. Use the board’s power control if needed. Look for the tracker screen and try the touch controls. A blank screen after forced download mode may mean it still needs a full power cycle.</p>
     </details>
     <details id="owners"><summary>I already have a tracker</summary>
-      <p>Keep your saved data. On a provisioned tracker, join the same confirmed group as a tracker with a newer signed release. Check Settings for progress and finish your game before restarting. No router is required.</p>
-      <p>For an older layout, a failed migration or a group with no updated tracker, follow the <a href="https://github.com/mistaboom/mtg-tracker/blob/main/docs/firmware-releases.md">backup, migration and recovery guide</a>. Stop if you’re unsure which layout you have.</p>
+      <p>To keep saved data, use the tracker itself. Hold KEY3 and open <b>Settings → Update</b> to check GitHub over Wi-Fi or a nearby paired tracker without a router. If wireless is off, turn it on in Power and save first.</p>
+      <p>Review the version on each receiving tracker. Choose <b>Download</b> or <b>Not now</b>. You can keep playing during a download. Finish any handoff and protect unsaved play before choosing <b>Restart now</b> or <b>Next power-on</b>.</p>
+      <p>If Update is missing, older signed versions may check on their own while connected to Wi-Fi. Unsigned development builds need signed firmware over USB.</p>
+      <p>For an older layout, a failed migration or help returning to signed firmware, follow the <a href="https://github.com/mistaboom/mtg-tracker/blob/main/docs/firmware-releases.md">backup, migration and recovery guide</a>. Stop if you’re unsure which layout you have.</p>
     </details>
   </section>
 </main>

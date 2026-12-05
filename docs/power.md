@@ -1,0 +1,51 @@
+# Power and wireless
+
+Hold **KEY3** for about a second, swipe up in **Settings** and open **Power**. Tap anywhere on a row, including its bolts.
+
+**A brighter row means you selected the power-saving choice.** For Wireless radio and Motion dice, **Off** is the bright choice. The Motion dice hint “Tap to roll dice only.” describes what Off does. When the row reads On, shake and tilt still work.
+
+The tiny bolts at the left rate **potential savings**. Three bolts suggest a larger saving, two a moderate saving and one a small saving. Zero leaves that space empty. The count stays the same in both states, so you can compare choices before tapping. The ratings are estimates. They do not add up to a runtime or percentage. Only the bolt beside the [battery](battery.md) in the top corner indicates charging.
+
+| Control | Bolts | Brighter when | Where the savings come from |
+| --- | ---: | --- | --- |
+| Wireless radio | 3 | Off | Stops Wi-Fi, scans, nearby sharing, transfers and wireless updates. The benefit depends on whether the radio would otherwise be active. |
+| Motion dice | 1 | Off | Parks the accelerometer and gyro and stops sampling on Dice. They normally sleep outside Dice. You can still choose dice and tap for animated rolls. |
+| Eco brightness | 3 | 10–30%, including custom values | Lower brightness can reduce display draw. The starting level and visible content matter. |
+| Blackout Lotus | 1 | On | Uses lavender on black. Savings on the AMOLED depend on how many lit pixels the previous theme and current screen would use. |
+| Screen timeout | 2 | 2, 5 or 10 minutes | Blanks idle play. Longer idle periods give more opportunity to save. Touch and the panel controller stay powered. |
+
+The highlight follows your draft. Brightness and theme preview immediately. **Save** commits just the changes. **Back** discards your draft and restores the latest saved settings, including incoming group changes. If wireless still shows **On** during shutdown, tap its row to review delivery. A highlight alone cannot confirm that another radio stopped.
+
+## Brightness, theme and timeout
+
+* **Eco brightness** cycles through 10%, 20%, 30% and Off. A custom level such as 17% advances to 20%. Off restores the previous saved level above the guide, or 100%. Use **Settings → Brightness** for the full 10–100% slider. Its 10–30% Eco mark is a provisional guide. You can move past the mark freely. Tap **Save** to keep the exact level. Current draw and runtime gains have yet to be measured.
+* **Blackout Lotus** uses **Theme → Monochrome → Blackout Lotus**. Each tracker remembers its two previous distinct saved themes across restarts. With Blackout on, the row names the theme it will restore, such as **Off restores Grixis**. Tap it to preview that theme. The row now reads **Using Grixis**. Tap **Save** to keep it. Previews and cancelled changes leave history alone. Forest is the fallback when no earlier theme is available. On upgrade, the tracker keeps any previous theme the older firmware recorded and fills the history as you save changes.
+* **Screen timeout** cycles through None, 2, 5 and 10 minutes. The game and wireless policy stay active. The first touch or KEY3 gesture only wakes the screen. Incoming decisions and new low or critical battery warnings can wake it too.
+
+## Turning wireless off
+
+For router disconnection alone use **Settings → Wi-Fi → Disconnect**. Nearby features remain available. **Resume Wi-Fi** restores router association.
+
+A standalone tracker can save radio Off directly and stays in Power. In a group, Save asks about the radio before committing anything.
+
+* **Cancel** returns to the same selections.
+* **This tracker only** stays in Power and keeps a private exception across restarts. Other edits in that Save still share. Peers that miss those edits can catch up later.
+* **Share and turn off** asks paired members to save the same change. The sender stays online during delivery. A busy tracker can wait for a handoff, pairing or firmware work. Finish that work on the affected tracker.
+
+The progress screen stays open while the sender looks for other trackers and waits for replies. If it knows of no other members and finds none, wireless turns off here automatically. **No other tracker confirmed** stays on the result screen until you tap **Done**. You return to Power with **Wireless radio Off** highlighted. The group stays saved.
+
+If shutdown has to wait for other work such as a transfer, you can leave that wait screen to finish the work. Sharing resumes when it is safe. While shutdown is pending, tap **Wireless radio** once in Power to reopen progress or the current decision. Counts and warnings stay on the progress and result screens. A failed settings edit has its own message and keeps your selections available.
+
+**Finish on this tracker** stops waiting and turns wireless off here when safe. Other trackers may already have saved the group change. To cancel the pending Off, choose **Keep on** and tap **Save**. Tapping the wireless row again before saving drops that unsaved On choice and reopens the pending shutdown. Your other edits stay intact. If wireless has already stopped, select On and Save. Other trackers that already stopped need to be switched back on individually.
+
+When every known member confirms, the sender shows the count. Tap **Done** to return to Settings. A confirmation means a known member saved the change. A lost reply leaves its status uncertain. Some members may already be off. Counts can include previously seen members that have left and omit members this tracker has never heard. A tracker that misses the sender's final confirmation can stay on even after its save was counted.
+
+If delivery is incomplete, **Retry** uses the original edit. **Finish on this tracker** turns this radio off when safe. **Decide later** leaves it on and keeps the group edit. Reopen Power and tap the wireless row to review delivery. **Keep on** stages On for the next Save. If you leave the group while delivery is pending, the old group loses authority and Retry disappears. You can still finish locally or keep wireless on. None of these actions can wake a stopped peer.
+
+## Returning to the table
+
+On **each tracker** with wireless off, choose **Power → Wireless radio → On** and **Save**. Power returns directly to the screen that opened it. That is normally Settings. If you used **Open Power** from Groups, Transfers or Update, you return there. If the radio cannot start, the tracker shows the problem and retries automatically.
+
+The saved group resumes automatically when peers are reachable. A previously disconnected router stays disconnected. There is no Join or Sync step. While off, Wi-Fi reads **Battery saver**. A firmware image already staged locally keeps its restart choices. Restoring wireless never starts an update check, even when you return directly to Update.
+
+The group shares each saved preference independently. Eco and Blackout use the existing Brightness and Theme records. Their restore history stays on this tracker and follows committed changes, including received ones. Saving On after a shared Off creates a new radio edit. Clearing only a private exception when the shared value is already On creates none. See [edit ordering, delivery and trust](shared-preferences.md), [radio recovery](wifi-radio.md) and [manual updates](manual-updates.md).

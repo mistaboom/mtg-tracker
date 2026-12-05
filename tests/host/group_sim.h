@@ -21,6 +21,7 @@ typedef struct sim_node {
     unsigned links;
     bool on, fail_store, fail_send;
     uint32_t ms;
+    uint64_t edit_ms; // Optional retained edit clock, independent of rebooting service time.
     tracker_group_t group;
     // Optional physical channel and private-service hooks. Zero retains
     // the original single-channel simulation for the gameplay suites.
@@ -54,6 +55,8 @@ struct sim {
     size_t largest_frame;
 };
 
+// Historical MS1 fixture, independent of the current codec. Negative font omits that row.
+size_t sim_legacy_member(uint8_t *out, uint64_t table, uint64_t writer, int font);
 void sim_init(sim_t *air, unsigned count);
 void sim_enable_transfers(sim_node_t *node);
 void sim_off(sim_node_t *node);

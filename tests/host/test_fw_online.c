@@ -1,4 +1,4 @@
-// Exercise the target queue bridge and retry policy without sockets or real
+// Exercise the target manual queue bridge without sockets or real
 // threads. Run the owner when the network task would block awaiting a reply.
 #include "fw_online.h"
 #include "fw_tls_esp.h"
@@ -10,14 +10,28 @@
 
 static fw_install_t f = {.healthy = true, .record = {.accepted = 2, .failed = 3}};
 static uint32_t now;
-static unsigned permit, cancels, feeds;
+static unsigned permit, cancels, feeds, starts, requests, begins;
 static diagnostic_update_t last;
 static void (*task)(void *);
-static enum { NO_CLOCK, INTERRUPT, PEER_FIRST, EXPIRE, EMPTY, SUCCESS } mode;
+static bool polling;
+static unsigned clock_jobs;
+static enum { CLOCK_ERROR, CLOCK_CANCEL, NO_CLOCK, INTERRUPT, PEER_FIRST, EXPIRE, EMPTY, DISCOVER, DISCARD, SUCCESS } mode;
 
-static void tick(void) { fw_online_tick(&f, now, permit, false, 0); }
+static fw_result_t result;
+static fw_manifest_t found;
+static const fw_manifest_t image = {{1}};
+static bool tick(void) { return fw_online_tick(&f, permit, false, &result, &found); }
 int64_t esp_timer_get_time(void) { return (int64_t)now * 1000; }
-void vTaskDelay(TickType_t ticks) { now += ticks; tick(); }
+void vTaskDelay(TickType_t ticks)
+{
+    assert(polling);
+    now += ticks;
+    if (mode == CLOCK_CANCEL) {
+        fw_online_permit(false);
+        permit = fw_online_permit(true);
+    }
+    tick();
+}
 
 struct test_queue { size_t size; bool full; uint8_t data[128]; };
 QueueHandle_t xQueueCreate(unsigned depth, size_t size)
@@ -41,7 +55,7 @@ int xQueueSend(QueueHandle_t q, const void *item, TickType_t wait)
 int xQueueReceive(QueueHandle_t q, void *item, TickType_t wait)
 {
     if (!q->full && wait == portMAX_DELAY) {
-        fw_online_tick(&f, now, permit, true, 0);
+        assert(!fw_online_tick(&f, permit, true, &result, &found));
         if (mode != INTERRUPT || !f.writing || !cancels) assert(!q->full);
         if (!q->full) tick();
         assert(q->full);
@@ -57,6 +71,7 @@ int xTaskCreate(void (*fn)(void *), const char *name, unsigned stack, void *arg,
 {
     (void)name; (void)stack; (void)priority; (void)handle;
     assert(!arg && !task);
+    ++starts;
     task = fn;
     return pdPASS;
 }
@@ -70,11 +85,15 @@ void board_diagnostics_fw(diagnostic_source_t src, diagnostic_update_t status)
 
 // The signed fixture tests exercise the full installer. Here every image is
 // one byte, and a second writer or an unowned cancel must fail immediately.
-uint32_t fw_version(const fw_manifest_t *m) { (void)m; return 1; }
+bool fw_same_image(const fw_manifest_t *a, const fw_manifest_t *b)
+{
+    return !memcmp(a, b, FW_SIGNED);
+}
 uint32_t fw_length(const fw_manifest_t *m) { (void)m; return 1; }
 bool fw_offer(fw_install_t *i, const fw_manifest_t *m)
 {
     assert(i == &f && !i->writing && m);
+    ++begins;
     return i->writing = true;
 }
 bool fw_feed(fw_install_t *i, uint32_t off, const uint8_t *p, size_t n)
@@ -92,19 +111,35 @@ void fw_cancel(fw_install_t *i)
     i->writing = false;
 }
 
-bool fw_time_ready(void) { return mode != NO_CLOCK; }
+bool fw_time_begin(void)
+{
+    assert(!polling);
+    ++clock_jobs;
+    polling = mode != CLOCK_ERROR;
+    return polling;
+}
+bool fw_time_ready(void) { return mode != NO_CLOCK && mode != CLOCK_CANCEL; }
+void fw_time_end(void) { polling = false; }
 fw_tls_t fw_tls_esp(void) { return (fw_tls_t){0}; }
-fw_result_t fw_http_fetch(fw_tls_t tls, fw_sink_t sink, uint32_t floor)
+fw_result_t fw_http_fetch(fw_tls_t tls, fw_sink_t sink,
+                          const fw_manifest_t *approved, fw_manifest_t *out)
 {
     (void)tls;
-    assert(mode != NO_CLOCK && floor == 3 && sink.active(sink.ctx));
+    ++requests;
+    assert(!polling && mode != NO_CLOCK && sink.active(sink.ctx));
+    if (mode == DISCOVER || mode == DISCARD) {
+        assert(!approved && out);
+        *out = image;
+        return HTTP_FOUND;
+    }
     if (mode == EMPTY) return HTTP_EMPTY;
     if (mode == EXPIRE) {
         now += 300000;
         assert(!sink.active(sink.ctx));
         return HTTP_NETWORK;
     }
-    fw_manifest_t m = {0};
+    assert(approved && fw_same_image(approved, &image));
+    fw_manifest_t m = image;
     fw_delivery_t offer = {.manifest = &m};
     if (mode == PEER_FIRST) {
         assert(fw_offer(&f, &m));
@@ -126,61 +161,71 @@ fw_result_t fw_http_fetch(fw_tls_t tls, fw_sink_t sink, uint32_t floor)
     return sink.submit(sink.ctx, &(fw_delivery_t){.bytes = &byte, .len = 1});
 }
 
-static void run(diagnostic_update_t expected)
+static void idle(void)
 {
-    tick();
-    assert(task && last == DIAG_UPDATE_CHECK);
-    tick(); // must not start another task
-    task(NULL);
-    assert(!task);
-    tick(); // consume completion
-    assert(last == expected);
+    unsigned before = starts, sent = requests, writes = begins, clocks = clock_jobs;
+    for (unsigned hour = 0; hour < 48; ++hour) {
+        permit = fw_online_permit(false);
+        assert(!tick());
+        now += 3600000;
+        permit = fw_online_permit(true);
+        assert(!tick() && !task && !fw_online_busy());
+    }
+    assert(starts == before && requests == sent && begins == writes && clock_jobs == clocks && !polling);
 }
 
-static void wait_backoff(unsigned seconds)
+static void run(bool approve, fw_result_t expected)
 {
-    permit = fw_online_permit(false);
-    tick();
-    permit = fw_online_permit(true);
-    now += seconds * 1000 - 1;
-    tick();
-    assert(!task);
-    ++now;
+    fw_manifest_t offer = image;
+    assert(fw_online_start(permit, approve ? &offer : NULL));
+    offer.bytes[0] ^= 1; // the worker must hold its own copy
+    assert(task && fw_online_busy() && !fw_online_start(permit, &image));
+    assert(!tick());
+    task(NULL);
+    assert(!task && fw_online_busy());
+    if (mode == DISCARD) {
+        // A completed response is already queued when Back arrives.
+        assert(fw_online_tick(&f, 0, false, &result, &found));
+    } else assert(tick());
+    assert(result == expected && !fw_online_busy() && !tick());
+    idle(); // no scheduled retries, including after terminal failures
 }
 
 int main(void)
 {
     permit = fw_online_permit(false);
-    tick();
-    assert(!task);
-    permit = fw_online_permit(true);
-    fw_online_tick(&f, now, permit, true, 0);
-    assert(!task);
+    assert(!fw_online_start(permit, NULL));
+    idle();
+    assert(!starts && !requests && !begins);
+    mode = CLOCK_ERROR;
+    run(false, HTTP_CLOCK);
+    mode = CLOCK_CANCEL;
+    run(false, HTTP_CANCELLED);
+    assert(clock_jobs == 2 && !requests);
+    uint32_t before = now;
     mode = NO_CLOCK;
-    run(DIAG_UPDATE_CLOCK);
-    assert(now == 30000);
-    wait_backoff(60);
+    run(false, HTTP_CLOCK);
+    assert(now - before == 30000 + 48 * 3600000 && !requests);
+    mode = EMPTY;
+    run(false, HTTP_EMPTY);
+    mode = EXPIRE;
+    run(false, HTTP_CANCELLED);
+    mode = DISCARD;
+    run(false, HTTP_CANCELLED);
+    assert(!found.bytes[0]); // stale completion did not escape
+    mode = DISCOVER;
+    run(false, HTTP_FOUND);
+    assert(fw_same_image(&found, &image) && !begins && !feeds);
     mode = INTERRUPT;
-    run(DIAG_UPDATE_CANCELLED);
+    run(true, HTTP_CANCELLED);
     assert(f.writing && cancels == 1 && !feeds);
     fw_cancel(&f); // peer finishes its own attempt
-    wait_backoff(300);
     mode = PEER_FIRST;
-    run(DIAG_UPDATE_BUSY);
+    run(true, HTTP_BUSY);
     assert(f.writing && cancels == 2 && !feeds);
     fw_cancel(&f);
-    wait_backoff(1800);
-    mode = EXPIRE;
-    run(DIAG_UPDATE_CANCELLED);
-    wait_backoff(6 * 3600);
-    mode = EMPTY;
-    run(DIAG_UPDATE_EMPTY);
-    wait_backoff(6 * 3600);
     mode = SUCCESS;
-    run(DIAG_UPDATE_STAGED);
-    assert(feeds == 1 && f.record.phase == FW_READY);
-    now += 24 * 3600 * 1000;
-    tick();
-    assert(!task);
+    run(true, HTTP_STAGED);
+    assert(last == DIAG_UPDATE_STAGED && feeds == 1 && f.record.phase == FW_READY);
     return 0;
 }

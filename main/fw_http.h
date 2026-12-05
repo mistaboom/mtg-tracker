@@ -9,10 +9,11 @@ typedef struct {
     int (*write)(void *, const uint8_t *, size_t);
     int (*read)(void *, uint8_t *, size_t);
     void (*close)(void *);
+    void (*date)(const char *); // Optional passive sample from authenticated response headers.
 } fw_tls_t;
 
 typedef enum {
-    HTTP_OK_MORE, HTTP_EMPTY, HTTP_CURRENT, HTTP_CLOCK, HTTP_NETWORK, HTTP_PROTOCOL,
+    HTTP_OK_MORE, HTTP_FOUND, HTTP_EMPTY, HTTP_CURRENT, HTTP_CLOCK, HTTP_NETWORK, HTTP_PROTOCOL,
     HTTP_REJECTED, HTTP_BUSY, HTTP_CANCELLED, HTTP_STAGED
 } fw_result_t;
 
@@ -29,18 +30,15 @@ typedef struct {
     bool (*active)(void *);
     fw_result_t (*submit)(void *, const fw_delivery_t *);
 } fw_sink_t;
-fw_result_t fw_http_fetch(fw_tls_t tls, fw_sink_t sink, uint32_t floor);
+// With NULL approval fetch only Latest and its manifest. HTTP_FOUND returns
+// untrusted metadata for the common verifier. Otherwise re-read the pinned
+// tag, never Latest. The owner must admit that exact signed identity before
+// the first binary request. No pointer is retained after this call.
+fw_result_t fw_http_fetch(fw_tls_t tls, fw_sink_t sink,
+                          const fw_manifest_t *approved, fw_manifest_t *found);
 
 // Only the installer owner calls these, serialized with peer receive/tick.
-// End every attempt, including a cancelled discovery that lost to a peer.
 typedef struct { bool owns_writer; } fw_download_t;
-fw_result_t fw_download_accept(fw_download_t *, fw_install_t *, bool allowed, const fw_delivery_t *);
+fw_result_t fw_download_accept(fw_download_t *, fw_install_t *, const fw_manifest_t *approved,
+                               const fw_delivery_t *);
 void fw_download_end(fw_download_t *, fw_install_t *);
-uint32_t fw_download_floor(const fw_install_t *);
-
-typedef struct {
-    uint32_t last, delay;
-    unsigned retries;
-} fw_schedule_t;
-bool fw_check_due(const fw_schedule_t *, uint32_t now, const fw_install_t *, bool online_and_idle);
-void fw_checked(fw_schedule_t *, uint32_t now, fw_result_t, uint32_t jitter);

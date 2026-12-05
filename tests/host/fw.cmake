@@ -27,8 +27,8 @@ add_custom_target(mtg_fw_fixtures DEPENDS "${fixtures}")
 foreach(suite mtg_fw_test mtg_fw_assets)
     add_executable(${suite} test_fw.c https_tls.c ${_idf}/components/http_parser/http_parser.c
         ${MAIN}/fw_http.c ${MAIN}/fw_download.c group_sim.c ${TRANSFER}
-        ${MAIN}/tracker_group.c ${MAIN}/preference.c ${MAIN}/theme_catalog.c
-        ${MAIN}/fw_peer.c ${MAIN}/fw_install.c ${MAIN}/fw_crypto.c)
+        ${MAIN}/tracker_group.c ${MAIN}/group_shutdown.c ${MAIN}/preference.c ${MAIN}/theme_catalog.c
+        ${MAIN}/fw_peer.c ${MAIN}/fw_manual.c ${MAIN}/fw_install.c ${MAIN}/fw_crypto.c)
     add_dependencies(${suite} mtg_fw_fixtures)
     target_include_directories(${suite} PRIVATE ${MAIN} "${CMAKE_CURRENT_BINARY_DIR}" "${_idf}/components/http_parser")
     target_compile_options(${suite} PRIVATE -UNDEBUG)
@@ -49,3 +49,12 @@ add_executable(mtg_fw_online test_fw_online.c ${MAIN}/fw_online.c ${MAIN}/fw_dow
 target_include_directories(mtg_fw_online PRIVATE online_stubs stubs ${MAIN})
 target_compile_options(mtg_fw_online PRIVATE -UNDEBUG)
 add_test(NAME mtg_fw_online COMMAND mtg_fw_online)
+
+add_executable(mtg_device_update test_device_update.c ${MAIN}/fw_manual.c ${MAIN}/fw_peer.c
+    ${MAIN}/fw_install.c ${MAIN}/fw_crypto.c)
+add_dependencies(mtg_device_update mtg_fw_fixtures)
+target_include_directories(mtg_device_update PRIVATE update_stubs online_stubs stubs ${MAIN}
+    "${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_options(mtg_device_update PRIVATE -UNDEBUG)
+target_link_libraries(mtg_device_update PRIVATE mbedtls)
+add_test(NAME mtg_device_update COMMAND mtg_device_update "${http_assets}/v2.bin")

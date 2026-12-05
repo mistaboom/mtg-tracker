@@ -28,6 +28,21 @@ bool transfer_locked(const transfer_t *t)
            p == TRANSFER_ACCEPTED || p == TRANSFER_CREDITED;
 }
 
+bool transfer_needs_radio(transfer_t *t, uint32_t now)
+{
+    bool pending = transfer_locked(t) || (t->withdrawals && t->saved.group &&
+                                         t->saved.group == t->group->saved.id);
+    for (unsigned i = 0; i < GROUP_PEERS; ++i) pending |= t->offers[i].ready;
+    // An unlocked sender can still owe the final response. Allow three
+    // retries, restarting the quiet period whenever another receipt arrives.
+    if (pending) {
+        t->settling = true;
+        t->last_radio_work = now;
+    }
+    if (now - t->last_radio_work >= 3 * RETRY_MS + PART_MS) t->settling = false;
+    return t->settling;
+}
+
 static void clear_offers(transfer_t *t)
 {
     memset(t->offers, 0, sizeof(t->offers));
@@ -391,6 +406,8 @@ void transfer_message(transfer_t *t, uint64_t from, const uint8_t *data, size_t 
         }
         // Even after starting another transfer, answer a repeated receipt.
         // FINISH only unlocks an exact, already credited claim.
+        t->settling = true;
+        t->last_radio_work = t->now;
         reply(t, TX_FINISH, *k);
         break;
     case TX_FINISH:

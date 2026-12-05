@@ -13,10 +13,14 @@
 #include "bsp/esp-bsp.h"
 #include "bsp/display.h"
 #include "esp_lv_adapter.h"
+#include "screen_timeout.h"
+#include "board_battery.h"
 #include "board_display.h"
 #include "board_touch.h"
 #include "device_settings.h"
+#include "device_power.h"
 #include "device_update.h"
+#include "device_wifi.h"
 #include "update_ui.h"
 #include "dice_screen.h"
 #include "settings_ui.h"
@@ -45,12 +49,16 @@ static mtg_label_box_t reset_message;
 
 static void refresh_fonts(void)
 {
-    if (rendered_font == mtg_font_current()) return;
+    // Some editors rebuild their controls to fit a new face. Keep the
+    // original action alive until a held gesture has completed.
+    if (rendered_font == mtg_font_current() || mtg_input_pressed()) return;
     rendered_font = mtg_font_current();
+    page_slide_invalidate_snapshot();
     tracker_ui_refit();
     // Transfers is rebuilt on entry. Only an already open page has a draft.
     lv_obj_t *active = lv_screen_active();
-    if (active == transfer_screen || (active == settings_screen && settings_return_screen == transfer_screen))
+    if (active == transfer_screen || page_slide_target() == transfer_screen ||
+        (active == settings_screen && settings_return_screen == transfer_screen))
         transfer_ui_refit();
     mtg_label_box_refit(&reset_message);
     mtg_refit_actions(reset_screen);
@@ -61,6 +69,14 @@ static void close_dialog(lv_event_t *event)
     (void)event;
     refresh_fonts();
     lv_screen_load(lv_screen_active() == settings_screen ? settings_return_screen : play_screen);
+}
+
+static void return_to_play(void)
+{
+    refresh_fonts();
+    // Return to an unfinished transfer editor if it needs a decision.
+    bool editor = settings_return_screen == transfer_screen && !transfer_ui_can_leave();
+    lv_screen_load(editor ? transfer_screen : play_screen);
 }
 
 static bool prepare_slide(lv_obj_t *from, lv_obj_t *to)
@@ -93,15 +109,25 @@ static void record_screen(lv_event_t *event)
     else if (screen == reset_screen) board_diagnostics_page(DIAG_RESET_DIALOG);
 }
 
+static void transfer_power(lv_event_t *event)
+{
+    (void)event;
+    page_slide_interrupt();
+    settings_return_screen = transfer_screen;
+    settings_ui_open_power();
+    lv_screen_load(settings_screen);
+}
+
 static void create_screens(void)
 {
     rendered_font = mtg_font_current();
     play_screen = tracker_ui_create(&tracker);
     dice_screen = dice_screen_create(dice_entropy_word);
+    dice_screen_set_motion(device_settings_get().motion);
     lv_obj_add_event_cb(dice_screen, dice_entropy, LV_EVENT_SCREEN_LOAD_START, NULL);
     lv_obj_add_event_cb(dice_screen, dice_entropy, LV_EVENT_SCREEN_UNLOAD_START, NULL);
     lv_obj_add_event_cb(dice_screen, dice_entropy, LV_EVENT_DELETE, NULL);
-    transfer_screen = transfer_ui_create();
+    transfer_screen = transfer_ui_create(close_dialog, transfer_power);
     page_slide_init(transfer_screen, play_screen, dice_screen, prepare_slide);
 
     const settings_ui_callbacks_t hooks = {
@@ -109,9 +135,9 @@ static void create_screens(void)
         .save_brightness = device_settings_save_brightness,
         .save_theme = device_settings_save_theme,
         .close = close_dialog,
+        .play = return_to_play,
     };
-    device_settings_t saved = device_settings_get();
-    settings_screen = settings_ui_create(saved.theme_id, saved.brightness, &hooks);
+    settings_screen = settings_ui_create(&hooks);
 
     reset_screen = mtg_screen_create();
     reset_message = mtg_dialog_message(reset_screen, "Reset tracker?");
@@ -139,6 +165,8 @@ static void service(lv_timer_t *timer)
     transfer_phase_t before = t ? t->saved.phase : TRANSFER_IDLE;
     device_settings_service(lv_tick_get(), settings_ui_brightness_preview());
     refresh_fonts();
+    device_settings_t power = device_settings_get();
+    dice_screen_set_motion(power.motion);
     // The first preview on the way back must already contain the committed
     // balance. Refresh the inactive tracker when a network decision lands.
     if (t && before != t->saved.phase &&
@@ -151,13 +179,28 @@ static void service(lv_timer_t *timer)
     update_ui_service(lv_tick_get());
     bool modal = transfer_ui_overlay_active() || update_ui_active();
     dice_screen_set_covered(modal);
+    bool down = side_key_ready && gpio_get_level(SIDE_KEY_GPIO) == 0;
+    bool playing = !modal && device_pair_status()->state != PAIR_REQUEST &&
+                   tracker_ui_playing() && page_slide_target() == play_screen;
+    // Leave open editors, active gestures and higher-priority decisions alone.
+    // Use the same delivery page for an incoming change and a later review.
+    if (playing && !down && !side_button.stable_pressed && !mtg_input_pressed() &&
+        !transfer_locked(t) && device_power_needs_review()) {
+        page_slide_interrupt();
+        settings_return_screen = play_screen;
+        settings_ui_open_delivery();
+        lv_screen_load(settings_screen);
+        playing = false;
+    }
+    bool wake_key = screen_timeout_service(power.timeout_minutes, playing, down, board_battery_icon());
     if (!side_key_ready) return;
-    bool down = gpio_get_level(SIDE_KEY_GPIO) == 0;
     side_button_event_t action = side_button_update(&side_button, down, lv_tick_get());
-    // A key held across an offer must also be released before it can act.
+    // A wake or an interrupted press needs a stable release. A single
+    // bouncing up sample must not turn the same hold into Settings.
     static bool suppress_key;
-    if (covered || modal || suppress_key) {
-        suppress_key = down || side_button.stable_pressed;
+    if (covered || modal || wake_key || suppress_key) {
+        suppress_key = down || side_button.stable_pressed ||
+                       lv_tick_elaps(side_button.raw_since) < SIDE_BUTTON_DEBOUNCE_MS;
         return;
     }
     if (action == SIDE_BUTTON_NONE) return;
@@ -203,6 +246,12 @@ void app_main(void)
     // ESP_OK (zero) therefore appears false; call the adapter directly instead.
     ESP_ERROR_CHECK(esp_lv_adapter_lock(-1));
     device_settings_apply_saved();
+#ifdef ESP_PLATFORM
+    device_settings_t saved = device_settings_get();
+    ESP_LOGI(TAG, "Power settings loaded=%d radio=%d motion=%d timeout_min=%u brightness=%u theme=%u",
+             device_group_storage_ok(), saved.radio, saved.motion, (unsigned)saved.timeout_minutes,
+             (unsigned)saved.brightness, (unsigned)saved.theme_id);
+#endif
     board_display_optimize(display);
     device_update_init();
     create_screens();

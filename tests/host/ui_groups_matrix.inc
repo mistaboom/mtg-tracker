@@ -60,7 +60,7 @@ static void ui_peer_init(ui_peer_t *peer, uint64_t device, uint64_t table)
 {
     group_io_t io = {.ctx = &peer->group, .send = test_radio_broadcast, .store = ui_peer_store,
                      .message = peer_message};
-    assert(group_init(&peer->group, device, io, NULL, NULL, NULL, 0));
+    assert(group_init(&peer->group, device, io, NULL, NULL, 0));
     assert(group_create(&peer->group, table, "Table"));
     test_radio_connect(&peer->group);
 }
@@ -76,6 +76,123 @@ static void groups_menu(bool member)
         assert_settings_row(b);
     }
     settings_matrix_navigation("Groups", "Back");
+}
+
+// Save's press pins the widgets, but the peer commits before release.
+// Even if the form still displays the previous value it must stay untouched.
+static void receive_under_save(tracker_group_t *peer, uint16_t id, uint8_t value)
+{
+    lv_point_t save = center(button("Save"));
+    finger_down(save.x, save.y);
+    assert(group_save(peer, id, value));
+    step(250);
+    assert(group_value(device_group(), id) == value);
+    unsigned commits = test_settings_commits;
+    finger_up();
+    assert(button("Done") && test_settings_commits == commits);
+    assert(group_revision(device_group(), id)->writer == peer->device);
+}
+
+static void groups_untouched(tracker_group_t *peer)
+{
+    press("Brightness");
+    settings_matrix_slider(75);
+    settings_matrix_slider(40); // Explicitly undid the draft.
+    receive_under_save(peer, PREF_BRIGHTNESS, 50);
+    assert(test_panel_brightness == 50 && label_on(button("Brightness"), "50%"));
+    assert(group_save(peer, PREF_BRIGHTNESS, 40));
+    step(250);
+
+    open_theme_family(MTG_FAMILY_MONO);
+    assert_preview(theme_named("Island")); // Automatic preview on entry.
+    assert(group_save(peer, PREF_THEME, MTG_THEME_BLACKOUT_LOTUS));
+    step(250);
+    assert_preview(MTG_THEME_BLACKOUT_LOTUS);
+    receive_under_save(peer, PREF_THEME, theme_named("Island"));
+    assert(label_on(button("Theme"), "Island"));
+
+    press("Font");
+    assert(group_save(peer, PREF_FONT, MTG_FONT_CRIMSON_PRO));
+    step(250);
+    assert_font_choices(MTG_FONT_CRIMSON_PRO);
+    assert_current_family(label_on(settings_screen, "Source typefaces"));
+    receive_under_save(peer, PREF_FONT, MTG_FONT_MONOSPACE);
+    assert(label_on(button("Font"), mtg_font_name(MTG_FONT_MONOSPACE)));
+
+    // An explicit choice survives receipt, refitting and a failed Save.
+    press("Font");
+    press(mtg_font_name(MTG_FONT_CRIMSON_PRO));
+    assert(group_save(peer, PREF_FONT, MTG_FONT_MONASPACE_KRYPTON));
+    step(250);
+    assert_current_family(label_on(settings_screen, "Source typefaces"));
+    assert_font_choices(MTG_FONT_CRIMSON_PRO);
+    test_settings_write_error = ESP_FAIL;
+    press("Save");
+    assert_font_choices(MTG_FONT_CRIMSON_PRO);
+    assert(device_settings_get().font_id == MTG_FONT_MONASPACE_KRYPTON);
+    test_settings_write_error = ESP_OK;
+    press("Save");
+    step(250);
+    assert(group_value(peer, PREF_FONT) == MTG_FONT_CRIMSON_PRO);
+    assert(group_revision(peer, PREF_FONT)->writer == device_group()->device);
+}
+
+// Exercise the batch API independently of the Power page.
+static void groups_batch(tracker_group_t *peer)
+{
+    device_settings_draft_t draft = {0};
+    assert(device_draft_set(&draft, PREF_TIMEOUT, 2));
+    assert(device_draft_set(&draft, PREF_TIMEOUT, 5));
+    assert(!device_draft_set(&draft, PREF_TIMEOUT, 7));
+    assert(device_draft_set(&draft, PREF_MOTION, 0));
+    assert(device_draft_set(&draft, PREF_MOTION, 1)); // Undo before receipt.
+    assert(device_draft_set(&draft, PREF_RADIO, 0));
+    assert(draft.count == 2);
+    assert(group_save(peer, PREF_MOTION, 0) && group_save(peer, PREF_TIMEOUT, 10));
+    step(300);
+    assert(!device_draft_value(&draft, PREF_MOTION));
+    assert(device_draft_value(&draft, PREF_TIMEOUT) == 5);
+    unsigned commits = test_settings_commits;
+    test_settings_write_error = ESP_FAIL;
+    assert(!device_draft_save(&draft, true) && draft.count == 2);
+    assert(device_settings_get().radio && device_settings_get().timeout_minutes == 10);
+    test_settings_write_error = ESP_OK;
+    assert(device_draft_save(&draft, true) && !draft.count);
+    // The fake NVS counts attempts, including the injected failure.
+    assert(test_settings_commits == commits + 2 && !device_settings_get().radio);
+    assert(group_value(device_group(), PREF_RADIO) == 1);
+    assert(group_revision(device_group(), PREF_MOTION)->writer == peer->device);
+    assert(device_draft_set(&draft, PREF_RADIO, 1) && device_draft_save(&draft, false));
+    assert(!group_revision(device_group(), PREF_RADIO)->counter);
+    step(300);
+    assert(group_value(peer, PREF_TIMEOUT) == 5);
+    assert(group_revision(peer, PREF_TIMEOUT)->writer == device_group()->device);
+}
+
+static void groups_remote_font(tracker_group_t *peer)
+{
+    press_edit(QUANTITY);
+    press("G");
+    assert(group_save(peer, PREF_FONT, MTG_FONT_MONASPACE_KRYPTON));
+    step(250);
+    assert(mtg_font_current() == MTG_FONT_MONASPACE_KRYPTON);
+    assert(!strcmp(picker_heading(), "G"));
+    assert_current_family(label_on(button("O"), "O"));
+
+    // The guarded restart dialog can cover a partly typed name. Refit both
+    // without accepting the prompt, closing it or clearing the underlying edit.
+    stage_update(43);
+    step(100);
+    assert(group_save(peer, PREF_FONT, MTG_FONT_DEFAULT));
+    step(250);
+    assert(mtg_font_current() == MTG_FONT_DEFAULT && !update.choices);
+    assert_current_family(label_on(lv_layer_top(), "Firmware ready"));
+    update.view.state = UPDATE_IDLE;
+    update.view.progress = -1;
+    step(100);
+    assert(!strcmp(picker_heading(), "G"));
+    assert_current_family(label_on(button("O"), "O"));
+    press("Cancel");
 }
 
 static void groups_previews(tracker_group_t *peer)
@@ -191,8 +308,8 @@ static void groups_migrate(void)
     assert(test_settings_commits == commits);
     assert(mtg_theme_current() == theme_named("Izzet") && test_panel_brightness == 36);
     press_side(1150);
-    assert(lv_obj_get_child_count_by_type(lv_obj_get_parent(button("Brightness")), &lv_button_class) == 5);
-    assert(button("Wi-Fi") && button("Font"));
+    assert(lv_obj_get_child_count_by_type(lv_obj_get_parent(button("Brightness")), &lv_button_class) == 7);
+    assert(button("Wi-Fi") && button("Font") && button("Power") && button("Update"));
     assert(button("Theme") && button("Brightness") && button("Done"));
     assert(label_on(button("Groups"), "Standalone"));
     assert_inside_display(button("Groups"));
@@ -331,9 +448,9 @@ static void test_groups_matrix(void)
     ui_peer_t a = {0}, b = {0};
     ui_peer_init(&a, 0x123456, UINT64_C(0xABCD1234ABCD1234));
     ui_peer_init(&b, 0x234567, UINT64_C(0xABCD5678ABCD1234));
+    test_pair_host(&b.group);
     assert(group_save(&b.group, PREF_THEME, theme_named("Island")));
     assert(group_save(&b.group, PREF_BRIGHTNESS, 40));
-    test_pair_host(&b.group);
     step(500);
     const char *first = "ABCD1234ABCD1234", *second = "ABCD5678ABCD1234";
     assert(button(first) && button(second) && button(first) != button(second));
@@ -396,8 +513,11 @@ static void test_groups_matrix(void)
     press("Back");
     assert(label_on(button("Groups"), "Table"));
     groups_message(&a, &b);
+    groups_batch(&b.group);
+    groups_untouched(&b.group);
     groups_previews(&b.group);
     press("Done");
+    groups_remote_font(&b.group);
     groups_gameplay(&b.group);
     groups_wake_after_change(&b.group);
     assert(group_value(&a.group, PREF_THEME) == MTG_THEME_DEFAULT);

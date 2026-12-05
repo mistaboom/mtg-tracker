@@ -1,4 +1,5 @@
 #include "board_motion.h"
+#include "board_power_bus.h"
 
 #include "bsp/esp-bsp.h"
 #include "esp_log.h"
@@ -20,17 +21,21 @@ uint32_t board_motion_now_ms(void)
     return (uint32_t)(esp_timer_get_time() / 1000);
 }
 
-void board_motion_set_active(bool active)
+void board_motion_request(bool enabled, bool visiting)
 {
-    if (!worker) return;
+    bool active = enabled && visiting;
     portENTER_CRITICAL(&lock);
-    bool changed = (bool)(generation & 1u) != active;
+    // Generation zero reserves the startup diagnostic. Off skips that sample,
+    // including when requested before the bus or worker has started.
+    bool skip_probe = !enabled && !generation;
+    bool changed = skip_probe || (bool)(generation & 1u) != active;
     if (changed) {
-        ++generation;
+        generation += skip_probe ? 2 : 1;
         head = count = 0;
     }
+    TaskHandle_t task = worker;
     portEXIT_CRITICAL(&lock);
-    if (changed) xTaskNotifyGive(worker);
+    if (changed && task) xTaskNotifyGive(task);
 }
 
 bool board_motion_read(board_motion_sample_t *sample)
@@ -138,11 +143,15 @@ static esp_err_t wake(qmi8658_dev_t *imu, uint32_t started, board_motion_sample_
     return err == ESP_OK || err == ESP_ERR_NOT_FINISHED ? ESP_ERR_TIMEOUT : err;
 }
 
+// Worker only. Retain a failed shutdown across a lost bus and UI transitions.
+static bool stop_pending = true;
+
 static esp_err_t stop_sensors(qmi8658_dev_t *imu)
 {
     // A transient failed sleep write must not leave the sensors running on exit.
     esp_err_t err = qmi8658_enable_sensors(imu, QMI8658_DISABLE_ALL);
     if (err != ESP_OK) err = qmi8658_enable_sensors(imu, QMI8658_DISABLE_ALL);
+    stop_pending = err != ESP_OK;
     return err;
 }
 
@@ -156,25 +165,20 @@ static esp_err_t release_handle(qmi8658_dev_t *imu)
 
 static esp_err_t configure(qmi8658_dev_t *imu)
 {
-    // A busy shared bus can refuse removal. Finish releasing the old handle
-    // before the vendor initializer can overwrite it with another allocation.
     esp_err_t err = release_handle(imu);
     if (err != ESP_OK) return err;
-    // Display startup already initialized this bus for the touch controller.
-    err = qmi8658_init(imu, bsp_i2c_get_handle(), QMI8658_ADDRESS_HIGH);
-    if (err != ESP_OK) {
-        // The boot-time enable write can fail after reaching the chip. Check
-        // the identity before sending a recovery write to a partial attachment.
-        uint8_t who;
-        if (imu->dev_handle && qmi8658_get_who_am_i(imu, &who) == ESP_OK && who == 0x05)
-            stop_sensors(imu);
-        return err;
-    }
-    // The driver has already verified WHO_AM_I and enabled both sensors.
+    // The vendor initializer unconditionally turns on both sensors. Attach
+    // without enabling either, including after a warm reset with Motion off.
+    imu->dev_handle = power_attach(bsp_i2c_get_handle(), QMI8658_ADDRESS_HIGH);
+    if (!imu->dev_handle) return ESP_FAIL;
+    uint8_t who;
+    err = qmi8658_get_who_am_i(imu, &who);
+    if (err != ESP_OK || who != 0x05) return err == ESP_OK ? ESP_ERR_NOT_FOUND : err;
     err = stop_sensors(imu);
-    // The vendor initializes CTRL1 to 0x60 (big endian), but its burst reader
-    // decodes low byte first. Keep address auto-increment, select little endian.
+    // Auto-increment and little endian match the adjacent six-axis read.
     if (err == ESP_OK) err = qmi8658_write_register(imu, QMI8658_CTRL1, 0x40);
+    if (err == ESP_OK) err = qmi8658_set_accel_range(imu, QMI8658_ACCEL_RANGE_8G);
+    if (err == ESP_OK) err = qmi8658_set_gyro_range(imu, QMI8658_GYRO_RANGE_512DPS);
     if (err == ESP_OK) err = qmi8658_set_accel_odr(imu, QMI8658_ACCEL_ODR_125HZ);
     if (err == ESP_OK) err = qmi8658_set_gyro_odr(imu, QMI8658_GYRO_ODR_125HZ);
     return err;
@@ -226,14 +230,14 @@ static void sample_task(void *unused)
     bool ready = false;
     for (;;) {
         uint32_t started = session();
-        // At boot validate one sample, then park until Dice opens.
-        if (started == 0 || (started & 1u)) {
-            if (!ready) ready = check_imu(&imu, configure(&imu));
-            if (ready && session() == started) ready = check_imu(&imu, stream(&imu, started));
-        }
-        // A disconnected sensor must not hammer the touch bus. Retry only
-        // while Dice stays open. Off the tray the worker remains parked.
-        if (!ready && (started & 1u) && wait_in_session(started, RETRY_MS)) continue;
+        // Explicitly park at startup even if Off. Only sample for an enabled
+        // boot diagnostic (generation zero) or a live Dice session.
+        if (!ready && ((started & 1u) || stop_pending))
+            ready = check_imu(&imu, configure(&imu));
+        if (ready && (!started || (started & 1u)) && session() == started)
+            ready = check_imu(&imu, stream(&imu, started));
+        // Once parked, do no more bus work until Dice requests samples.
+        if (!ready && ((started & 1u) || stop_pending) && wait_in_session(started, RETRY_MS)) continue;
         while (session() == started) ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     }
 }
@@ -241,6 +245,13 @@ static void sample_task(void *unused)
 void board_motion_init(void)
 {
     if (worker) return;
-    if (xTaskCreate(sample_task, "board_motion", 4096, NULL, 3, &worker) != pdPASS)
+    TaskHandle_t task;
+    if (xTaskCreate(sample_task, "board_motion", 4096, NULL, 3, &task) != pdPASS) {
         ESP_LOGW(TAG, "Motion worker unavailable; tap remains available");
+        return;
+    }
+    portENTER_CRITICAL(&lock);
+    worker = task;
+    portEXIT_CRITICAL(&lock);
+    xTaskNotifyGive(task); // Also observe a request racing task creation.
 }

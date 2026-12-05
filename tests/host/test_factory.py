@@ -131,6 +131,12 @@ class FactoryTests(ReleaseFixture):
             sums = files.pop("SITE-SHA256SUMS").decode().splitlines()
             self.assertEqual(sums, [f"{fw_factory.sha(data)}  {name}" for name, data in sorted(files.items())])
             stable = distribution.version_files(self.out, 17, False)["index.html"]
+            for guide in (stable, root["recovery/index.html"]):
+                self.assertIn("Settings → Update".encode(), guide)
+                self.assertIn(b"Download", guide)
+                self.assertIn(b"Not now", guide)
+                self.assertIn(b"Next power-on", guide)
+                self.assertIn(b"older signed", guide)
             self.assertNotIn(b"Validation only", stable)
             self.assertIn(b"has not been verified on hardware", stable)
             with self.assertRaises(ValueError):

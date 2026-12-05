@@ -94,6 +94,8 @@ bool fw_boot(fw_install_t *f, fw_io_t io, fw_record_t r, bool trial_boot,
     // Reset before confirmation returns to the old slot. Reset between
     // IDF confirmation and the NVS commit instead finds the expected image.
     if (r.phase == FW_TRIAL) {
+        if (!expected && version == r.accepted && r.candidate > version)
+            f->failed_trial = r.candidate;
         if (!expected && r.candidate > r.failed) r.failed = r.candidate;
         r = (fw_record_t){.failed = r.failed};
     }
@@ -121,6 +123,11 @@ bool fw_choose(fw_install_t *f, bool restart_now, bool safe)
     return persist(f, r);
 }
 
+bool fw_restart_deferred(fw_install_t *f, bool safe)
+{
+    return safe && f->healthy && !f->restarting && f->record.phase == FW_DEFERRED && activate(f);
+}
+
 int fw_progress(const fw_install_t *f)
 {
     if (!f->healthy) return -1;
@@ -128,10 +135,21 @@ int fw_progress(const fw_install_t *f)
     return f->record.phase == FW_READY || f->record.phase == FW_DEFERRED ? 100 : -1;
 }
 
+bool fw_same_image(const fw_manifest_t *a, const fw_manifest_t *b)
+{
+    return a && b && !memcmp(a->bytes, b->bytes, FW_SIGNED);
+}
+
+bool fw_eligible(const fw_install_t *f, const fw_manifest_t *m)
+{
+    return m && f->healthy && !f->restarting && !f->writing && f->record.phase == FW_IDLE &&
+           newer(f, m) && fw_authentic(m, f->io.capacity);
+}
+
 bool fw_offer(fw_install_t *f, const fw_manifest_t *m)
 {
-    if (!m || !f->healthy || f->restarting || f->writing || f->record.phase != FW_IDLE ||
-        !newer(f, m) || !fw_authentic(m, f->io.capacity) || !f->io.begin(f->io.ctx)) return false;
+    if (!fw_eligible(f, m) || !f->io.begin(f->io.ctx)) return false;
+    f->verification_failed = false;
     f->incoming = *m;
     f->offset = 0;
     f->writing = true;
@@ -156,12 +174,15 @@ bool fw_feed(fw_install_t *f, uint32_t offset, const uint8_t *bytes, size_t n)
     }
     f->offset += n;
     if (f->offset != fw_length(m)) return true;
+    if (f->on_verify) f->on_verify();
     if (!matches(f, false, m)) {
+        f->verification_failed = true;
         fw_cancel(f);
         return false;
     }
     f->writing = false;
-    return f->io.finish(f->io.ctx) && f->io.seal(f->io.ctx, m) && ready(f, m);
+    f->verification_failed = !(f->io.finish(f->io.ctx) && f->io.seal(f->io.ctx, m) && ready(f, m));
+    return !f->verification_failed;
 }
 
 bool fw_serve(fw_install_t *f, uint32_t offset, uint8_t *bytes, size_t n)

@@ -210,7 +210,7 @@ static void wifi_standalone(void)
     assert(label_on(settings_screen, "IP 192.0.2.8   Channel 1"));
     assert(label_on(settings_screen, "MAC 02:88:AA:BB:CC:DD"));
     screenshot_pixels("wifi-connected.ppm", framebuffer);
-    press("Turn off Wi-Fi");
+    press("Disconnect");
     reboot();
     assert(!device_wifi_enabled());
     press_side(1150);
@@ -344,7 +344,7 @@ static void wifi_member(bool approve_request)
     ui_peer_t joiner = {0};
     tracker_group_t *g = &joiner.group;
     group_io_t io = {.ctx = g, .send = test_radio_broadcast, .store = ui_peer_store};
-    assert(group_init(g, 0x321abc, io, NULL, NULL, NULL, 0));
+    assert(group_init(g, 0x321abc, io, NULL, NULL, 0));
     test_radio_connect(g);
     group_discover(g, true);
     step(3000);

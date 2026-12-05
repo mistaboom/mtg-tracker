@@ -7,12 +7,13 @@ static void test_updates_matrix(void)
     assert(transfer_edit(&peer.tx, false));
     advance_transfers(3000);
 
-    update.progress = 37;
+    update.view.state = UPDATE_DOWNLOADING;
+    update.view.progress = 37;
     tap_panel(QUANTITY, 40, 35);
     assert(tracker.active.quantity == 1);
     press_side(1150);
     assert_label_shown(settings_screen, "Firmware update 37%", true);
-    update.progress = 91;
+    update.view.progress = 91;
     step(80);
     assert_label_shown(settings_screen, "Firmware update 91%", true);
     press("Brightness");
@@ -22,7 +23,7 @@ static void test_updates_matrix(void)
     memcpy(draft, framebuffer, sizeof(draft));
     lv_point_t save = center(button("Save"));
     finger_down(save.x, save.y);
-    update.ready = true;
+    stage_update(UINT32_MAX);
     step(120);
     finger_up();
     assert(!update.choices && device_settings_get().brightness != 71);
@@ -74,7 +75,7 @@ static void test_updates_matrix(void)
     swipe_to_transfers();
     press("Stun ×1");
     press("Send");
-    update.ready = true;
+    stage_update(UINT32_MAX);
     advance_transfers(500);
     assert(update.busy && !update_ui_active() && button("Cancel"));
     press("Cancel");

@@ -1,11 +1,13 @@
 #pragma once
 
 #include "esp_err.h"
+#include <stdbool.h>
 
 extern int test_panel_brightness;
 extern esp_err_t test_panel_error;
 extern esp_err_t test_settings_read_error, test_settings_write_error;
 extern unsigned test_settings_commits;
+extern bool test_radio_starting, test_radio_failed;
 extern esp_err_t test_error_after_commit;
 
 // Factory-reset the fake hardware and flash between independent test cases.

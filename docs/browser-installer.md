@@ -2,7 +2,7 @@
 
 [Install MTG Tracker](https://mistaboom.github.io/mtg-tracker/install/) shows the current availability. Factory installation still needs physical verification.
 
-Only use this path on a new Waveshare ESP32-S3-Touch-AMOLED-2.16 whose entire flash can be discarded. A vendor demo is fine. For an existing tracker use group updates or the [backup, migration and recovery procedures](firmware-releases.md). The Python utility still requires its independent idle, backup, layout and readback checks.
+This path initializes a Waveshare ESP32-S3-Touch-AMOLED-2.16 as a new board. It can replace a vendor demo or [restore a disposable development board](firmware-releases.md#return-a-disposable-development-board-to-signed-firmware) when all data can be lost. For an existing tracker with data to keep, use [Settings → Update](manual-updates.md) or the [backup, migration and recovery procedures](firmware-releases.md). The Python utility still requires its independent idle, backup, layout and readback checks.
 
 ## Browser choice and board identification
 
@@ -74,7 +74,7 @@ The site builder generates and verifies the same package itself. The raw output 
 
 The [project README](../README.md) links to [Install MTG Tracker](https://mistaboom.github.io/mtg-tracker/install/). GitHub Pages serves the root of the separate `gh-pages` branch of this project with HTTPS and `.nojekyll`. The [distribution helper](../tools/distribution.py) selects the public files explicitly. Keep source checkouts, private archives, backups, debug files and simulations out of this branch.
 
-* The historical validation prerelease lives under `validation/`. Trackers ignore prereleases during automatic discovery.
+* The historical validation prerelease lives under `validation/`. An explicit GitHub check follows the stable Latest release, which excludes prereleases.
 * A regular release lives at `versions/N/`. Keep each directory, including its scripts and images, available to older browser sessions. Never replace a numbered package.
 * The publisher checks versioned files from the deployed origin in Chromium and verifies anonymous release downloads before changing `install/`. It then tests that entry point too. A failed deployment must resume with the same archived bytes.
 

@@ -16,6 +16,8 @@ USB powers the board during installation. For portable play, [order directly fro
 
 The exact supplied battery and maximum case dimensions are unconfirmed. Ask Waveshare before ordering a separate pack.
 
+The [battery indicator](docs/battery.md) shows a mint bolt during charging and five mint bars when charging finishes. On battery power it normally stays hidden until the charge runs low. Check the pack and charger limits before connecting a cell.
+
 ## Install on a new board
 
 **Factory installation erases everything**, including the Waveshare demo, games, group membership and settings. There is no undo. This path still needs a complete test on a physical new board. If the page says **Validation**, use it only for testing on a board you can erase.
@@ -34,27 +36,39 @@ Close other tabs or apps using the port and try a known data cable directly in a
 
 Hold the programmable side button **KEY3** for about a second to open **Settings**. Pressing that button briefly while on the tracker screen opens a reset prompt. Choose **Done** to return from Settings.
 
-On firmware with the scrollable Settings menu, swipe up to reach **Wi-Fi**. Open **Font** to preview the lettering and digits, choose a [typeface](assets/fonts/README.md) and tap **Save**. Metamorphous is the default. Each tracker remembers its own font, even in a group.
+This guide describes the current source. Older releases may lack **Power** or **Update**. Swipe up in Settings to find the lower rows. See the [change notes and upgrade considerations](docs/power-and-update-changes.md) for this series.
+
+Open **Font** to preview the lettering and digits, choose a [typeface](assets/fonts/README.md) and tap **Save**. Metamorphous is the default. With compatible group members, each saved setting travels independently, including Font, Theme and Brightness. A tracker keeps the original edit time and writer when it relays a change. When clocks cannot establish the order, members use a consistent tie-break. See [shared preferences and upgrade compatibility](docs/shared-preferences.md).
 
 To change an existing counter or ability, tap its name. Tap the upper half to increase the number or the lower half to decrease it. Hold to repeat. Save a quantity of zero to remove the entry.
 
-* **Play offline.** Counters and dice work without a router. Choose **Wi-Fi → Turn off Wi-Fi** to skip router connections and keep nearby group play. Choose **Resume Wi-Fi** to reconnect.
+* **Play offline.** Counters and dice work without a router. Choose **Wi-Fi → Disconnect** to skip router connections and keep nearby group play. Choose **Resume Wi-Fi** to reconnect.
 * **Choose a visible network.** Open **Wi-Fi → Find network**. Pick a 2.4 GHz network. If names repeat, check the channel and access point. Enter the password on the tracker and tap **Connect**.
 * **Join a hidden network.** Open **Wi-Fi → Hidden network** even if the scan is empty. Type the exact name, including capitals and spaces. Tap **Next**, enter the password and tap **Connect**. Use 2.4 GHz WPA2 Personal. The name can contain up to 32 printable English keyboard characters. The older validation build 8 lacks this option. If the button is missing, see [normal updates](#already-using-a-tracker).
 * **Check the connection.** Wait for an IP address and channel on the Wi-Fi screen. If needed, choose **Change password** or enter the name again. Networks with a web sign-in or enterprise login are unsupported. If the list is empty, check the message. **Unsupported security** can mean an enterprise network. **Hidden names** means you can try entering a name yourself. If nothing was detected, move closer to the router and scan again.
 * **Play together.** In **Groups**, choose **Create**. On another tracker, choose **Join** and select the table. Open **Groups → Join** on a trusted member and enter the new tracker's eight-digit code to approve it. Trusted members can receive the selected network and password after a connection succeeds and can invite others. **Forget** leaves the group and restores any independently saved network.
 
+## Saving battery power
+
+Open [Settings → Power](docs/power.md). **Brighter buttons show the saving choices**, including Wireless radio **Off** and Motion dice **Off**. The small bolts at the left stay visible in either state. More bolts suggest greater potential savings. They are estimates and are independent of charging. The 10–30% Eco range in **Brightness** is a provisional guide.
+
+Brightness and theme preview as you tap. Choose **Save** to keep changes or **Back** to discard them. For a grouped radio, choose whether to share Off or apply it to this tracker alone. Other settings still share. Turn wireless back on and **Save** on each affected tracker to resume the saved group automatically.
+
 See [private sharing and older groups](docs/wifi-pairing.md) and [radio behavior](docs/wifi-radio.md).
 
 ## Already using a tracker?
 
-**Normal updates do not use the browser installer.** An update-capable tracker checks for a newer signed [stable release](https://github.com/mistaboom/mtg-tracker/releases) when online and idle. Checks can be hours apart. A nearby group member already running the update can also pass it on without internet. You can keep playing.
+**On firmware with Settings → Update**, the small line under **Update** shows the version you are running. Open that row to [check for an update](docs/manual-updates.md). The tracker checks GitHub over Wi-Fi and nearby paired trackers. Either source can work on its own. Joining Wi-Fi or returning to a group never starts a check on this firmware.
 
-1. Check **Settings** for download progress. Leave power connected while updating. No prompt may simply mean there is no newer stable version.
-2. Finish counter handoffs and save your game. A restart can lose unsaved play. Choose **Restart now** when ready, or **Next power-on** to keep playing until you turn the tracker off and back on.
-3. Check your settings and touch controls after restart. The tracker checks the new version before sharing it with others.
+1. Review the version and source. Choose **Download** or **Not now**. You can also swipe right to leave the offer. Each tracker needs its own approval.
+2. Choose **Back to play** to continue your game. Settings shows progress. Reopen **Update** for details. If a download fails, tap **Check again** to retry.
+3. When **Firmware ready** appears, finish any handoffs and protect your unsaved game. Choose **Restart now** or **Next power-on**. To restart sooner after deferring, open **Update → Restart choices**. A saved update can start without wireless.
 
-**If an update fails**, keep the previous working version and reconnect for a later check. The tracker can return to the previous version if the new one fails its startup checks. If it keeps failing, cannot boot or predates wireless updates, stop and ask the maintainer for help with a private backup and [protected migration or recovery](docs/firmware-releases.md). Never retry with the factory installer on a board with data to keep.
+**If a check or download fails**, review each source separately. Turn wireless on in Power if needed. Check Wi-Fi for internet access or move closer to a compatible paired tracker. Tap **Check again** when ready. The previous version can keep running if a new version fails its startup test.
+
+**If there is no Update row**, older signed builds may check [stable releases](https://github.com/mistaboom/mtg-tracker/releases) themselves while online and idle. Connect to Wi-Fi and watch Settings for progress. Update all members before relying on the current nearby protocol or shared settings. If your tracker predates wireless updates, repeatedly fails or will not boot, see [protected migration and recovery](docs/firmware-releases.md). Keep the factory installer away from any board with data you need.
+
+**Unsigned development builds** show their running version but cannot check, download or pass on wireless updates. A disposable development board can return to a [clean signed USB installation](docs/firmware-releases.md#return-a-disposable-development-board-to-signed-firmware) later. This erases all development data.
 
 ## Development
 

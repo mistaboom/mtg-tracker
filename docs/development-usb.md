@@ -1,5 +1,7 @@
 # Local USB development before the first wireless update
 
+For a disposable board outside this protected workflow, see [return to a clean signed factory installation](firmware-releases.md#return-a-disposable-development-board-to-signed-firmware). That separate path wipes the entire board.
+
 Use [dev_usb.py](../tools/dev_usb.py) for short build and test cycles on a dedicated development tracker. It takes one verified backup per session and reads back each changed region after writing. A temporary build has no signed manifest. The stock firmware disables wireless updates and forwarding until you restore a signed pair. Keep development builds private. Use the [release workflow](production.md) for distribution.
 
 **This replaces the running app in place.** Loss of power can leave the board unable to boot. Use it only on a tracker with its initial signed app confirmed in `ota_0`, no alternate boot record and an unused second manifest sector. If the tracker has already switched slots, received another version or still has the legacy partition map, use [normal updates, protected seeding or migration](firmware-releases.md). Never clear records to make the helper accept a board.
