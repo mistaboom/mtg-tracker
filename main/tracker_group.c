@@ -466,7 +466,7 @@ bool group_send(tracker_group_t *g, uint16_t topic, const uint8_t *data, size_t 
     write16(frame + HEADER, topic);
     if (len) memcpy(frame + HEADER + 2, data, len);
     size_t n = HEADER + 2 + len;
-    if (topic && topic == g->io.authenticated_topic) {
+    if (topic && (topic == g->io.authenticated_topic || topic == g->io.authenticated_extra)) {
         if (!g->auth_tag || n + GROUP_TAG_SIZE > sizeof frame ||
             !g->auth_tag(g->private_ctx, g->device, frame, n, frame + n)) return false;
         n += GROUP_TAG_SIZE;
@@ -769,8 +769,9 @@ void group_receive(tracker_group_t *g, uint64_t source, const uint8_t *frame, si
     bool settings = kind != MESSAGE && kind != LEAVE;
     if (frame[2] != (settings ? VERSION : GROUP_WIRE_VERSION)) return;
     // Verify before admitting a sender to the roster, even during discovery.
-    if (kind == MESSAGE && g->io.authenticated_topic &&
-        group_frame_topic(frame, len, g->io.authenticated_topic)) {
+    if (kind == MESSAGE &&
+        ((g->io.authenticated_topic && group_frame_topic(frame, len, g->io.authenticated_topic)) ||
+         (g->io.authenticated_extra && group_frame_topic(frame, len, g->io.authenticated_extra)))) {
         if (id != g->saved.id || !g->auth_tag || !authenticated(g, source, frame, &len) ||
             len < HEADER + 2) return;
     }

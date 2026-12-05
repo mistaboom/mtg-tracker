@@ -15,3 +15,7 @@ void quick_history_load(void);
 bool quick_history_clear(void);
 bool quick_history_remember(const tracker_record_t *outgoing, const tracker_record_t *selected);
 unsigned quick_history_choices(quick_preset_t rows[QUICK_CHOICES]);
+
+enum { QUICK_TOPIC = 0x5154 };
+void quick_history_receive(uint64_t source, const uint8_t *data, size_t len);
+void quick_history_tick(uint32_t now, const tracker_record_t *active);

@@ -16,6 +16,7 @@
 #include "nvs_flash.h"
 #include "ui_theme.h"
 #include "device_transfers.h"
+#include "quick_history.h"
 #include "fw_peer.h"
 
 static const char *const TAG = "settings";
@@ -48,6 +49,10 @@ static void *message_ctx;
 static void deliver_message(void *ctx, uint64_t from, uint16_t topic, const uint8_t *bytes, size_t len)
 {
     (void)ctx;
+    if (topic == QUICK_TOPIC) {
+        quick_history_receive(from, bytes, len);
+        return;
+    }
     if (topic == TRANSFER_TOPIC) {
         transfer_t *t = device_transfers();
         if (t) transfer_message(t, from, bytes, len);
@@ -195,7 +200,8 @@ void device_settings_load(void)
         nvs_close(handle);
     } else if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;
     group_io_t io = {.send = send_when_ready, .store = store_record, .apply = pending_output,
-                     .message = deliver_message, .authenticated_topic = FW_PEER_TOPIC};
+                     .message = deliver_message, .authenticated_topic = FW_PEER_TOPIC,
+                     .authenticated_extra = QUICK_TOPIC};
 #ifdef ESP_PLATFORM
     io.edit_time = board_preference_time;
 #endif

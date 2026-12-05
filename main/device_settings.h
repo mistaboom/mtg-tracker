@@ -58,7 +58,7 @@ bool device_group_join(uint64_t id);
 bool device_group_forget(void);
 
 // Optional application messaging on the existing board instance. LVGL task
-// only. TRANSFER_TOPIC and FW_PEER_TOPIC are reserved. Pass NULL to unsubscribe.
+// only. TRANSFER_TOPIC, QUICK_TOPIC and FW_PEER_TOPIC are reserved. Pass NULL to unsubscribe.
 // Payloads are borrowed. The firmware listener has no context argument to bind.
 void device_group_listen_firmware(group_message_fn handler);
 void device_group_listen(group_message_fn handler, void *ctx);

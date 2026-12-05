@@ -19,7 +19,8 @@ static void test_quick_matrix(void)
     assert(tracker_add_counters(&knight, "Shield", 1));
     quick_deploy(knight);
     press_side(180);
-    assert(button("Reset") && !button("2/2 Human Knight"));
+    assert(button("Reset") && button("2/2 Human Knight"));
+    assert(!quick_history_choices(rows)); // Live suggestions do not consume history slots.
     press_side(180);
     assert(lv_screen_active() == play_screen && tracker.active.used == 4);
     reset_tracker();

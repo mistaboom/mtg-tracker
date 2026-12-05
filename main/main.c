@@ -79,7 +79,9 @@ static void close_dialog(lv_event_t *event)
 {
     (void)event;
     refresh_fonts();
-    lv_screen_load(available_page(lv_screen_active() == settings_screen ? settings_return_screen : play_screen));
+    lv_obj_t *target = available_page(lv_screen_active() == settings_screen ? settings_return_screen : play_screen);
+    if (target == quick_screen && quick_origin == play_screen) tracker_quick_refresh(true);
+    lv_screen_load(target);
 }
 
 static void return_to_play(void)
@@ -193,6 +195,7 @@ static void service(lv_timer_t *timer)
     transfer_t *t = device_transfers();
     transfer_phase_t before = t ? t->saved.phase : TRANSFER_IDLE;
     device_settings_service(lv_tick_get(), settings_ui_brightness_preview());
+    quick_history_tick(lv_tick_get(), &tracker.active);
     refresh_fonts();
     device_settings_t power = device_settings_get();
     dice_screen_set_motion(power.motion);
@@ -207,6 +210,8 @@ static void service(lv_timer_t *timer)
     transfer_ui_refresh();
     update_ui_service(lv_tick_get());
     bool modal = transfer_ui_overlay_active() || update_ui_active();
+    if (!modal && lv_screen_active() == quick_screen && quick_origin == play_screen)
+        tracker_quick_refresh(false);
     dice_screen_set_covered(modal);
     bool down = side_key_ready && gpio_get_level(SIDE_KEY_GPIO) == 0;
     bool playing = !modal && device_pair_status()->state != PAIR_REQUEST &&

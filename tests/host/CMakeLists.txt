@@ -128,10 +128,14 @@ include(fw.cmake)
 set(WIFI ${MAIN}/wifi_sync.c ${MAIN}/pair_link.c)
 target_sources(mtg_ui_smoke PRIVATE ${WIFI} ${MAIN}/password_ui.c)
 target_link_libraries(mtg_ui_smoke PRIVATE mbedtls)
+add_executable(mtg_quick_sync_test test_quick_sync.c group_sim.c ${TRANSFER} ${WIFI}
+    ${MAIN}/quick_history.c ${MAIN}/tracker_group.c ${MAIN}/group_shutdown.c
+    ${MAIN}/preference.c ${MAIN}/theme_catalog.c)
+target_include_directories(mtg_quick_sync_test PRIVATE stubs)
 add_executable(mtg_pair_test test_pair_link.c ${MAIN}/pair_link.c)
 add_executable(mtg_wifi_test test_wifi.c ${MAIN}/preference_clock.c group_sim.c ${TRANSFER} ${WIFI}
     ${MAIN}/radio_plan.c ${MAIN}/tracker_group.c ${MAIN}/group_shutdown.c ${MAIN}/preference.c ${MAIN}/theme_catalog.c)
-foreach(suite mtg_pair_test mtg_wifi_test)
+foreach(suite mtg_pair_test mtg_wifi_test mtg_quick_sync_test)
     target_include_directories(${suite} PRIVATE ${MAIN})
     target_compile_options(${suite} PRIVATE -UNDEBUG)
     target_link_libraries(${suite} PRIVATE mbedtls)

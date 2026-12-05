@@ -1,5 +1,6 @@
 #include "quick_history.h"
 #include "device_settings.h"
+#include "device_power.h"
 #include "keyboard.h"
 #include "nvs.h"
 #include <stdlib.h>
@@ -107,15 +108,27 @@ typedef struct {
 } entry_t;
 
 typedef struct {
-    uint64_t epoch;
+    uint64_t group, epoch;
     unsigned count;
     entry_t rows[QUICK_LIMIT];
 } history_t;
 
 static EXT_RAM_BSS_ATTR history_t history, draft;
 static bool ready;
+typedef struct {
+    uint64_t id;
+    uint32_t seen, sample;
+    quick_preset_t preset;
+} live_t;
+static EXT_RAM_BSS_ATTR struct {
+    live_t peers[GROUP_PEERS];
+    uint32_t membership, last_live, last_entry, last_check;
+    unsigned cursor;
+    bool sent, connected;
+    quick_preset_t active;
+} sync_state;
 static const char key[] = "recents_v1";
-enum { STORE_MAX = 10 + QUICK_LIMIT * (17 + QUICK_SIZE) };
+enum { STORE_MAX = 18 + QUICK_LIMIT * (17 + QUICK_SIZE) };
 static EXT_RAM_BSS_ATTR uint8_t blob[STORE_MAX];
 
 static bool newer(const entry_t *a, const entry_t *b)
@@ -164,8 +177,9 @@ static bool save(void)
 {
     blob[0] = 1;
     put(blob + 1, draft.epoch, 8);
-    blob[9] = draft.count;
-    size_t n = 10;
+    put(blob + 9, draft.group, 8);
+    blob[17] = draft.count;
+    size_t n = 18;
     for (unsigned i = 0; i < draft.count; ++i) n += encode_entry(blob + n, &draft.rows[i]);
     nvs_handle_t h;
     if (nvs_open("mtg_settings", NVS_READWRITE, &h) != ESP_OK) return false;
@@ -180,6 +194,7 @@ static bool save(void)
 
 void quick_history_load(void)
 {
+    memset(&sync_state, 0, sizeof(sync_state));
     memset(&history, 0, sizeof(history));
     size_t n = sizeof(blob);
     nvs_handle_t h;
@@ -189,11 +204,12 @@ void quick_history_load(void)
         nvs_close(h);
     }
     ready = err == ESP_ERR_NVS_NOT_FOUND;
-    if (err != ESP_OK || n < 10 || blob[0] != 1 || blob[9] > QUICK_LIMIT) return;
+    if (err != ESP_OK || n < 18 || blob[0] != 1 || blob[17] > QUICK_LIMIT) return;
     draft = history;
     draft.epoch = get(blob + 1, 8);
-    size_t pos = 10;
-    for (unsigned i = 0; i < blob[9]; ++i) {
+    draft.group = get(blob + 9, 8);
+    size_t pos = 18;
+    for (unsigned i = 0; i < blob[17]; ++i) {
         entry_t e = {0};
         if (!decode_entry(&e, blob + pos, n - pos) || !merge(&draft, &e)) return;
         pos += 17 + e.preset.size;
@@ -206,7 +222,8 @@ void quick_history_load(void)
 bool quick_history_clear(void)
 {
     memset(&draft, 0, sizeof(draft));
-    draft.epoch = history.epoch + 1;
+    draft.group = device_group()->saved.id;
+    draft.epoch = (draft.group == history.group ? history.epoch : 0) + 1;
     return save();
 }
 
@@ -232,8 +249,126 @@ bool quick_history_remember(const tracker_record_t *outgoing, const tracker_reco
     return !changed || save();
 }
 
+// Group membership and live suggestions are independent of durable history.
+// A heartbeat repairs lost changes. Only active suggestions expire; there is
+// no dwell timer and a vanished peer never creates a history entry.
+enum { LIVE = 1, RECENT = 2, HEADER = 10, LIVE_MS = 2000, EXPIRE_MS = 7500 };
+_Static_assert(HEADER + 17 + QUICK_SIZE <= GROUP_MESSAGE_MAX - GROUP_TAG_SIZE, "paired preset fits");
+
+static bool connected(void)
+{
+    const tracker_group_t *g = device_group();
+    bool online = ready && g->saved.id && g->auth_tag && device_wireless_enabled();
+    if (sync_state.membership != g->membership || sync_state.connected != online) {
+        memset(&sync_state, 0, sizeof(sync_state));
+        sync_state.membership = g->membership;
+        sync_state.connected = online;
+    }
+    return online;
+}
+
+static uint64_t epoch(void)
+{
+    return history.group == device_group()->saved.id ? history.epoch : 0;
+}
+
+static bool heard(uint64_t id)
+{
+    const tracker_group_t *g = device_group();
+    for (unsigned i = 0; i < GROUP_PEERS; ++i)
+        if (g->peers[i].id == id && !g->peers[i].reserved) return true;
+    return false;
+}
+
+void quick_history_receive(uint64_t source, const uint8_t *p, size_t n)
+{
+    if (!connected() || !heard(source) || n < HEADER || p[0] != 1) return;
+    uint64_t incoming = get(p + 2, 8);
+    if (incoming < epoch() || incoming == UINT64_MAX) return;
+    entry_t e = {0};
+    size_t size = n - HEADER;
+    if (p[1] == LIVE) {
+        if (size < 4 || size > QUICK_SIZE + 4) return;
+        e.preset.size = size - 4;
+        memcpy(e.preset.data, p + HEADER + 4, e.preset.size);
+        static EXT_RAM_BSS_ATTR tracker_record_t check;
+        if (e.preset.size && !quick_restore(&check, &e.preset)) return;
+    } else if (p[1] != RECENT || !decode_entry(&e, p + HEADER, size) ||
+               size != 17u + e.preset.size || !e.writer) return;
+
+    // Only an explicit clear advances the epoch. Delayed or offline peers
+    // cannot reintroduce entries from before it. Scope clears to this group.
+    bool cleared = incoming > epoch();
+    if (cleared || p[1] == RECENT) {
+        draft = history;
+        if (cleared) draft.count = 0;
+        draft.group = device_group()->saved.id;
+        draft.epoch = incoming;
+        bool changed = p[1] == RECENT && merge(&draft, &e);
+        if ((cleared || changed) && !save()) return;
+    }
+    if (p[1] != LIVE) return;
+    live_t *slot = NULL;
+    for (unsigned i = 0; i < GROUP_PEERS; ++i) {
+        live_t *peer = &sync_state.peers[i];
+        if (peer->id == source) { slot = peer; break; }
+        if (!slot && (!peer->id || !heard(peer->id))) slot = peer;
+    }
+    if (!slot) return;
+    // Ignore delayed or duplicate heartbeats. After a restart the sender's
+    // tick can go backwards, so accept a new baseline once the old one expires.
+    uint32_t now = device_group()->now, sample = get(p + HEADER, 4);
+    if (slot->id == source && now - slot->seen < EXPIRE_MS && (int32_t)(sample - slot->sample) <= 0) return;
+    *slot = (live_t){source, now, sample, e.preset};
+}
+
+void quick_history_tick(uint32_t now, const tracker_record_t *active)
+{
+    if (!connected() || now - sync_state.last_check < 150 || !group_peer_count(device_group()) ||
+        transfer_locked(device_transfers())) return;
+    sync_state.last_check = now;
+    uint8_t packet[GROUP_MESSAGE_MAX] = {1};
+    put(packet + 2, epoch(), 8);
+    quick_preset_t current = {0};
+    quick_capture(&current, active);
+    if (!sync_state.sent || !equal(&current, &sync_state.active) || now - sync_state.last_live >= LIVE_MS) {
+        packet[1] = LIVE;
+        put(packet + HEADER, now, 4);
+        memcpy(packet + HEADER + 4, current.data, current.size);
+        if (device_group_send(QUICK_TOPIC, packet, HEADER + 4 + current.size)) {
+            sync_state.sent = true;
+            sync_state.last_live = now;
+            sync_state.active = current;
+        }
+    } else if (history.count && now - sync_state.last_entry >= 850) {
+        // Repeat one row at a time, so new members converge without a burst
+        // competing with settings, transfers or firmware traffic.
+        packet[1] = RECENT;
+        unsigned i = sync_state.cursor % history.count;
+        size_t n = encode_entry(packet + HEADER, &history.rows[i]);
+        if (device_group_send(QUICK_TOPIC, packet, HEADER + n)) {
+            sync_state.cursor = i + 1;
+            sync_state.last_entry = now;
+        }
+    }
+}
+
 unsigned quick_history_choices(quick_preset_t rows[QUICK_CHOICES])
 {
-    for (unsigned i = 0; i < history.count; ++i) rows[i] = history.rows[i].preset;
-    return history.count;
+    unsigned count = 0;
+    if (connected()) {
+        for (unsigned i = 0; i < GROUP_PEERS; ++i) {
+            const live_t *peer = &sync_state.peers[i];
+            if (!peer->preset.size || !heard(peer->id) || device_group()->now - peer->seen >= EXPIRE_MS)
+                continue;
+            bool duplicate = false;
+            for (unsigned j = 0; j < history.count; ++j)
+                duplicate |= equal(&history.rows[j].preset, &peer->preset);
+            for (unsigned j = 0; j < count; ++j)
+                duplicate |= equal(&rows[j], &peer->preset);
+            if (!duplicate) rows[count++] = peer->preset;
+        }
+    }
+    for (unsigned i = 0; i < history.count; ++i) rows[count++] = history.rows[i].preset;
+    return count;
 }

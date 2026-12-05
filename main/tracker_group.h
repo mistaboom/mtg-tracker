@@ -41,7 +41,7 @@ typedef struct {
     // Cached validated UTC or synchronized group time, milliseconds. Zero if unavailable.
     uint64_t (*edit_time)(void *ctx);
     // Optional application topic requiring a paired tag on the complete envelope.
-    uint16_t authenticated_topic;
+    uint16_t authenticated_topic, authenticated_extra;
 } group_io_t;
 
 typedef struct {

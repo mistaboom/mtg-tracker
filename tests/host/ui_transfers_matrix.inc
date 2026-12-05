@@ -26,6 +26,7 @@ static bool peer_accept_store(void *ctx, const uint8_t *data, size_t len)
 static void peer_transfer_message(void *ctx, uint64_t from, uint16_t topic, const uint8_t *p, size_t n)
 {
     transfer_peer_t *receiver = ctx;
+    if (topic == QUICK_TOPIC) return; // These peers only implement counter transfers.
     assert(topic == TRANSFER_TOPIC);
     transfer_message(&receiver->tx, from, p, n);
 }

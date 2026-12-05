@@ -24,6 +24,7 @@ static void check_test_message(uint16_t topic, const uint8_t *bytes, size_t len)
 
 static void peer_message(void *ctx, uint64_t from, uint16_t topic, const uint8_t *bytes, size_t len)
 {
+    if (topic == QUICK_TOPIC) return; // This peer only exercises generic messages.
     ui_peer_t *peer = ctx;
     assert(from == device_group()->device);
     check_test_message(topic, bytes, len);
@@ -449,6 +450,37 @@ static void groups_wake_after_change(tracker_group_t *trusted)
     press("Done");
 }
 
+// Drive an already-open menu through the real paired transport. The peer
+// chooses the active payload, while the board owns rendering and selection.
+static void groups_live_shortcut(tracker_group_t *peer)
+{
+    peer->io.authenticated_extra = QUICK_TOPIC;
+    tracker_record_t r = {.name = "Merfolk", .mode = TRACK_CREATURE, .base_power = 1,
+                          .base_toughness = 1, .quantity = 7, .power_modifier = 5, .toughness_modifier = 5};
+    quick_preset_t preset;
+    uint8_t frame[GROUP_MESSAGE_MAX] = {1, 1}; // Version, live, clear epoch zero, sample, preset.
+    press_side(180);
+    for (unsigned sample = 1; sample <= 3; ++sample) {
+        if (sample == 2) assert(tracker_add_marker(&r, "Hexproof", MARK_ABILITY));
+        if (sample == 3) assert(tracker_add_marker(&r, "Flying", MARK_ABILITY));
+        assert(quick_capture(&preset, &r));
+        frame[10] = sample;
+        memcpy(frame + 14, preset.data, preset.size);
+        assert(group_send(peer, QUICK_TOPIC, frame, 14 + preset.size));
+        step(500);
+        if (sample == 1) assert(button("1/1 Merfolk") && !button("Hexproof"));
+        if (sample == 2) {
+            assert(button("Hexproof") == button("1/1 Merfolk"));
+            press("1/1 Merfolk");
+            assert(lv_screen_active() == play_screen);
+        }
+    }
+    assert(!strcmp(tracker.active.name, "Merfolk") && tracker.active.quantity == 1);
+    assert(tracker_total_power(&tracker.active) == 1 && tracker.active.used == 1);
+    assert(tracker_find_marker(&tracker.active, "Hexproof", MARK_ABILITY) >= 0);
+    reset_tracker();
+}
+
 static void test_groups_matrix(void)
 {
     assert_fresh();
@@ -546,6 +578,7 @@ static void test_groups_matrix(void)
     groups_remote_font(&b.group);
     groups_gameplay(&b.group);
     groups_wake_after_change(&b.group);
+    groups_live_shortcut(&b.group);
     assert(group_value(&a.group, PREF_THEME) == MTG_THEME_DEFAULT);
     assert(group_value(&a.group, PREF_BRIGHTNESS) == DEVICE_BRIGHTNESS_MAX);
 

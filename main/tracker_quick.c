@@ -13,9 +13,9 @@
 #define EXT_RAM_BSS_ATTR
 #endif
 
-// Freeze the choices for the duration of a visit. Incoming edits must never
-// replace a row under a finger or change the object behind a confirmation.
-static EXT_RAM_BSS_ATTR quick_preset_t choices[QUICK_CHOICES];
+// One local live configuration can precede the distinct group and saved rows.
+// Never move a target under a finger or replace the object being confirmed.
+static EXT_RAM_BSS_ATTR quick_preset_t choices[QUICK_CHOICES + 1], pending[QUICK_CHOICES + 1];
 static EXT_RAM_BSS_ATTR tracker_record_t selected;
 static EXT_RAM_BSS_ATTR char detail[PLAY_MARKER_SUMMARY_SIZE];
 static lv_obj_t *screen, *list;
@@ -27,6 +27,25 @@ static int scroll_y;
 static enum { MENU, REPLACE, ERROR } page;
 
 static void draw(lv_event_t *event);
+
+static bool same(const quick_preset_t *a, const quick_preset_t *b)
+{
+    return a->size == b->size && !memcmp(a->data, b->data, a->size);
+}
+
+static bool refresh_choices(void)
+{
+    unsigned n = quick_history_choices(pending + 1);
+    bool local = quick_capture(pending, &model->active);
+    for (unsigned i = 1; local && i <= n; ++i) local = !same(pending, pending + i);
+    const quick_preset_t *first = pending + (local ? 0 : 1);
+    n += local;
+    bool changed = count != n;
+    for (unsigned i = 0; !changed && i < n; ++i) changed = !same(&choices[i], first + i);
+    if (changed) memcpy(choices, first, n * sizeof(*choices));
+    count = n;
+    return changed;
+}
 
 static void commit(lv_event_t *event)
 {
@@ -86,8 +105,9 @@ static void draw(lv_event_t *event)
         play_marker_summary(&selected, detail, sizeof(detail));
         mtg_status_message(screen, name, detail);
         mtg_footer_action(screen, "Cancel", MTG_SLOT_LEFT, MTG_ACTION_PLAIN, back, 0);
-        lv_obj_t *apply = mtg_footer_action(screen, "Replace", MTG_SLOT_RIGHT, MTG_ACTION_PRIMARY, commit, 0);
+        lv_obj_t *apply = mtg_footer_action(screen, "Replace", MTG_SLOT_RIGHT, MTG_ACTION_PRIMARY, NULL, 0);
         mtg_separate_taps(apply);
+        lv_obj_add_event_cb(apply, commit, LV_EVENT_CLICKED, NULL);
         return;
     }
     mtg_page_heading(screen, "Quick actions");
@@ -120,12 +140,25 @@ void tracker_quick_open(lv_obj_t *parent, tracker_state_t *tracker, lv_event_cb_
     close_menu = close;
     page = MENU;
     scroll_y = 0;
-    count = quick_history_choices(choices);
+    refresh_choices();
     draw(NULL);
 }
 
 void tracker_quick_refit(void)
 {
     if (list) scroll_y = lv_obj_get_scroll_y(list);
+    draw(NULL);
+}
+
+void tracker_quick_refresh(bool returning)
+{
+    static uint32_t checked;
+    if (!returning && (page != MENU || lv_tick_elaps(checked) < 300 ||
+        mtg_input_pressed() || (list && lv_obj_is_scrolling(list)))) return;
+    checked = lv_tick_get();
+    if (!refresh_choices()) return;
+    if (list) scroll_y = lv_obj_get_scroll_y(list);
+    // Settings can clear the list or leave the group during confirmation.
+    page = MENU;
     draw(NULL);
 }
