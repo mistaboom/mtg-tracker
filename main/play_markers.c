@@ -7,13 +7,12 @@
 
 static void marker_label(const tracker_marker_t *marker, char label[static PLAY_MARKER_LABEL_SIZE])
 {
-    const char *prefix = marker->kind == MARK_COUNTER ? PLAY_COUNTER_PREFIX : "";
     if (marker->kind == MARK_NUMBERED_ABILITY)
         snprintf(label, PLAY_MARKER_LABEL_SIZE, "%s %u", marker->name, (unsigned)marker->amount);
     else if (marker->amount == 1)
-        snprintf(label, PLAY_MARKER_LABEL_SIZE, "%s%s", prefix, marker->name);
+        snprintf(label, PLAY_MARKER_LABEL_SIZE, "%s", marker->name);
     else
-        snprintf(label, PLAY_MARKER_LABEL_SIZE, "%s%s%s%u", prefix, marker->name,
+        snprintf(label, PLAY_MARKER_LABEL_SIZE, "%s%s%u", marker->name,
                  PLAY_MARKER_MULTIPLIER, (unsigned)marker->amount);
 }
 
@@ -65,10 +64,13 @@ lv_obj_t *play_marker_list(lv_obj_t *parent, const tracker_record_t *record, int
                       int width, int height, lv_event_cb_t choose)
 {
     lv_obj_t *list = mtg_action_list(parent, x, y, width, height);
-    char label[PLAY_MARKER_LABEL_SIZE];
+    // Only expanded rows show the stack. Plain entries skip the reserved prefix.
+    char row[sizeof(PLAY_COUNTER_PREFIX) - 1 + PLAY_MARKER_LABEL_SIZE] = PLAY_COUNTER_PREFIX;
+    char *label = row + sizeof(PLAY_COUNTER_PREFIX) - 1;
     for (unsigned i = 0; i < record->used; ++i) {
         marker_label(&record->markers[i], label);
-        play_marker_row(list, i, width, label, MTG_ACTION_ABILITY, choose, i);
+        const char *text = record->markers[i].kind == MARK_COUNTER ? row : label;
+        play_marker_row(list, i, width, text, MTG_ACTION_ABILITY, choose, i);
     }
     if (play_marker_list_fit(list, record->used)) play_gesture_enable(list);
     return list;

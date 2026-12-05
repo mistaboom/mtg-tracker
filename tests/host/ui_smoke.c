@@ -1075,7 +1075,6 @@ static void test_full_ability_summary(void)
         assert(tracker_add_marker(&tracker.active, name, MARK_COUNTER));
         tracker.active.markers[i].amount = UINT16_MAX;
         if (i) strcat(expected, separator);
-        strcat(expected, PLAY_COUNTER_PREFIX);
         strcat(expected, name);
         strcat(expected, suffix);
     }
@@ -1651,7 +1650,7 @@ static void test_paper_and_creature(void)
     press_edit(ABILITIES);
     select_suggestion("Deathtouch");
     focus(STATS);
-    assert_label_shown(panel(ABILITIES), "Flying ×2, " PLAY_COUNTER_PREFIX "Deathtouch ×3, Deathtouch", true);
+    assert_label_shown(panel(ABILITIES), "Flying ×2, Deathtouch ×3, Deathtouch", true);
     focus(ABILITIES);
     lv_obj_t *row = find_button(panel(ABILITIES), PLAY_COUNTER_PREFIX "Deathtouch ×3");
     assert(row && lv_obj_get_child_count(lv_obj_get_parent(row)) == 3);
