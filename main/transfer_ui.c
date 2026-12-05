@@ -12,6 +12,7 @@
 #include <string.h>
 
 enum { PICK, QUANTITY, STATUS, HISTORY };
+enum { NOTICE_HEIGHT = 2 * MTG_CAPTION_HEIGHT };
 static lv_obj_t *screen, *list;
 static int page, scroll_y;
 static bool blocked;
@@ -163,16 +164,21 @@ static const char *status(transfer_phase_t phase)
     }
 }
 
-static lv_obj_t *action(lv_obj_t *parent, const char *label, int x, int y, int width, int height,
-                        mtg_action_style_t style, lv_event_cb_t cb)
+// Marker rows reserve a scrollbar gutter on both sides. Align their visible
+// edges with the footer on the transfer page and in incoming offers.
+static lv_obj_t *transfer_rows(lv_obj_t *parent, int bottom)
 {
-    lv_obj_t *button = mtg_action(parent, label, x, y, width, height, style, NULL, 0);
-    play_gesture_on_button(button, cb, 0);
-    return button;
+    int width = lv_obj_get_content_width(parent);
+    int inset = mtg_action_inset(width) - MTG_LIST_GUTTER;
+    lv_obj_t *rows = mtg_action_list(parent, inset, MTG_LIST_TOP, width - 2 * inset,
+                                    bottom - MTG_ROW_GAP - MTG_LIST_TOP);
+    mtg_fade_scroll_edges(rows);
+    return rows;
 }
 
-static unsigned summary(lv_obj_t *rows, int width, const counter_list_t *items)
+static unsigned summary(lv_obj_t *rows, const counter_list_t *items)
 {
+    int width = lv_obj_get_style_width(rows, 0);
     for (unsigned i = 0; i < items->used; ++i) {
         const counter_item_t *item = &items->items[i];
         play_counter_row(rows, i, width, item->name, item->amount, 0, NULL, 0);
@@ -230,32 +236,24 @@ static void show_offer(transfer_t *t, const counter_list_t *items, bool refit)
     inbox.panel = mtg_overlay_prepare(inbox.panel, &inbox.painted);
     if (!inbox.panel) return;
     lv_obj_t *panel = inbox.panel;
-    int width = lv_obj_get_content_width(panel) - 2 * MTG_SPACE_LG;
-    int height = lv_obj_get_content_height(panel);
-    int top = MTG_PAGE_TITLE_BOTTOM;
-    int bottom = mtg_footer_y(height, MTG_PRIMARY_TOUCH_HEIGHT);
+    int bottom = mtg_action_y(panel, 0);
     char identity[40];
     snprintf(identity, sizeof(identity), "From %012" PRIX64, inbox.shown.sender);
     mtg_page_heading(panel, identity);
     if (!inbox.claiming) {
-        int left = width / 3;
-        lv_obj_t *dismiss_button = action(panel, "Dismiss", MTG_SPACE_LG, bottom, left,
-                                           MTG_PRIMARY_TOUCH_HEIGHT, MTG_ACTION_PLAIN, dismiss);
-        lv_obj_t *receive_button = action(panel, "Receive", MTG_SPACE_LG + left + MTG_SPACE_SM,
-                                           bottom, width - left - MTG_SPACE_SM,
-                                           MTG_PRIMARY_TOUCH_HEIGHT, MTG_ACTION_PRIMARY, receive);
-        mtg_guard_action_pair(dismiss_button, receive_button);
-        mtg_overlay_guard(dismiss_button, &inbox.painted);
-        mtg_overlay_guard(receive_button, &inbox.painted);
+        lv_obj_t *hide = mtg_overlay_action(panel, "Dismiss", MTG_SLOT_LEFT, MTG_ACTION_PLAIN, &inbox.painted);
+        lv_obj_t *claim = mtg_overlay_action(panel, "Receive", MTG_SLOT_RIGHT, MTG_ACTION_PRIMARY, &inbox.painted);
+        play_gesture_on_button(hide, dismiss, 0);
+        play_gesture_on_button(claim, receive, 0);
     }
     const char *hint = inbox.claiming ? pending_status(t) : inbox.error;
     if (hint) {
-        int h = MTG_MIN_TOUCH + MTG_SPACE_SM;
-        bottom = inbox.claiming ? mtg_footer_y(height, h) : bottom - h - MTG_SPACE_XS;
-        mtg_page_caption(panel, bottom, h, MTG_CAPTION, hint);
+        bottom = inbox.claiming ? mtg_footer_y(lv_obj_get_content_height(panel), NOTICE_HEIGHT)
+                                : bottom - NOTICE_HEIGHT - MTG_ROW_GAP;
+        mtg_page_caption(panel, bottom, NOTICE_HEIGHT, MTG_CAPTION, hint);
     }
-    inbox.rows = mtg_action_list(panel, MTG_SPACE_LG, top, width, bottom - top - MTG_SPACE_XS);
-    play_marker_list_fit(inbox.rows, items ? summary(inbox.rows, width, items) : 0);
+    inbox.rows = transfer_rows(panel, bottom);
+    play_marker_list_fit(inbox.rows, items ? summary(inbox.rows, items) : 0);
     lv_obj_update_layout(panel);
     if (scroll) lv_obj_scroll_to_y(inbox.rows, scroll, LV_ANIM_OFF);
     inbox.font = mtg_font_current();
@@ -347,8 +345,9 @@ static lv_obj_t *footer(const char *text, mtg_action_style_t style, lv_event_cb_
     return button;
 }
 
-static unsigned choices(const transfer_t *t, int width, const char **hint)
+static unsigned choices(const transfer_t *t, const char **hint)
 {
+    int width = lv_obj_get_style_width(list, 0);
     unsigned count = 0;
     counter_inventory(&t->model->active, &available);
     for (unsigned i = 0; i < available.used; ++i) {
@@ -389,7 +388,7 @@ static void wireless_off(void)
     if (saved->id) {
         char member[GROUP_NAME_MAX + sizeof("Member of ")];
         snprintf(member, sizeof(member), "Member of %s", saved->name);
-        mtg_page_caption(screen, MTG_PAGE_TITLE_BOTTOM, MTG_SPACE_LG, MTG_CAPTION, member);
+        mtg_page_caption(screen, MTG_PAGE_TITLE_BOTTOM, MTG_CAPTION_HEIGHT, MTG_CAPTION, member);
     }
     mtg_status_message(screen, "Wireless is off.",
                        "Counter transfers are paused.\nYour counters stay here.\n"
@@ -398,7 +397,6 @@ static void wireless_off(void)
     lv_obj_t *power = mtg_footer_action(screen, "Open Power", MTG_SLOT_RIGHT, MTG_ACTION_PRIMARY, NULL, 0);
     play_gesture_on_button(play, open_play, 0);
     play_gesture_on_button(power, open_power, 0);
-    mtg_guard_action_pair(play, power);
 }
 
 static void draw(void)
@@ -412,33 +410,31 @@ static void draw(void)
         wireless_off();
         return;
     }
-    int width = lv_obj_get_content_width(screen) - 2 * MTG_SPACE_LG;
-    int bottom = mtg_footer_y(lv_obj_get_content_height(screen), MTG_MIN_TOUCH);
-    int top = MTG_PAGE_TITLE_BOTTOM;
-    int hint_height = MTG_MIN_TOUCH + MTG_SPACE_SM;
-    int hint_y = bottom - hint_height - MTG_SPACE_XS;
+    int hint_y = mtg_action_y(screen, 0) - NOTICE_HEIGHT - MTG_ROW_GAP;
     char identity[48];
     const char *title = "Transfers", *hint;
     unsigned count = 0;
-    list = mtg_action_list(screen, MTG_SPACE_LG, top, width, hint_y - top);
+    list = transfer_rows(screen, hint_y);
     if (t && t->uncertain) {
         title = "Outcome unknown";
-        if (transfer_locked(t)) count = summary(list, width, &t->saved.selection);
+        if (transfer_locked(t)) count = summary(list, &t->saved.selection);
         hint = pending_status(t);
         notice = NULL;
     } else if (!t) {
         hint = "Transfer storage unavailable.\nRestart to check the result.";
     } else if (page == PICK) {
-        count = choices(t, width, &hint);
+        count = choices(t, &hint);
     } else {
         transfer_phase_t phase = t->saved.phase;
         title = page == HISTORY ? "Last transfer" : "Transfer status";
         hint = pending_status(t);
-        count = summary(list, width, &t->saved.selection);
+        count = summary(list, &t->saved.selection);
         if (phase == TRANSFER_OFFERING || phase == TRANSFER_ACCEPTED) {
             snprintf(identity, sizeof(identity), "From %012" PRIX64, t->saved.key.sender);
             title = identity;
-            footer("Cancel", MTG_ACTION_PLAIN, cancel);
+            // An accepted transfer cannot be withdrawn. The service retries
+            // delivery until the receipt arrives, even after a restart.
+            if (phase == TRANSFER_OFFERING) footer("Cancel", MTG_ACTION_PLAIN, cancel);
         } else if (!transfer_locked(t)) {
             footer(page == HISTORY ? "Back" : "Done", MTG_ACTION_PLAIN, done);
         }
@@ -448,7 +444,7 @@ static void draw(void)
         if (page == PICK) lv_obj_scroll_to_y(list, scroll_y, LV_ANIM_OFF);
     }
     mtg_page_heading(screen, title);
-    mtg_page_caption(screen, hint_y, hint_height, MTG_CAPTION, notice ? notice : hint);
+    mtg_page_caption(screen, hint_y, NOTICE_HEIGHT, MTG_CAPTION, notice ? notice : hint);
     lv_obj_update_layout(screen);
 }
 
@@ -502,7 +498,7 @@ void transfer_ui_refresh(void)
     bool change = blocked == device_wireless_enabled();
     if (lv_screen_active() != screen || (!change && generation == t->generation) || mtg_input_pressed()) return;
     if (page == QUANTITY) {
-        number_picker_update(screen, counter_available(&t->model->active, available.items[editing].name), 0);
+        number_picker_set_maximum(screen, counter_available(&t->model->active, available.items[editing].name));
         generation = t->generation;
         return;
     }

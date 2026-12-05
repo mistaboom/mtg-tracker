@@ -112,7 +112,7 @@ static void alloc_test_number_pickers(void)
         press("Absorb");
         assert(ui_alloc_declines_consumed() && label_on(play_screen, "Unable to open number picker"));
         alloc_assert_state(&saved);
-        press("Back");
+        press("Close");
         press("Absorb");
         tap(240, 140);
         press("Add");

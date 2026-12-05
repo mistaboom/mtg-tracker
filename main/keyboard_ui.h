@@ -1,6 +1,9 @@
 #pragma once
 #include "keyboard.h"
-#include "lvgl.h"
+#include "ui_theme.h"
+
+// Leave space for a full page of matches so typing never moves the grid.
+enum { MTG_KEY_TOP = MTG_KEY_CONTENT_TOP + MATCH_PAGE * (MTG_ACTION_HEIGHT + MTG_KEY_GAP) };
 
 // The apply callback navigates on success and returns an error message on failure.
 typedef const char *(*entry_action_t)(const vocabulary_t *entry, unsigned action);
@@ -8,7 +11,7 @@ void keyboard_open(lv_obj_t *parent, const char *title, keyboard_pool_t pool,
                    entry_action_t apply, void (*cancel)(void));
 void keyboard_draw(void);
 void keyboard_refit(void);
-// For selections that finish in another control. Back restores the current search.
+// For selections that finish in another control. Closing restores the current search.
 void keyboard_show_error(const char *message);
 
 // Optional last row for layout switches, Space, Erase or the centered keypad zero.

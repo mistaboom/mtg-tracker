@@ -10,4 +10,5 @@ bool power_page_brightness_preview(void);
 // Poll after the radio service tick. True means the editor returned to its caller.
 bool power_page_finish_enable(void);
 bool power_page_changed(void);
-void power_page_draw(lv_obj_t *screen);
+// Return the editor list so redraws can preserve its scroll position.
+lv_obj_t *power_page_draw(lv_obj_t *screen);

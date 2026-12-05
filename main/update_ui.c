@@ -35,35 +35,20 @@ static void choose(lv_event_t *event)
     if (device_update_choose(restart) && revisiting) tried_restart = true;
 }
 
-static void action(const char *text, int y, int height, bool restart)
-{
-    int width = lv_obj_get_content_width(panel) - 2 * MTG_SPACE_LG;
-    lv_obj_t *button = mtg_action(panel, text, MTG_SPACE_LG, y, width, height,
-                                  restart ? MTG_ACTION_PLAIN : MTG_ACTION_PRIMARY, NULL, 0);
-    mtg_overlay_guard(button, &painted);
-    play_gesture_on_button(button, choose, restart);
-}
-
 static void prompt(void)
 {
     char version[32];
     snprintf(version, sizeof(version), "Version %" PRIu32, shown);
-    int height = lv_obj_get_content_height(panel);
-    int button = (height - 2 * MTG_FOOTER_INSET) / 5;
-    int lower = mtg_footer_y(height, button);
-    int upper = lower - MTG_SPACE_SM - button;
     mtg_page_heading(panel, "Firmware ready");
-    mtg_page_caption(panel, MTG_PAGE_TITLE_BOTTOM, MTG_SPACE_LG, MTG_HEADING, version);
-    int top = MTG_PAGE_TITLE_BOTTOM + MTG_SPACE_LG;
-    if (failed) {
-        mtg_page_caption(panel, top, MTG_SPACE_LG, MTG_CAPTION,
+    if (failed)
+        mtg_page_caption(panel, MTG_PAGE_TITLE_BOTTOM, MTG_CAPTION_HEIGHT, MTG_CAPTION,
                          revisiting ? "Could not restart. Try again." : "Could not save. Try again.");
-        top += MTG_SPACE_LG;
-    }
-    mtg_page_caption(panel, top, upper - top - MTG_SPACE_XS, MTG_CAPTION,
-                     "Restarting may clear\nyour unsaved game.\nTo keep playing, choose\nNext power-on.");
-    action("Restart now", upper, button, true);
-    action("Next power-on", lower, button, false);
+    mtg_status_message(panel, version,
+                       "Restarting may clear\nyour unsaved game.\nTo keep playing, choose\nNext power-on.");
+    lv_obj_t *now = mtg_overlay_action(panel, "Restart now", MTG_SLOT_LEFT, MTG_ACTION_PLAIN, &painted);
+    lv_obj_t *later = mtg_overlay_action(panel, "Next power-on", MTG_SLOT_RIGHT, MTG_ACTION_PRIMARY, &painted);
+    play_gesture_on_button(now, choose, true);
+    play_gesture_on_button(later, choose, false);
 }
 
 bool update_ui_active(void)
@@ -115,8 +100,8 @@ void update_ui_refresh(void)
     shown_font = mtg_font_current();
     if (block) {
         lv_obj_move_to_index(panel, -1);
-        int top = (lv_obj_get_content_height(panel) - MTG_MIN_TOUCH) / 2;
-        mtg_page_caption(panel, top, MTG_MIN_TOUCH, MTG_SECTION_TITLE, "Checking firmware...");
+        int top = (lv_obj_get_content_height(panel) - MTG_TITLE_HEIGHT) / 2;
+        mtg_page_caption(panel, top, MTG_TITLE_HEIGHT, MTG_SECTION_TITLE, "Checking firmware...");
     } else prompt();
     lv_obj_update_layout(panel);
 }

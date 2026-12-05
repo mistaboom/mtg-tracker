@@ -32,7 +32,7 @@ uint8_t power_page_theme(void)
 bool power_page_brightness_preview(void)
 {
     // Keep holding a dirty value even if a peer happens to match it, then
-    // changes again. Back restores the latest commit, never the opening one.
+    // changes again. Cancel restores the latest commit, never the opening one.
     for (size_t i = 0; i < page.draft.count; ++i)
         if (page.draft.edits[i].id == PREF_BRIGHTNESS) return true;
     return false;
@@ -83,7 +83,8 @@ static void dismiss(lv_event_t *event)
 static void discard(lv_event_t *event)
 {
     (void)event;
-    if (power_page_brightness_preview() && !device_settings_apply_brightness(device_settings_get().brightness)) {
+    uint8_t saved = device_settings_get().brightness;
+    if (value(PREF_BRIGHTNESS) != saved && !device_settings_apply_brightness(saved)) {
         show(EDIT_ERROR, "Could not restore brightness");
         return;
     }
@@ -141,6 +142,9 @@ static bool same_radio(void)
 static void save(lv_event_t *event)
 {
     if (page.enabling) return;
+    // A peer may have committed the same selections while Save was held.
+    // Leave the editor open and let refresh show the new clean state.
+    if (page.view == EDIT && !device_draft_dirty(&page.draft)) return;
     // A failed boot read shows standalone defaults. Recover membership
     // before deciding whether the radio edit needs the sharing question.
     if (page.draft.count && !device_settings_ready_to_write()) {
@@ -217,48 +221,41 @@ static void delivery_choice(lv_event_t *event)
     }
 }
 
-static int footer_y(void)
+static lv_obj_t *action(const char *name, unsigned above, mtg_action_slot_t slot, bool primary,
+                        lv_event_cb_t cb, intptr_t arg)
 {
-    return mtg_footer_y(lv_obj_get_content_height(page.screen), MTG_MIN_TOUCH);
-}
-
-static void action(const char *name, unsigned above, mtg_action_slot_t slot, bool primary,
-                   lv_event_cb_t cb, intptr_t arg)
-{
-    int y = footer_y() - above * (MTG_MIN_TOUCH + MTG_SPACE_XS + MTG_SPACE_XS / 2);
+    int y = mtg_action_y(page.screen, above);
     lv_obj_t *button = mtg_row_action(page.screen, name, y, slot,
         primary ? MTG_ACTION_PRIMARY : MTG_ACTION_PLAIN, NULL, 0);
     mtg_guard_until_drawn(button, &page.painted);
     mtg_separate_taps(button);
     play_gesture_on_button(button, cb, arg);
+    return button;
 }
 
 static void small(int top, int height, const char *text)
 {
-    mtg_label_box_t box = mtg_page_caption(page.screen, top, height, MTG_SECTION_SUMMARY, "");
-    box.max_px = 16;
-    mtg_label_box_set_text(&box, text);
+    mtg_page_caption(page.screen, top, height, MTG_NOTE, text);
 }
 
-static void row(unsigned index, uint16_t id, const char *name, const char *state,
+static void row(lv_obj_t *list, uint16_t id, const char *name, const char *state,
                 const char *detail, bool selected, uint8_t next)
 {
-    int width = lv_obj_get_content_width(page.screen), inset = mtg_action_inset(width);
-    int y = MTG_PAGE_TITLE_BOTTOM + index * (MTG_MIN_TOUCH + MTG_SPACE_XS);
+    int y = lv_obj_get_child_count(list) * MTG_ROW_STEP;
     char title[64];
     snprintf(title, sizeof title, "%s  %s", name, state);
     // Potential savings stay visible even when the saving choice is off.
     static const uint8_t bolts[] = {
         [PREF_RADIO] = 3, [PREF_MOTION] = 1, [PREF_BRIGHTNESS] = 3, [PREF_THEME] = 1, [PREF_TIMEOUT] = 2,
     };
-    lv_obj_t *button = mtg_rated_value_row(page.screen, title, detail, inset, y, width - 2 * inset,
-                                          MTG_MIN_TOUCH, selected, bolts[id]);
+    lv_obj_t *button = mtg_rated_value_row(list, title, detail, 0, y, MTG_COUNT_WIDTH,
+                                          MTG_ACTION_HEIGHT, selected, bolts[id]);
     if (id == PREF_RADIO && pending())
         play_gesture_on_button(button, review_delivery, 0);
     else play_gesture_on_button(button, toggle, ((intptr_t)id << 8) | next);
 }
 
-static void editor(void)
+static lv_obj_t *editor(void)
 {
     const group_saved_t *saved = &device_group()->saved;
     bool review = pending() && !value(PREF_RADIO);
@@ -267,43 +264,46 @@ static void editor(void)
     uint8_t level = value(PREF_BRIGHTNESS), timeout = value(PREF_TIMEOUT);
     bool eco = level <= DEVICE_ECO_MAX;
     mtg_page_heading(page.screen, "Power");
+    // Keep both actions fixed even if larger rows or gaps require scrolling.
+    lv_obj_t *list = mtg_menu_list(page.screen, MTG_PAGE_TITLE_BOTTOM, mtg_action_y(page.screen, 0) - MTG_ROW_GAP);
     const char *hint = page.enabling ? "Starting wireless..." :
                        review ? "Tap for shutdown options" :
                        pending() ? "Save to keep wireless on" :
                        radio && !device_settings_get().radio ? "Save to turn wireless on" :
                        !device_settings_get().radio ? (saved->id ? "On resumes your group" : "On restores wireless") :
                        radio ? "Wi-Fi, group play and updates" : "Pauses all wireless activity";
-    row(0, PREF_RADIO, "Wireless radio", radio ? "On" : "Off", hint, !radio, !radio);
-    row(1, PREF_MOTION, "Motion dice", motion ? "On" : "Off", "Tap to roll dice only.", !motion, !motion);
+    row(list, PREF_RADIO, "Wireless radio", radio ? "On" : "Off", hint, !radio, !radio);
+    row(list, PREF_MOTION, "Motion dice", motion ? "On" : "Off", "Tap to roll dice only.", !motion, !motion);
     char state[16], detail[64];
     snprintf(state, sizeof state, "%u%%", level);
-    if (eco) snprintf(detail, sizeof detail, "Off restores %u%%",
-                      pref_next_brightness(DEVICE_ECO_MAX, saved->restore_brightness));
-    else snprintf(detail, sizeof detail, "Tap for %u%%, %u%% or %u%%", DEVICE_BRIGHTNESS_MIN,
-                  pref_next_brightness(DEVICE_BRIGHTNESS_MIN, 0), DEVICE_ECO_MAX);
-    row(2, PREF_BRIGHTNESS, "Eco brightness", eco ? state : "Off", detail, eco,
+    snprintf(detail, sizeof detail, eco ? "Off restores %u%%" : "Using %u%%",
+             eco ? pref_restore_brightness(saved->restore_brightness) : level);
+    row(list, PREF_BRIGHTNESS, "Eco brightness", eco ? state : "Off", detail, eco,
         pref_next_brightness(level, saved->restore_brightness));
     uint8_t theme = power_page_theme();
     bool black = theme == MTG_THEME_BLACKOUT_LOTUS;
     uint8_t next_theme = pref_next_theme(theme, group_restore_theme(device_group()));
     snprintf(detail, sizeof detail, black ? "Off restores %s" : "Using %s",
              mtg_theme_name(black ? next_theme : theme));
-    row(3, PREF_THEME, mtg_theme_name(MTG_THEME_BLACKOUT_LOTUS), black ? "On" : "Off",
+    row(list, PREF_THEME, mtg_theme_name(MTG_THEME_BLACKOUT_LOTUS), black ? "On" : "Off",
         detail, black, next_theme);
     snprintf(state, sizeof state, "%u min", timeout);
-    row(4, PREF_TIMEOUT, "Screen timeout", timeout ? state : "None", "Hide idle play. Tap to wake.", timeout,
+    row(list, PREF_TIMEOUT, "Screen timeout", timeout ? state : "None", "Hide idle play. Tap to wake.", timeout,
         pref_next_timeout(timeout));
-    action("Back", 0, MTG_SLOT_LEFT, false, discard, 0);
-    action("Save", 0, MTG_SLOT_RIGHT, true, save, 0);
+    mtg_action_list_fit(list, lv_obj_get_child_count(list) * MTG_ROW_STEP - MTG_ROW_GAP);
+    lv_obj_t *leave = action("Back", 0, MTG_SLOT_LEFT, false, discard, 0);
+    lv_obj_t *commit = action("Save", 0, MTG_SLOT_RIGHT, true, save, 0);
+    mtg_edit_actions_update(leave, commit, device_draft_dirty(&page.draft));
+    return list;
 }
 
 static void question(void)
 {
     mtg_page_heading(page.screen, "Wireless radio");
     int top = MTG_PAGE_TITLE_BOTTOM;
-    mtg_page_caption(page.screen, top, MTG_MIN_TOUCH + MTG_SPACE_LG, MTG_HEADING,
+    mtg_page_caption(page.screen, top, MTG_STATUS_HEIGHT + MTG_CAPTION_HEIGHT, MTG_HEADING,
                      "Share this setting with the\ngroup before turning off\nwireless?");
-    small(top + MTG_MIN_TOUCH + MTG_SPACE_LG, MTG_MIN_TOUCH,
+    small(top + MTG_STATUS_HEIGHT + MTG_CAPTION_HEIGHT, MTG_STATUS_HEIGHT,
           "Membership stays saved. Enable wireless\nand tap Save on each tracker to return.");
     action("Share and turn off", 2, MTG_SLOT_FULL, true, save, 0);
     action("This tracker only", 1, MTG_SLOT_FULL, false, save, 1);
@@ -322,27 +322,27 @@ static void partial(device_power_status_t v)
                      v.incoming || !missing ? "Confirmation pending" : "Some replies missing");
     int y = MTG_PAGE_TITLE_BOTTOM;
     if (!grouped) {
-        mtg_page_caption(page.screen, y, MTG_MIN_TOUCH, MTG_HEADING, "Wireless is still on.");
-        small(y + MTG_MIN_TOUCH, MTG_SPACE_LG * 2, page.notice ? page.notice :
+        mtg_page_caption(page.screen, y, MTG_STATUS_HEIGHT, MTG_HEADING, "Wireless is still on.");
+        small(y + MTG_STATUS_HEIGHT, MTG_CAPTION_HEIGHT * 2, page.notice ? page.notice :
               "You left the group. You cannot retry.\nOther trackers may already be off.\nChoose what to do on this tracker.");
     } else if (empty) {
-        mtg_page_caption(page.screen, y, MTG_MIN_TOUCH, MTG_HEADING, "Wireless is still on here.");
-        small(y + MTG_MIN_TOUCH, MTG_SPACE_LG * 2, page.notice ? page.notice :
+        mtg_page_caption(page.screen, y, MTG_STATUS_HEIGHT, MTG_HEADING, "Wireless is still on here.");
+        small(y + MTG_STATUS_HEIGHT, MTG_CAPTION_HEIGHT * 2, page.notice ? page.notice :
               !device_group_radio_ok() ? "Wireless is unavailable. Retry sharing\nor finish turning it off here.\nYour group stays saved." :
               "No other tracker confirmed. Retry sharing\nor finish turning off wireless here.\nYour group stays saved.");
         action("Retry", 2, MTG_SLOT_FULL, false, delivery_choice, RETRY);
     } else if (v.incoming) {
-        mtg_page_caption(page.screen, y, MTG_MIN_TOUCH, MTG_HEADING, "Group change saved here.");
-        small(y + MTG_MIN_TOUCH, MTG_SPACE_LG * 2, page.notice ? page.notice :
+        mtg_page_caption(page.screen, y, MTG_STATUS_HEIGHT, MTG_HEADING, "Group change saved here.");
+        small(y + MTG_STATUS_HEIGHT, MTG_CAPTION_HEIGHT * 2, page.notice ? page.notice :
               "The sender has not confirmed delivery.\nYou can retry or finish here. Other\ntrackers may already have turned off.");
         action("Retry", 2, MTG_SLOT_FULL, true, delivery_choice, RETRY);
     } else {
         snprintf(text, sizeof text, "%u of %u confirmed saving", v.confirmed, v.known);
-        mtg_page_caption(page.screen, y, MTG_SPACE_LG, MTG_HEADING, text);
-        y += MTG_SPACE_LG;
+        mtg_page_caption(page.screen, y, MTG_CAPTION_HEIGHT, MTG_HEADING, text);
+        y += MTG_CAPTION_HEIGHT;
         snprintf(text, sizeof text, "%u busy    %u unconfirmed", busy, missing - busy);
-        mtg_page_caption(page.screen, y, MTG_SPACE_LG, MTG_CAPTION, missing ? text : "Final confirmation incomplete.");
-        small(y + MTG_SPACE_LG, MTG_MIN_TOUCH + MTG_SPACE_MD, page.notice ? page.notice :
+        mtg_page_caption(page.screen, y, MTG_CAPTION_HEIGHT, MTG_CAPTION, missing ? text : "Final confirmation incomplete.");
+        small(y + MTG_CAPTION_HEIGHT, 2 * MTG_CAPTION_HEIGHT, page.notice ? page.notice :
               "Some radios may already be off.\nFinish turns off wireless here.\nThe group change stays saved.");
         snprintf(text, sizeof text, "Retry %u", missing);
         action(missing ? text : "Retry", 2, MTG_SLOT_FULL, true, delivery_choice, RETRY);
@@ -358,13 +358,13 @@ static void sending(device_power_status_t v)
     int y = MTG_PAGE_TITLE_BOTTOM;
     char text[64];
     snprintf(text, sizeof text, "%u of %u confirmed saving", v.confirmed, v.known);
-    mtg_page_caption(page.screen, y, MTG_MIN_TOUCH, MTG_HEADING, v.known ? text : "Looking for other trackers");
-    y += MTG_MIN_TOUCH + MTG_SPACE_SM;
+    mtg_page_caption(page.screen, y, MTG_STATUS_HEIGHT, MTG_HEADING, v.known ? text : "Looking for other trackers");
+    y += MTG_STATUS_HEIGHT + MTG_SPACE_SM;
     if (v.known) {
         lv_obj_t *bar = mtg_progress_bar(page.screen, y);
         lv_bar_set_value(bar, 100 * v.confirmed / v.known, LV_ANIM_OFF);
     }
-    small(y + MTG_SPACE_MD, MTG_SPACE_LG * 2, page.notice ? page.notice : v.known ?
+    small(y + MTG_SPACE_MD, MTG_CAPTION_HEIGHT * 2, page.notice ? page.notice : v.known ?
           "Wireless stays on while waiting for replies.\nFinish stops waiting and turns it off here.\nSome trackers may already be off." :
           "If none are found after a few seconds,\nwireless turns off here. Finish stops\nthe search early. Your group stays saved.");
     action("Finish on this tracker", 1, MTG_SLOT_FULL, false, delivery_choice, FINISH);
@@ -436,7 +436,7 @@ static void delivery(void)
     action("Keep on", 0, MTG_SLOT_RIGHT, false, keep_on, 0);
 }
 
-void power_page_draw(lv_obj_t *screen)
+lv_obj_t *power_page_draw(lv_obj_t *screen)
 {
     page.screen = screen;
     page.shown = device_power_status();
@@ -444,7 +444,7 @@ void power_page_draw(lv_obj_t *screen)
     if (page.view == DELIVERY && page.shown.phase == POWER_COMPLETE && !page.shown.incoming && !page.shown.sender)
         page.view = EDIT;
     switch (page.view) {
-    case EDIT: editor(); break;
+    case EDIT: return editor();
     case ASK: question(); break;
     case DELIVERY: delivery(); break;
     case EDIT_ERROR:
@@ -458,4 +458,5 @@ void power_page_draw(lv_obj_t *screen)
         action("Done", 0, MTG_SLOT_FULL, false, dismiss, 0);
         break;
     }
+    return NULL;
 }

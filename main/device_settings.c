@@ -257,6 +257,17 @@ uint8_t device_draft_value(const device_settings_draft_t *draft, uint16_t id)
     return i < draft->count ? draft->edits[i].value : requested(id);
 }
 
+bool device_draft_dirty(const device_settings_draft_t *draft)
+{
+    for (size_t i = 0; i < draft->count; ++i) {
+        group_edit_t edit = draft->edits[i];
+        // An unreadable boot record has fallback values only. An explicit
+        // selection must remain savable when the record becomes readable.
+        if (!storage_ok || edit.value != requested(edit.id)) return true;
+    }
+    return false;
+}
+
 bool device_draft_set(device_settings_draft_t *draft, uint16_t id, uint8_t value)
 {
     const preference_t *p = pref_find(id);

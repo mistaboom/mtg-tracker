@@ -1,11 +1,12 @@
 # Power, shared settings and manual updates
 
-Development notes for the changes since `82901eb`. An installed release may still have the earlier controls.
+Changes since v12. Trackers still running v12 use the earlier controls until they restart into the new firmware.
 
 ## Changes for players
 
 * **[Power](power.md)** brings Wireless radio, Motion dice, Eco brightness, Blackout Lotus and Screen timeout together. Brighter rows mark the saving choices. The small bolts stay visible in either state and estimate potential savings. Tap anywhere on a row. Brightness and theme preview immediately. Save commits the changes together.
-* **Display and Dice.** Eco preserves exact custom levels. Blackout shows which theme Off will restore and names the active theme when off. Each tracker remembers its two previous distinct saved themes across restarts. Tap-only Dice parks both motion sensors. Idle blanking keeps the game running and consumes the wake gesture.
+* **[Menus and controls](ui-theme.md).** Shared spacing, button shapes, title styles and colors carry across screens. The vertical tray labels follow your font. In settings editors, a change enables **Save** and turns **Back** into **Cancel**. Returning to the saved choice reverses both changes. The pencil opens **Base stats**. Reducing an existing counter or ability to zero offers **Remove**.
+* **Display and Dice.** Eco shows the last saved brightness above 30% and restores it when switched off. Saving a dimmer Eco level keeps that value. Blackout shows which theme Off will restore and names the active theme when off. Each tracker remembers its two previous distinct saved themes across restarts. Tap-only Dice parks both motion sensors. Idle blanking keeps the game running and consumes the wake gesture.
 * **[Battery](battery.md).** A fixed corner indicator shows charging, completion, paused charging and low or critical charge. It leaves touch controls accessible and hides unavailable or stale readings. The firmware reads the existing charger settings without changing them.
 * **[Shared settings](shared-preferences.md).** Font now travels with the other shared preferences. Independent edits merge by setting. Relays retain the original writer and edit time through retries and restarts. The [preference clock](preference-clock.md) helps order offline edits when clocks are comparable. Otherwise all trackers use a consistent fallback.
 
@@ -24,11 +25,13 @@ A confirmation means the peer saved the change. Its radio may still be running. 
 
 ## Updates and upgrade considerations
 
+**Upgrading from v12?** Connect to Wi-Fi and leave the tracker idle. That version still checks and downloads automatically. Choose **Restart now** when prompted, or defer until the next power-on. The manual Update menu becomes available after the upgrade.
+
 Open **[Settings → Update](manual-updates.md)** to check GitHub and nearby paired trackers. The Settings row shows the running version. Each receiving tracker needs explicit approval before downloading an image. Play can continue during download. Restart now or defer until power-on once the image is ready and handoffs are safe. Reconnecting or turning wireless back on starts no check.
 
 Use compatible firmware across a group. The new settings protocol preserves per-setting edit metadata. The expanded local record accepts the previous single-theme restore value and fills the remaining history as themes change. Older readers may reject a rewritten record. Review [storage compatibility](shared-preferences.md#formats-migration-and-trust) and [recovery options](firmware-releases.md) before downgrading. The factory installer erases the board.
 
-The installer, recovery text and diagnostic decoder follow the new behavior. During a future authorized publication the publisher can replace the exact previous recovery guide. It still rejects unexpected changes and conflicting retries. See the [production guide](production.md).
+The installer, recovery text and diagnostic decoder follow the new behavior. See the [production guide](production.md) for publication and retry checks.
 
 ## Verification and remaining hardware checks
 

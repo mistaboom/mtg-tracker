@@ -1,6 +1,7 @@
 #pragma once
 
 #include "lvgl.h"
+#include <stdbool.h>
 
 typedef enum { ENTRY_NETWORK_NAME, ENTRY_PASSWORD, ENTRY_JOIN_CODE } entry_kind_t;
 
@@ -9,5 +10,5 @@ typedef enum { ENTRY_NETWORK_NAME, ENTRY_PASSWORD, ENTRY_JOIN_CODE } entry_kind_
 // on success or returns an error. Clear on transitions, preserve on redraw.
 typedef const char *(*password_submit_t)(const char *draft);
 void password_ui_draw(lv_obj_t *screen, entry_kind_t kind, const char *subject,
-                      const char *back_label, password_submit_t submit, lv_event_cb_t back);
+                      bool return_to_name, password_submit_t submit, lv_event_cb_t back);
 void password_ui_clear(void);

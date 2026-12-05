@@ -52,7 +52,9 @@ static void audit_settings_controls(void)
     press_side(1150);
     press("Brightness");
     for (int x = 60; x <= 420; x += 15) tap(x, 248);
-    press("Cancel");
+    settings_matrix_slider(device_settings_get().brightness);
+    assert_settings_actions(false);
+    press("Back");
     press("Brightness");
     tap(180, 248);
     test_settings_write_error = ESP_FAIL;

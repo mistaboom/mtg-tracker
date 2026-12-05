@@ -68,7 +68,9 @@ static void ui_peer_init(ui_peer_t *peer, uint64_t device, uint64_t table)
 static void groups_menu(bool member)
 {
     const char *actions[] = {"Create", "Join", "Forget"};
-    assert(lv_obj_get_child_count_by_type(settings_screen, &lv_button_class) == 4);
+    // Back stays pinned while the three group actions share the scroll area.
+    assert(lv_obj_get_child_count_by_type(settings_screen, &lv_button_class) == 1);
+    assert(lv_obj_get_child_count_by_type(lv_obj_get_parent(button("Create")), &lv_button_class) == 3);
     for (unsigned i = 0; i < 3; ++i) {
         lv_obj_t *b = button(actions[i]);
         assert(b && lv_obj_has_state(b, LV_STATE_DISABLED) == (i == 2 ? !member : member));
@@ -78,19 +80,26 @@ static void groups_menu(bool member)
     settings_matrix_navigation("Groups", "Back");
 }
 
-// Save's press pins the widgets, but the peer commits before release.
-// Even if the form still displays the previous value it must stay untouched.
-static void receive_under_save(tracker_group_t *peer, uint16_t id, uint8_t value)
+// A peer commits while the finger is down. Releasing must never overwrite
+// the received change when there is no longer anything to save.
+static void receive_while_held(tracker_group_t *peer, uint16_t id, uint8_t value, const char *action)
 {
-    lv_point_t save = center(button("Save"));
-    finger_down(save.x, save.y);
+    lv_point_t held = center(button(action));
+    finger_down(held.x, held.y);
     assert(group_save(peer, id, value));
     step(250);
     assert(group_value(device_group(), id) == value);
     unsigned commits = test_settings_commits;
     finger_up();
-    assert(button("Done") && test_settings_commits == commits);
+    step(150);
+    assert(test_settings_commits == commits);
     assert(group_revision(device_group(), id)->writer == peer->device);
+}
+
+static void receive_under_save(tracker_group_t *peer, uint16_t id, uint8_t value)
+{
+    receive_while_held(peer, id, value, "Save");
+    assert_settings_actions(false);
 }
 
 static void groups_untouched(tracker_group_t *peer)
@@ -98,7 +107,9 @@ static void groups_untouched(tracker_group_t *peer)
     press("Brightness");
     settings_matrix_slider(75);
     settings_matrix_slider(40); // Explicitly undid the draft.
+    assert_settings_actions(false);
     receive_under_save(peer, PREF_BRIGHTNESS, 50);
+    press("Back");
     assert(test_panel_brightness == 50 && label_on(button("Brightness"), "50%"));
     assert(group_save(peer, PREF_BRIGHTNESS, 40));
     step(250);
@@ -109,6 +120,10 @@ static void groups_untouched(tracker_group_t *peer)
     step(250);
     assert_preview(MTG_THEME_BLACKOUT_LOTUS);
     receive_under_save(peer, PREF_THEME, theme_named("Island"));
+    assert_preview(theme_named("Island"));
+    press("Back");
+    press("Back");
+    press("Back");
     assert(label_on(button("Theme"), "Island"));
 
     press("Font");
@@ -117,6 +132,7 @@ static void groups_untouched(tracker_group_t *peer)
     assert_font_choices(MTG_FONT_CRIMSON_PRO);
     assert_current_family(label_on(settings_screen, "Source typefaces"));
     receive_under_save(peer, PREF_FONT, MTG_FONT_MONOSPACE);
+    press("Back");
     assert(label_on(button("Font"), mtg_font_name(MTG_FONT_MONOSPACE)));
 
     // An explicit choice survives receipt, refitting and a failed Save.
@@ -203,12 +219,22 @@ static void groups_previews(tracker_group_t *peer)
     step(3000);
     assert(test_panel_brightness == 71 && test_settings_commits == commits);
     assert(group_value(peer, PREF_BRIGHTNESS) == 40);
+    // Matching the pinned preview while Save is held makes the form clean.
+    // A subsequent peer change must leave our original preview available.
+    assert_settings_actions(true);
+    receive_under_save(peer, PREF_BRIGHTNESS, 71);
     assert(group_save(peer, PREF_BRIGHTNESS, 55));
     step(500);
     assert(device_settings_get().brightness == 55);
+    assert_settings_actions(true);
     assert(test_panel_brightness == 71 && label_on(settings_screen, "71%"));
     press("Cancel");
     assert(test_panel_brightness == 55 && label_on(button("Brightness"), "55%"));
+
+    press("Brightness");
+    settings_matrix_slider(58);
+    receive_while_held(peer, PREF_BRIGHTNESS, 58, "Cancel");
+    assert(test_panel_brightness == 58 && label_on(button("Brightness"), "58%"));
 
     press("Brightness");
     settings_matrix_slider(64);

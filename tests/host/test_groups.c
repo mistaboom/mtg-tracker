@@ -672,6 +672,35 @@ static void theme_history(void)
     themes(0, 18, black, 7, 18);
 }
 
+static void brightness_history(void)
+{
+    sim_init(&air, 1);
+    sim_node_t *n = &nodes[0];
+    assert(group_create(g(0), table, "Table"));
+    assert(group_save(g(0), PREF_BRIGHTNESS, 65));
+    // A saved level above the ceiling is itself the newest eligible value,
+    // even if the local restore byte in the MS2 header is unusable.
+    n->flash[44] = UINT8_MAX;
+    sim_boot(n);
+    assert(g(0)->saved.restore_brightness == 65);
+    assert(group_save(g(0), PREF_BRIGHTNESS, 17));
+    n->fail_store = true;
+    assert(!group_save(g(0), PREF_BRIGHTNESS, 84));
+    n->fail_store = false;
+    assert(g(0)->saved.restore_brightness == 65);
+    sim_boot(n);
+    assert(g(0)->saved.restore_brightness == 65);
+
+    // A raised Eco ceiling can disqualify the old restore level. Keep
+    // membership and the actual saved brightness without writing on boot.
+    unsigned writes = n->commits;
+    n->flash[44] = DEVICE_ECO_MAX;
+    sim_boot(n);
+    assert(n->commits == writes && g(0)->saved.id == table);
+    assert(group_value(g(0), PREF_BRIGHTNESS) == 17);
+    assert(g(0)->saved.restore_brightness == DEVICE_BRIGHTNESS_MAX);
+}
+
 static void single_restore_ms2(void)
 {
     const uint8_t none = MTG_THEME_INVALID, black = MTG_THEME_BLACKOUT_LOTUS;
@@ -970,7 +999,8 @@ int main(int argc, char **argv)
 {
     static const struct { const char *name; void (*run)(void); } cases[] = {
         {"eight", eight}, {"relay", relay}, {"ordering", ordering}, {"time", invalid_time}, {"batch", batch},
-        {"concurrent", concurrent}, {"late", late}, {"themes", theme_history}, {"ms2", single_restore_ms2},
+        {"concurrent", concurrent}, {"late", late}, {"themes", theme_history}, {"brightness", brightness_history},
+        {"ms2", single_restore_ms2},
         {"isolation", isolation}, {"font", shared_font}, {"migration", migration}, {"failures", failures}, {"wire", wire}, {"cancel", cancel},
     };
     bool ran = false;
@@ -981,7 +1011,7 @@ int main(int argc, char **argv)
         ran = true;
     }
     if (!ran) {
-        fprintf(stderr, "Usage: %s [eight|relay|ordering|time|batch|concurrent|late|themes|ms2|isolation|font|migration|failures|wire|cancel]\n", argv[0]);
+        fprintf(stderr, "Usage: %s [eight|relay|ordering|time|batch|concurrent|late|themes|brightness|ms2|isolation|font|migration|failures|wire|cancel]\n", argv[0]);
         return 2;
     }
     return 0;

@@ -38,9 +38,15 @@ Hold the programmable side button **KEY3** for about a second to open **Settings
 
 This guide describes the current source. Older releases may lack **Power** or **Update**. Swipe up in Settings to find the lower rows. See the [change notes and upgrade considerations](docs/power-and-update-changes.md) for this series.
 
-Open **Font** to preview the lettering and digits, choose a [typeface](assets/fonts/README.md) and tap **Save**. Metamorphous is the default. With compatible group members, each saved setting travels independently, including Font, Theme and Brightness. A tracker keeps the original edit time and writer when it relays a change. When clocks cannot establish the order, members use a consistent tie-break. See [shared preferences and upgrade compatibility](docs/shared-preferences.md).
+In **Brightness**, **Theme**, **Font** and **Power**, **Back** returns without changing anything. **Save** stays disabled until a selection differs from the saved settings. Then **Cancel** discards the changes and **Save** keeps them.
 
-To change an existing counter or ability, tap its name. Tap the upper half to increase the number or the lower half to decrease it. Hold to repeat. Save a quantity of zero to remove the entry.
+Open **Font** to preview the lettering and digits, choose a [typeface](assets/fonts/README.md) and tap **Save**. Metamorphous is the default. The vertical Coin and dice labels follow your font. The markings on the pieces keep their original lettering.
+
+With compatible group members, each saved setting travels independently, including Font, Theme and Brightness. A tracker keeps the original edit time and writer when it relays a change. When clocks cannot establish the order, members use a consistent tie-break. See [shared preferences and upgrade compatibility](docs/shared-preferences.md).
+
+Tap the pencil in the power and toughness section to open **Base stats**. Changes there leave counter adjustments intact. Use **Save** to keep an edit or **Cancel** to discard it. If you return to the saved values, **Back** reappears and **Save** is disabled.
+
+To change an existing counter or ability, tap its name. Tap the upper half to increase the number or the lower half to decrease it. Hold to repeat. To delete the entry, lower the quantity to zero and tap **Remove**.
 
 * **Play offline.** Counters and dice work without a router. Choose **Wi-Fi → Disconnect** to skip router connections and keep nearby group play. Choose **Resume Wi-Fi** to reconnect.
 * **Choose a visible network.** Open **Wi-Fi → Find network**. Pick a 2.4 GHz network. If names repeat, check the channel and access point. Enter the password on the tracker and tap **Connect**.
@@ -52,7 +58,7 @@ To change an existing counter or ability, tap its name. Tap the upper half to in
 
 Open [Settings → Power](docs/power.md). **Brighter buttons show the saving choices**, including Wireless radio **Off** and Motion dice **Off**. The small bolts at the left stay visible in either state. More bolts suggest greater potential savings. They are estimates and are independent of charging. The 10–30% Eco range in **Brightness** is a provisional guide.
 
-Brightness and theme preview as you tap. Choose **Save** to keep changes or **Back** to discard them. For a grouped radio, choose whether to share Off or apply it to this tracker alone. Other settings still share. Turn wireless back on and **Save** on each affected tracker to resume the saved group automatically.
+Brightness and theme preview as you tap. Choose **Save** to keep changes or **Cancel** to discard them. For a grouped radio, choose whether to share Off or apply it to this tracker alone. Other settings still share. Turn wireless back on and **Save** on each affected tracker to resume the saved group automatically.
 
 See [private sharing and older groups](docs/wifi-pairing.md) and [radio behavior](docs/wifi-radio.md).
 
@@ -72,6 +78,7 @@ See [private sharing and older groups](docs/wifi-pairing.md) and [radio behavior
 
 ## Development
 
+* [Shared UI theme, layout and navigation](docs/ui-theme.md)
 * [Board, source attribution and ESP-IDF build](WAVESHARE.md)
 * [Local USB development on a dedicated board before its first update](docs/development-usb.md)
 * [Signed releases and USB tools](docs/firmware-releases.md)

@@ -13,12 +13,12 @@ typedef void (*number_picker_result_cb_t)(number_picker_result_t result, int32_t
 
 typedef struct {
     const char *title;
-    const char *confirm_label;
+    const char *confirm_label; // For a selection. Marker edits use Save or Remove.
     const char *alternate_label; // Optional additional action, e.g. "No number".
     int32_t minimum, maximum, initial;
     number_picker_result_cb_t on_result;
     void *context;
-    bool remove_at_zero; // Show the removal hint only for an existing marker.
+    bool edit_marker; // Track changes to an existing amount. Zero removes it.
 } number_picker_config_t;
 
 // Replace a page's contents with a draft integer editor. The result callback
@@ -27,13 +27,15 @@ typedef struct {
 // Returns false if the controls cannot fit. On failure the previous contents stay in place.
 bool number_picker_open(lv_obj_t *parent, const number_picker_config_t *config);
 
-// Apply an incoming inventory change without losing the player's draft.
-// Pass zero for delta when only the available upper bound changed.
-void number_picker_update(lv_obj_t *parent, int32_t maximum, int32_t delta);
+// A transfer changes the selection limit. An incoming marker also changes
+// the saved amount, so carry any local adjustment onto that new baseline.
+void number_picker_set_maximum(lv_obj_t *parent, int32_t maximum);
+void number_picker_rebase_marker(lv_obj_t *parent, int32_t maximum, int32_t saved);
 void number_picker_refit(lv_obj_t *parent);
 
 typedef struct {
     mtg_label_box_t title, number;
+    lv_obj_t *leave, *confirm;
 } number_editor_t;
 
 void number_editor_refit(const number_editor_t *editor);

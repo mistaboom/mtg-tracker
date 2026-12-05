@@ -185,8 +185,14 @@ static void assert_offer(const char *sender, const char *selection)
     lv_obj_update_layout(lv_layer_top());
     assert_label_shown(lv_layer_top(), sender, true);
     assert_label_shown(lv_layer_top(), selection, true);
-    assert(lv_obj_get_height(offer_button("Receive")) >= MTG_PRIMARY_TOUCH_HEIGHT);
-    assert_footer_edges(offer_button("Dismiss"), offer_button("Receive"));
+    lv_obj_t *hide = offer_button("Dismiss"), *claim = offer_button("Receive");
+    assert_footer_edges(hide, claim);
+    lv_obj_t *row = lv_obj_get_parent(label_on(lv_layer_top(), selection));
+    lv_area_t item, left, right;
+    lv_obj_get_coords(row, &item);
+    lv_obj_get_coords(hide, &left);
+    lv_obj_get_coords(claim, &right);
+    assert(item.x1 == left.x1 && item.x2 == right.x2 && item.y2 < left.y1);
 }
 
 static void assert_offer_closed(lv_obj_t *screen)
@@ -231,6 +237,9 @@ static void offer_during_settings(void)
     advance_transfers(150);
     assert_current_family(label_on(offer_button("Receive"), "Receive"));
     tap_offer("Dismiss");
+    // Dismiss exposes Cancel in the same slot. Keep this draft on a double tap.
+    press("Cancel");
+    assert(button("Save"));
     advance_transfers(3000);
     assert_offer_closed(settings_screen);
     assert(test_panel_brightness == 71 && device_settings_get().brightness != 71);
@@ -246,6 +255,7 @@ static void offer_during_settings(void)
         advance_transfers(200);
         assert_offer_closed(settings_screen);
     }
+    step(400); // Start a new tap after the final Dismiss in the Cancel slot.
     press("Cancel");
     press("Done");
 
@@ -381,6 +391,9 @@ static void offer_during_editors(void)
     assert_offer("From 000000123456", "+1/+1 ×1");
     assert(!transfer_locked(device_transfers()) && !tracker.active.power_modifier);
     test_settings_write_error = ESP_OK;
+    tap_offer("Receive"); // A repeat tap must not accept the replacement prompt.
+    assert(!transfer_locked(device_transfers()));
+    step(400);
     tap_offer("Receive");
     advance_transfers(1000);
     assert_offer_closed(play_screen);
@@ -502,6 +515,30 @@ static void offer_over_nested_editors(void)
     reset_tracker();
 }
 
+static void receipt_during_cancel(void)
+{
+    // The sender can receive both the claim and its final receipt while
+    // Cancel is held. The release must report delivery, not a pending grant.
+    assert(tracker_add_marker(&tracker.active, "Shield", MARK_COUNTER) && device_tracker_save(false));
+    tracker_ui_refresh();
+    swipe_to_transfers();
+    press("Shield ×1");
+    press("Send");
+    advance_transfers(2000);
+    lv_point_t point = center(button("Cancel"));
+    finger_down(point.x, point.y);
+    unsigned i = 0;
+    while (i < GROUP_PEERS && !peer.tx.offers[i].ready) ++i;
+    assert(i < GROUP_PEERS && transfer_claim(&peer.tx, &peer.tx.offers[i].key) == TX_OK);
+    advance_transfers(2000);
+    assert(device_transfers()->saved.phase == TRANSFER_SENT);
+    finger_up();
+    assert(label_on(transfer_screen, "Accepted and delivered.") && button("Done"));
+    assert(!counter_available(&tracker.active, "Shield"));
+    swipe_from_transfers();
+    reset_tracker();
+}
+
 static void incoming_transfers(void)
 {
     connect_transfer_peer(&rival, 0xabcdef);
@@ -519,6 +556,7 @@ static void incoming_transfers(void)
     offer_during_editors();
     offer_interrupts_swipe();
     offer_over_nested_editors();
+    receipt_during_cancel();
 }
 
 static void test_transfers_matrix(void)
@@ -619,24 +657,29 @@ static void test_transfers_matrix(void)
     advance_transfers(4000);
     assert(peer.tx.offers[0].ready);
     peer.lose_receipt = true;
+    // Hold the withdrawal action while a receiver claims the offer. Release
+    // cannot undo acceptance or leave a live Cancel action on this page.
+    lv_point_t cancel_point = center(button("Cancel"));
+    finger_down(cancel_point.x, cancel_point.y);
     assert(transfer_claim(&peer.tx, &peer.tx.offers[0].key) == TX_OK);
     advance_transfers(2000);
     assert(peer.tx.saved.phase == TRANSFER_CREDITED);
     assert(device_transfers()->saved.phase == TRANSFER_ACCEPTED);
-    assert_transfer_pinned();
-    press("Cancel");
+    finger_up();
     assert(label_on(transfer_screen, "Already accepted. Waiting for\ndelivery confirmation."));
+    assert(!button("Cancel"));
+    assert_transfer_pinned();
     screenshot_pixels("transfer-accepted.ppm", framebuffer);
     reboot();
-    assert(lv_screen_active() == transfer_screen && button("Cancel"));
-    // The receipt arrives between pressing Cancel and releasing it.
-    lv_point_t cancel_point = center(button("Cancel"));
+    assert(lv_screen_active() == transfer_screen && !button("Cancel"));
+    assert(label_on(transfer_screen, "Accepted. Waiting for\ndelivery confirmation."));
+    // A held contact in the empty footer must not dismiss the new Done action.
     finger_down(cancel_point.x, cancel_point.y);
     peer.lose_receipt = false;
     advance_transfers(4000);
     assert(device_transfers()->saved.phase == TRANSFER_SENT);
     finger_up();
-    assert(label_on(transfer_screen, "Accepted and delivered.") && !button("Cancel"));
+    assert(label_on(transfer_screen, "Accepted and delivered.") && button("Done") && !button("Cancel"));
     assert(tracker_find_marker(&tracker.active, "Flying", MARK_COUNTER) < 0);
     assert(tracker_find_marker(&tracker.active, "Flying", MARK_ABILITY) >= 0);
     assert(tracker.active.power_modifier == 2 && !tracker.active.toughness_modifier);
@@ -682,10 +725,10 @@ static void test_transfers_matrix(void)
     assert(tracker.active.quantity == 1);
     test_settings_write_error = ESP_FAIL;
     tap_panel(QUANTITY, 40, 35);
-    assert(tracker.active.quantity == 1 && button("Back"));
-    assert_footer_button("Back");
+    assert(tracker.active.quantity == 1 && button("Close"));
+    assert_footer_button("Close");
     test_settings_write_error = ESP_OK;
-    press("Back");
+    press("Close");
     reboot();
     assert(tracker.active.quantity == 1 && counter_available(&tracker.active, "Flying") == 2);
     swipe_to_transfers();

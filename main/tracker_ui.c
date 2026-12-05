@@ -50,8 +50,7 @@ static bool persist(bool new_object)
     const char *message = !t || t->uncertain ? "Storage uncertain. Restart to check."
                                              : "Could not save this change";
     view_kind = ERROR_VIEW;
-    error_message = mtg_dialog_message(screen, message);
-    mtg_footer_action(screen, "Back", MTG_SLOT_FULL, MTG_ACTION_PLAIN, dismiss_save_error, 0);
+    error_message = mtg_notice(screen, message, dismiss_save_error);
     return false;
 }
 
@@ -65,10 +64,9 @@ static mtg_label_box_t text_box(const section_view_t *view, int right, int top, 
 {
     // Reserve matching space on both sides so a trailing action never moves
     // the center of the section's text.
-    int inset = LV_MAX(MTG_SPACE_LG, view->width - right);
-    mtg_label_box_t box = mtg_label_box(view->panel, inset, top, view->width - 2 * inset, bottom - top, 0);
-    mtg_label_box_style(&box, role, view->expanded);
-    return box;
+    int inset = LV_MAX(mtg_action_inset(view->width), view->width - right);
+    return mtg_label_box(view->panel, inset, top, view->width - 2 * inset, bottom - top,
+                         role, view->expanded);
 }
 
 static bool show_section_value(tracker_section_t section, bool has_value)
@@ -140,6 +138,9 @@ static void refresh_base_editor(void)
     char text[32];
     snprintf(text, sizeof(text), "%" PRId32 "/%" PRId32, base_editor.power, base_editor.toughness);
     mtg_label_box_set_text(&base_editor.editor.number, text);
+    bool dirty = base_editor.power != state->active.base_power ||
+                 base_editor.toughness != state->active.base_toughness;
+    mtg_edit_actions_update(base_editor.editor.leave, base_editor.editor.confirm, dirty);
 }
 
 static void adjust(play_gesture_action_t action, int delta)
@@ -243,7 +244,7 @@ static void edit_base_stats(lv_event_t *event)
     base_editor.toughness = state->active.base_toughness;
     lv_obj_clean(screen);
 
-    lv_obj_t *body = number_editor_create(screen, "Base power / toughness", "Save", finish_base_edit, &base_editor.editor);
+    lv_obj_t *body = number_editor_create(screen, "Base stats", "Save", finish_base_edit, &base_editor.editor);
     if (!body) {
         play();
         return;
@@ -257,7 +258,6 @@ static void edit_base_stats(lv_event_t *event)
 static struct {
     lv_obj_t *page;
     unsigned index;
-    int32_t saved;
 } marker_editor;
 
 static void finish_marker(number_picker_result_t result, int32_t value, void *context)
@@ -277,13 +277,12 @@ static void choose_marker(lv_event_t *event)
     if (index >= r->used) return;
     int32_t value = tracker_marker_value(r, index);
     number_picker_config_t picker = {
-        .title = r->markers[index].name, .confirm_label = "Save", .remove_at_zero = true,
+        .title = r->markers[index].name, .edit_marker = true,
         .minimum = 0, .maximum = LV_MAX(UINT16_MAX, value), .initial = value, .on_result = finish_marker
     };
     if (!number_picker_open(screen, &picker)) return;
     view_kind = NUMBER_VIEW;
     marker_editor.index = index;
-    marker_editor.saved = value;
     marker_editor.page = lv_obj_get_child(screen, 0);
     lv_obj_null_on_delete(&marker_editor.page);
     board_diagnostics_page(DIAG_MARKER);
@@ -298,7 +297,7 @@ static void expand_section(lv_event_t *event)
 static void draw_quantity(const section_view_t *view)
 {
     bool unnamed = state->active.mode == TRACK_UNNAMED;
-    int right = unnamed ? section_edit_button(view, search) : view->width - MTG_SPACE_LG;
+    int right = unnamed ? section_edit_button(view, search) : view->width - mtg_action_inset(view->width);
     int height = view->bottom - view->top;
     int name_height = view->expanded ? LV_MIN(height / 3, MTG_FONT_VALUE->line_height) : height / 2;
     int split = view->top + name_height;
@@ -313,8 +312,9 @@ static void draw_abilities(const section_view_t *view)
     const tracker_record_t *record = &state->active;
     int right = section_edit_button(view, search);
     if (view->expanded && record->used) {
-        marker_list = play_marker_list(view->panel, record, MTG_SPACE_LG, view->top,
-                                       right - MTG_SPACE_LG, view->bottom - view->top, choose_marker);
+        int inset = mtg_action_inset(view->width);
+        marker_list = play_marker_list(view->panel, record, inset, view->top,
+                                       right - inset, view->bottom - view->top, choose_marker);
         lv_obj_null_on_delete(&marker_list);
     } else {
         // The label copies the text. Keep the full roster off the UI task stack.
@@ -333,7 +333,7 @@ static void draw_stats(const section_view_t *view)
     int height = view->bottom - view->top;
     if (view->expanded && has_base_stats(&state->active)) {
         for (unsigned i = STAT_BASE; i <= STAT_COUNTERS; ++i)
-            stat_rows[i] = text_box(view, right, view->top, view->top + height / 4, MTG_SECTION_TITLE);
+            stat_rows[i] = text_box(view, right, view->top, view->top + height / 4, MTG_STAT_DETAIL);
     }
     const tracker_record_t *record = &state->active;
     bool numbered = view->expanded || has_base_stats(record) || record->power_modifier || record->toughness_modifier;
@@ -381,8 +381,7 @@ void tracker_ui_balance_changed(void)
         // into the open draft exactly once, even behind Settings or Receive.
         if (marker_editor.page) {
             int32_t value = tracker_marker_value(&state->active, marker_editor.index);
-            number_picker_update(screen, LV_MAX(UINT16_MAX, value), value - marker_editor.saved);
-            marker_editor.saved = value;
+            number_picker_rebase_marker(screen, LV_MAX(UINT16_MAX, value), value);
         }
         return;
     }

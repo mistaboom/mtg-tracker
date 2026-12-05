@@ -56,6 +56,10 @@ static void wifi_standalone(void)
     press_side(1150);
     assert(!private_touch && label_on(button("Groups"), "Standalone"));
     open_wifi_settings();
+    lv_area_t hint, find;
+    lv_obj_get_coords(label_on(settings_screen, "Disconnect keeps nearby groups available"), &hint);
+    lv_obj_get_coords(button("Find network"), &find);
+    assert(hint.y2 < find.y1);
     press("Back");
     press("Done");
     assert_fresh();
@@ -72,7 +76,7 @@ static void wifi_standalone(void)
     assert(label_on(settings_screen, "No networks detected"));
     assert_inside_display(button("Hidden network"));
     assert_settings_row(button("Hidden network"));
-    assert(lv_obj_get_height(button("Hidden network")) == MTG_MIN_TOUCH);
+    assert(lv_obj_get_height(button("Hidden network")) == MTG_ACTION_HEIGHT);
     screenshot_pixels("wifi-scan-empty.ppm", framebuffer);
     press("Scan again");
     s->unnamed_count = 4;
@@ -246,7 +250,11 @@ static void wifi_hidden(void)
     assert_footer_button("Back");
     assert_footer_button("Connect");
     tap_private('z');
-    press("Back");
+    assert_footer_button("Cancel");
+    press("Erase");
+    assert_footer_button("Back");
+    tap_private('z');
+    press("Cancel");
     assert(label_on(settings_screen, "\"a\""));
     press("Erase");
     // A settings refresh must preserve the empty edit, not refill the name.
@@ -280,7 +288,7 @@ static void wifi_hidden(void)
     assert(private_touch && label_on(settings_screen, name));
     assert(label_on(settings_screen, "8-63 characters or 64 hex digits"));
     tap_private('z');
-    press("Back");
+    press("Cancel");
     press("Next");
     assert(label_on(settings_screen, "8-63 characters or 64 hex digits"));
     const char *draft = "testonly";

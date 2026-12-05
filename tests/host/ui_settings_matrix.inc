@@ -41,7 +41,7 @@ static void settings_matrix_candidate(mtg_theme_family_t family, mtg_theme_id_t 
     open_theme_family(family);
     if (button("Save")) {
         if (device_settings_get().theme_id == id) return;
-        press("Cancel");
+        press("Back");
     }
     settings_matrix_row(id);
 }
@@ -59,9 +59,11 @@ static void settings_matrix_preview(mtg_theme_family_t family, unsigned index)
     assert_inside_display(button(">"));
     assert(lv_obj_get_style_text_font(label_on(button("<"), "<"), 0) == &mtg_font_40);
     assert(lv_obj_get_style_text_font(label_on(button(">"), ">"), 0) == &mtg_font_40);
+    bool saved = id == device_settings_get().theme_id;
     const struct { const char *text; lv_color_t ink; } labels[] = {
         {mtg_theme_name(id), palette.title}, {mtg_theme_detail(id), palette.muted}, {position, palette.muted},
-        {"<", palette.text}, {">", palette.text}, {"Cancel", palette.text}, {"Save", palette.on_accent}
+        {"<", palette.text}, {">", palette.text}, {saved ? "Back" : "Cancel", palette.text},
+        {"Save", saved ? palette.muted : palette.on_accent}
     };
     for (unsigned i = 0; i < sizeof(labels) / sizeof(*labels); ++i) {
         lv_obj_t *label = label_on(settings_screen, labels[i].text);
@@ -76,8 +78,8 @@ static void settings_matrix_preview(mtg_theme_family_t family, unsigned index)
     assert(framebuffer[MTG_SCREEN_SIZE * 12 + MTG_SCREEN_SIZE / 2] == lv_color_to_u16(palette.background));
     lv_area_t bounds;
     lv_obj_get_coords(button("Save"), &bounds);
-    assert(framebuffer[(bounds.y1 + 8) * MTG_SCREEN_SIZE + (bounds.x1 + bounds.x2) / 2] ==
-           lv_color_to_u16(palette.accent));
+    uint16_t fill = framebuffer[(bounds.y1 + MTG_SPACE_XS) * MTG_SCREEN_SIZE + (bounds.x1 + bounds.x2) / 2];
+    assert(fill == lv_color_to_u16(saved ? palette.background : palette.accent));
 }
 
 static void settings_matrix_navigation(const char *title, const char *action)
@@ -93,7 +95,7 @@ static void assert_settings_row(lv_obj_t *row)
 {
     lv_area_t bounds;
     lv_obj_get_coords(row, &bounds);
-    assert(bounds.x1 == MTG_SPACE_LG && bounds.x2 == MTG_SCREEN_SIZE - MTG_SPACE_LG - 1);
+    assert(bounds.x1 == MTG_PAGE_INSET && bounds.x2 == MTG_SCREEN_SIZE - MTG_PAGE_INSET - 1);
     assert(lv_area_get_height(&bounds) >= MTG_MIN_TOUCH);
 }
 
@@ -145,8 +147,8 @@ static void check_settings_viewport(bool more_above, bool more_below)
     lv_area_t viewport, done;
     lv_obj_get_coords(lv_obj_get_parent(button("Brightness")), &viewport);
     lv_obj_get_coords(button("Done"), &done);
-    assert(viewport.y1 == MTG_SCREEN_SIZE - 1 - viewport.y2);
-    assert(done.y1 - viewport.y2 - 1 == MTG_SPACE_XS);
+    assert(viewport.y1 == MTG_LIST_TOP);
+    assert(done.y1 - viewport.y2 - 1 == MTG_SPACE_SM);
     assert_settings_row(button("Brightness"));
     assert_settings_row(button("Wi-Fi"));
     assert_settings_row(button("Power"));
@@ -209,8 +211,7 @@ static void settings_matrix_scroll(void)
 
 static void assert_font_choices(uint8_t selected)
 {
-    assert_footer_button("Cancel");
-    assert_footer_button("Save");
+    assert_settings_actions(selected != device_settings_get().font_id);
     mtg_palette_t palette = mtg_palette();
     for (uint8_t id = 0; id < MTG_FONT_COUNT; ++id) {
         const char *name = mtg_font_name(id);
@@ -223,6 +224,8 @@ static void assert_font_choices(uint8_t selected)
         for (unsigned i = 0; i < 2; ++i) {
             lv_obj_t *label = labels[i];
             assert(label && lv_obj_is_visible(label));
+            lv_color_t ink = id == selected ? palette.on_accent : i ? palette.action_ink : palette.text;
+            assert(lv_color_eq(lv_obj_get_style_text_color(label, 0), ink));
             const lv_font_t *face = lv_obj_get_style_text_font(label, 0);
             assert(face == mtg_font_face(id, 24) || face == mtg_font_face(id, 32));
             lv_point_t size;
@@ -274,6 +277,11 @@ static void settings_matrix_fonts(void)
         unsigned commits = test_settings_commits;
         press(mtg_font_name(id));
         assert_font_choices(id);
+        press(mtg_font_name(saved));
+        assert_font_choices(saved);
+        press("Save");
+        assert_font_choices(saved);
+        press(mtg_font_name(id));
         press("Cancel");
         assert(test_settings_commits == commits && device_settings_get().font_id == saved);
         press("Font");
@@ -346,7 +354,7 @@ static void settings_matrix_font_returns(void)
     press_edit(STATS);
     tap(140, 140);
     change_font_over_current_page(MTG_FONT_MONOSPACE);
-    assert_current_family(label_on(play_screen, "Base power / toughness"));
+    assert_current_family(label_on(play_screen, "Base stats"));
     assert_current_family(label_on(play_screen, "1/1"));
     assert_footer_button("Save");
     assert(!tracker.active.base_power && !tracker.active.base_toughness);
@@ -360,18 +368,58 @@ static void settings_matrix_font_returns(void)
     press("Cancel");
     assert(tracker.active.used && tracker.active.base_power == 1);
 
-    // The tray lettering is part of the artwork. Every pixel should survive
-    // a font save, even when the selected face changes under Settings.
+    // Only the upright wall label changes family. Compare the actual frame
+    // outside the old and new label bounds, including every engraved face.
     swipe_to_dice(panel_point(STATS, 65, 50), "Coin");
-    step(300);
-    static uint16_t coin[MTG_SCREEN_SIZE * MTG_SCREEN_SIZE];
-    memcpy(coin, framebuffer, sizeof(coin));
+    static uint16_t before[MTG_SCREEN_SIZE * MTG_SCREEN_SIZE];
+    for (unsigned die = 0; die < DICE_COUNT; ++die) {
+        if (die) pick_one(1);
+        const char *name = dice_catalog[die].label;
+        assert_dice(name);
+        for (unsigned i = 0; i < MTG_FONT_COUNT; ++i) {
+            lv_obj_t *label = dice_heading(name);
+            assert_current_family(label);
+            lv_area_t old, now;
+            lv_obj_get_coords(label, &old);
+            memcpy(before, framebuffer, sizeof(before));
+            change_font_over_current_page((mtg_font_current() + 1) % MTG_FONT_COUNT);
+            lv_refr_now(display);
+            assert_dice(name);
+            assert_current_family(label);
+            assert(lv_color_eq(lv_obj_get_style_text_color(label, 0), mtg_palette().text));
+            lv_obj_get_coords(label, &now);
+            assert(now.x1 == old.x1 && now.x2 == old.x2);
+            unsigned changed = 0;
+            for (int y = 0; y < MTG_SCREEN_SIZE; ++y) {
+                for (int x = 0; x < MTG_SCREEN_SIZE; ++x) {
+                    int pixel = y * MTG_SCREEN_SIZE + x;
+                    if (before[pixel] == framebuffer[pixel]) continue;
+                    assert(x >= now.x1 && x <= now.x2);
+                    assert(y >= LV_MIN(old.y1, now.y1) && y <= LV_MAX(old.y2, now.y2));
+                    ++changed;
+                }
+            }
+            assert(changed);
+        }
+    }
+    for (int i = 1; i < DICE_COUNT; ++i) pick_one(-1);
     change_font_over_current_page(MTG_FONT_DEFAULT);
-    lv_refr_now(display);
-    assert_dice("Coin");
-    assert(!memcmp(coin, framebuffer, sizeof(coin)));
     swipe(75, 240, 340, 240);
     reset_tracker();
+}
+
+// Check the actual panel colors too. A correctly styled label can still
+// disappear behind a sibling, a clipped list or a stale preview.
+static void assert_rendered_ink(lv_obj_t *obj, lv_color_t color)
+{
+    lv_area_t bounds;
+    lv_obj_get_coords(obj, &bounds);
+    uint16_t ink = lv_color_to_u16(color);
+    for (int y = LV_MAX(0, bounds.y1); y <= LV_MIN(MTG_SCREEN_SIZE - 1, bounds.y2); ++y)
+        for (int x = LV_MAX(0, bounds.x1); x <= LV_MIN(MTG_SCREEN_SIZE - 1, bounds.x2); ++x)
+            if (rgb565_distance(framebuffer[y * MTG_SCREEN_SIZE + x], ink) <= 6) return;
+    fprintf(stderr, "Missing menu color %04x in %s\n", ink, mtg_theme_name(mtg_theme_current()));
+    assert(false);
 }
 
 static void settings_matrix_slots(void)
@@ -385,14 +433,14 @@ static void settings_matrix_slots(void)
             mtg_theme_id_t id = mtg_theme_family_at(family, i);
             press_side(1150);
             open_theme_family(family);
-            if (button("Save")) press("Cancel");
+            if (button("Save")) press("Back");
             settings_matrix_row(id);
             settings_matrix_preview(family, i);
             press("<");
             settings_matrix_preview(family, (i + count - 1) % count);
             press(">");
             settings_matrix_preview(family, i);
-            lv_point_t p = center(button("Cancel"));
+            lv_point_t p = center(button(id == saved ? "Back" : "Cancel"));
             swipe(p.x, p.y, p.x - 96, p.y);
             settings_matrix_preview(family, (i + 1) % count);
             p = center(button("Save"));
@@ -401,7 +449,7 @@ static void settings_matrix_slots(void)
             swipe(p.x, p.y, p.x, p.y - 90);
             settings_matrix_preview(family, i);
             unsigned commits = test_settings_commits;
-            press("Cancel");
+            press(id == saved ? "Back" : "Cancel");
             assert(test_settings_commits == commits && device_settings_get().theme_id == saved);
             settings_matrix_row(id);
             // All family positions include the cancel and commit return routes.
@@ -415,10 +463,12 @@ static void settings_matrix_slots(void)
             }
             test_settings_write_error = ESP_OK;
             press("Save");
-            assert(button("Done") && label_on(button("Theme"), mtg_theme_name(id)));
-            open_theme_family(family);
+            if (id != saved) {
+                assert(button("Done") && label_on(button("Theme"), mtg_theme_name(id)));
+                open_theme_family(family);
+            } else assert(test_settings_commits == commits);
             assert_preview(id);
-            press("Cancel");
+            press("Back");
             settings_matrix_navigation(mtg_theme_family_name(family), "Back");
             lv_obj_t *selected = button(mtg_theme_name(id));
             assert_settings_row(selected);
@@ -432,6 +482,20 @@ static void settings_matrix_slots(void)
             settings_matrix_navigation("Theme", "Back");
             press("Back");
             settings_matrix_navigation("Settings", "Done");
+            // Inspect the real menu with each saved palette, including those
+            // where multiple roles happen to share one color.
+            mtg_palette_t palette = mtg_palette();
+            lv_obj_t *row = button("Theme");
+            assert(lv_color_eq(lv_obj_get_style_bg_color(row, 0), palette.surface));
+            assert(lv_color_eq(lv_obj_get_style_text_color(label_on(row, mtg_theme_name(id)), 0),
+                               palette.action_ink));
+            char frame[48];
+            snprintf(frame, sizeof(frame), "settings-palette-%u.ppm", (unsigned)id);
+            lv_refr_now(display);
+            assert_rendered_ink(label_on(settings_screen, "Settings"), palette.title);
+            assert_rendered_ink(row, palette.surface);
+            assert_rendered_ink(label_on(row, mtg_theme_name(id)), palette.action_ink);
+            screenshot_pixels(frame, framebuffer);
             press("Done");
             assert(lv_screen_active() == play_screen);
         }
@@ -443,8 +507,17 @@ static void settings_matrix_slots(void)
 static void settings_matrix_change(const mtg_theme_family_t *families, mtg_theme_id_t next)
 {
     press_side(1150);
-    settings_matrix_candidate(families[next], next);
+    mtg_theme_family_t family = families[next];
+    settings_matrix_candidate(family, next);
+    bool changed = device_settings_get().theme_id != next;
     press("Save");
+    if (!changed) {
+        assert_preview(next);
+        press("Back");
+        press("Back");
+        if (mtg_theme_family_group(family) != MTG_GROUP_TOP) press("Back");
+        press("Back");
+    }
     assert(device_settings_get().theme_id == next && mtg_theme_current() == next && button("Done"));
     press("Done");
     assert(lv_screen_active() == play_screen);
@@ -540,7 +613,7 @@ static void settings_matrix_slider(uint8_t value)
 static void settings_matrix_brightness(void)
 {
     for (unsigned value = DEVICE_BRIGHTNESS_MIN; value <= DEVICE_BRIGHTNESS_MAX; ++value) {
-        int previous = device_settings_get().brightness;
+        uint8_t previous = device_settings_get().brightness;
         press_side(1150);
         press("Brightness");
         assert(lv_color_eq(lv_obj_get_style_text_color(label_on(settings_screen, "Brightness"), 0),
@@ -551,11 +624,12 @@ static void settings_matrix_brightness(void)
         assert(label_on(settings_screen, percent) && test_panel_brightness == (int)value);
         assert(device_settings_get().brightness == previous);
         unsigned commits = test_settings_commits;
-        press("Cancel");
+        assert_settings_actions(value != previous);
+        press(value == previous ? "Back" : "Cancel");
         assert(test_panel_brightness == previous && test_settings_commits == commits);
         press("Brightness");
         settings_matrix_slider(value);
-        press("Save");
+        press(value == previous ? "Back" : "Save");
         assert(label_on(button("Brightness"), percent));
         assert(device_settings_get().brightness == value);
         press("Done");
@@ -571,10 +645,10 @@ static void settings_matrix_immediate_footer(void)
     lv_point_t row = center(button("Brightness"));
     traced_tap(row, 0, 0, 0);
     assert(button("Save"));
-    lv_point_t cancel = {MTG_SCREEN_SIZE / 4, MTG_SCREEN_SIZE - MTG_SPACE_MD - MTG_MIN_TOUCH / 2};
+    lv_point_t back = {MTG_SCREEN_SIZE / 4, MTG_SCREEN_SIZE - MTG_FOOTER_INSET - MTG_ACTION_HEIGHT / 2};
     // Do not ask LVGL to update layout between pointer reports. A footer
     // visible on the next display scan must already be ready to accept input.
-    traced_tap(cancel, 0, 0, 0);
+    traced_tap(back, 0, 0, 0);
     assert(button("Done") && button("Brightness"));
     press("Done");
 }

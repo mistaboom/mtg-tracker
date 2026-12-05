@@ -9,9 +9,9 @@ static const rapid_action_t rapid_actions[] = {
     {.panel_index = ABILITIES + 1}, {.button = "Absorb"}, {.x = 240, .y = 140},
     {.button = "Add"}, {.button = "Absorb 2"}, {.x = 240, .y = 290}, {.button = "Cancel"},
     {.button = "Absorb 2"}, {.x = 240, .y = 290}, {.button = "Save"},
-    {.button = "Absorb 1"}, {.x = 240, .y = 290}, {.button = "Save"},
+    {.button = "Absorb 1"}, {.x = 240, .y = 290}, {.button = "Remove"},
     {.panel_index = ABILITIES + 1}, {.button = "F"}, {.button = "L"}, {.button = "Y"},
-    {.button = "Flying"}, {.button = "Flying"}, {.x = 240, .y = 290}, {.button = "Save"},
+    {.button = "Flying"}, {.button = "Flying"}, {.x = 240, .y = 290}, {.button = "Remove"},
     {.panel_index = QUANTITY + 1}, {.button = "More"}, {.button = "G"},
     {.button = "Erase"}, {.button = "Cancel"},
     {.panel_index = STATS + 1}, {.x = 140, .y = 140}, {.button = "Save"},
@@ -84,9 +84,9 @@ static void test_crossed_buttons(void)
     assert(button("Absorb 1") && tracker.active.used == 1);
     press("Absorb 1");
     tap(240, 290);
-    assert(label_on(play_screen, "Save to remove"));
-    drag_between_buttons("Save", "Cancel");
-    assert(button("Save") && tracker.active.used == 1);
+    assert(label_on(play_screen, "Remove this entry?"));
+    drag_between_buttons("Remove", "Cancel");
+    assert(button("Remove") && tracker.active.used == 1);
     press("Cancel");
 
     press_side(1150);
@@ -94,7 +94,7 @@ static void test_crossed_buttons(void)
     assert(button("Done"));
     press("Brightness");
     assert(button("Save"));
-    press("Cancel");
+    press("Back");
     press("Done");
     assert(lv_screen_active() == play_screen && tracker.active.used == 1);
 }

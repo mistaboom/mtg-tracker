@@ -19,14 +19,14 @@ static void bind_section_swipes(lv_obj_t *surface, const struct section_navigati
 int section_edit_button(const section_view_t *view, lv_event_cb_t on_edit)
 {
     lv_obj_update_layout(view->panel);
-    int size = MTG_MIN_TOUCH;
+    int size = MTG_EDIT_SIZE;
     int y = (lv_obj_get_content_height(view->panel) - size) / 2;
-    int x = view->width - MTG_SPACE_SM - size;
+    int x = view->width - MTG_EDIT_INSET - size;
     lv_obj_t *button = mtg_edit_button_create(view->panel);
     lv_obj_set_pos(button, x, y);
     play_gesture_on(button, PLAY_INPUT_TAP, on_edit, (intptr_t)view->index);
     bind_section_swipes(button, view->navigation);
-    return x - MTG_SPACE_SM;
+    return x - MTG_EDIT_GAP;
 }
 
 void section_stack_draw(lv_obj_t *parent, const section_item_t *items, size_t count,
@@ -45,7 +45,7 @@ void section_stack_draw(lv_obj_t *parent, const section_item_t *items, size_t co
     lv_obj_update_layout(parent);
     int width = lv_obj_get_content_width(parent);
     int height = lv_obj_get_content_height(parent);
-    int compact = visible == 1 ? 0 : (height - MTG_MIN_TOUCH) / (2 * (int)(visible - 1));
+    int compact = visible == 1 ? 0 : (height - MTG_SECTION_EXTRA_HEIGHT) / (2 * (int)(visible - 1));
     int expanded = height - compact * (int)(visible - 1);
     int y = 0;
     for (size_t i = 0; i < count; ++i) {
@@ -61,8 +61,8 @@ void section_stack_draw(lv_obj_t *parent, const section_item_t *items, size_t co
         section_view_t view = {
             .panel = panel, .width = width, .expanded = selected, .index = i,
             .navigation = selected ? NULL : &navigation,
-            .top = y ? MTG_SPACE_XS : MTG_SPACE_MD,
-            .bottom = h - (y + h == height ? MTG_SPACE_MD : MTG_SPACE_XS)
+            .top = y ? MTG_SECTION_PADDING : MTG_SECTION_EDGE,
+            .bottom = h - (y + h == height ? MTG_SECTION_EDGE : MTG_SECTION_PADDING)
         };
         if (!selected) {
             play_gesture_on(panel, PLAY_INPUT_TAP, expand, (intptr_t)i);

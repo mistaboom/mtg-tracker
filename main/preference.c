@@ -24,12 +24,17 @@ uint8_t pref_next_timeout(uint8_t current)
     return 0;
 }
 
+uint8_t pref_restore_brightness(uint8_t saved)
+{
+    return saved > DEVICE_ECO_MAX && pref_brightness_valid(saved) ? saved : DEVICE_BRIGHTNESS_MAX;
+}
+
 uint8_t pref_next_brightness(uint8_t current, uint8_t restore)
 {
     if (current > DEVICE_ECO_MAX) return DEVICE_BRIGHTNESS_MIN;
-    if (current < 20) return 20;
+    if (current < 20 && 20 < DEVICE_ECO_MAX) return 20;
     if (current < DEVICE_ECO_MAX) return DEVICE_ECO_MAX;
-    return pref_brightness_valid(restore) && restore > DEVICE_ECO_MAX ? restore : DEVICE_BRIGHTNESS_MAX;
+    return pref_restore_brightness(restore);
 }
 
 uint8_t pref_next_theme(uint8_t current, uint8_t restore)

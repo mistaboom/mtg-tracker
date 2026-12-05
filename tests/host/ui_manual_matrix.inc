@@ -227,6 +227,8 @@ static void manual_consent(void)
     assert(update.downloads == 1 && update.requests == requests + 1);
     manual_copy("You can keep playing while the update downloads");
     assert_footer_edges(button("Back"), button("Back to play"));
+    assert(lv_color_eq(lv_obj_get_style_bg_color(button("Back"), 0),
+                       lv_obj_get_style_bg_color(button("Back to play"), 0)));
     v->progress = 37;
     manual_frame("manual-downloading.ppm");
     manual_copy("37%");
@@ -313,6 +315,9 @@ static void manual_deferred(void)
     assert(!update_ui_active());
     manual_frame("manual-deferred.ppm");
     press("Restart choices");
+    tap_offer("Next power-on"); // A repeat in the same slot must keep the choices open.
+    assert(update_ui_active());
+    step(400);
     tap_offer("Next power-on"); // Already saved. No new choice or automatic prompt.
     step(500);
     assert(!update_ui_active() && update.choices == 1);
@@ -323,6 +328,7 @@ static void manual_deferred(void)
     assert(visible_copy(lv_layer_top(), "Could not restart"));
     assert(visible_copy(lv_layer_top(), "your unsaved game"));
     update.fail = false;
+    step(400);
     tap_offer("Restart now");
     step(120);
     assert(update.choices == 2 && update.restart && update.block);

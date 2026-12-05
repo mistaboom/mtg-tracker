@@ -72,14 +72,6 @@ static void matrix_button_ink(lv_obj_t *target)
     assert(area.x1 >= 0 && area.y1 >= 0 && area.x2 < MTG_SCREEN_SIZE && area.y2 < MTG_SCREEN_SIZE);
     uint16_t bg = lv_color_to_u16(lv_obj_get_style_bg_color(target, 0));
     uint16_t fg = lv_color_to_u16(lv_obj_get_style_text_color(label, 0));
-    if (lv_obj_has_state(target, LV_STATE_DISABLED)) {
-        // Compare disabled Erase against its dimmed, composited colors.
-        assert(target == button("Erase"));
-        lv_opa_t opacity = lv_obj_get_style_opa(target, 0);
-        lv_color_t fill = lv_color_mix(lv_obj_get_style_bg_color(target, 0), mtg_palette().background, opacity);
-        bg = lv_color_to_u16(fill);
-        fg = lv_color_to_u16(lv_color_mix(lv_obj_get_style_text_color(label, 0), fill, opacity));
-    }
     unsigned contrast = rgb565_distance(fg, bg);
     assert(contrast);
     unsigned ink = 0;
@@ -176,6 +168,7 @@ static void matrix_option(const keyboard_t *input, const vocabulary_t *entry)
     }
     assert(!strcmp(picker_heading(), entry->name));
     matrix_painted_controls();
+    assert_key_text_fits(button("Show results"), "Show results");
     static const struct { unsigned action; const char *title; } choices[] = {
         {VOC_CREATURE, "Creature"}, {VOC_QUANTITY, "Noncreature"},
         {VOC_ABILITY, "Add ability"}, {VOC_COUNTER, "Add counter"},
@@ -189,7 +182,7 @@ static void matrix_option(const keyboard_t *input, const vocabulary_t *entry)
         }
     }
     matrix_click("Cancel");
-    matrix_click("Back");
+    matrix_click("Show results");
     matrix_heading(input);
     ++play_matrix.reviews;
 }
@@ -332,9 +325,8 @@ static void matrix_apply_catalog(void)
 static void matrix_marker_editor(const char *name, const char *value)
 {
     assert(label_on(play_screen, name) && label_on(play_screen, value));
-    assert_footer_button("Cancel");
-    assert_footer_button("Save");
-    assert(!button("Back") && !button("Edit number") && !button("Remove ability"));
+    assert_editor_actions(false, !strcmp(value, "0"));
+    assert(!button("Edit number") && !button("Remove ability"));
     assert(!button("+") && !button("-") && !button("Add one") && !button("Remove one"));
     assert(!label_on(play_screen, "Printed ability"));
 }
@@ -360,7 +352,7 @@ static void matrix_marker_limits(void)
         matrix_pick_catalog_entry("Flying");
         assert(label_on(play_screen, "Counter limit reached"));
         assert(tracker.active.used == 1 && tracker.active.markers[0].amount == UINT16_MAX);
-        matrix_click("Back");
+        matrix_click("Close");
         matrix_click("Cancel");
         matrix_click("Flying ×65535");
         tap(240, 290);
@@ -394,7 +386,7 @@ static void matrix_marker_limits(void)
         matrix_hit(section_edit(ABILITIES));
         matrix_pick_catalog_entry("Shield");
         assert(label_on(play_screen, "Marker limit reached"));
-        matrix_click("Back");
+        matrix_click("Close");
         matrix_click("Cancel");
         // Reach each of the twelve rows, including those beyond the initial viewport.
         for (unsigned row = 0; row < TRACKER_MARKERS; ++row) {
@@ -404,13 +396,13 @@ static void matrix_marker_limits(void)
             lv_obj_scroll_to_view(entry, LV_ANIM_OFF);
             matrix_hit(entry);
             matrix_marker_editor(name, "1");
-            matrix_click("Cancel");
+            matrix_click("Back");
             assert(tracker.active.used == TRACKER_MARKERS && section_expanded(ABILITIES));
         }
         matrix_click("Flying");
         tap(240, 290);
-        assert(label_on(play_screen, "Save to remove") && tracker.active.used == TRACKER_MARKERS);
-        matrix_click("Save");
+        assert(label_on(play_screen, "Remove this entry?") && tracker.active.used == TRACKER_MARKERS);
+        matrix_click("Remove");
         assert(tracker.active.used == TRACKER_MARKERS - 1 && !button("Flying"));
         matrix_hit(section_edit(ABILITIES));
         matrix_pick_catalog_entry("Shield");
@@ -427,9 +419,9 @@ static void matrix_marker_limits(void)
             matrix_marker_editor("Flying", "2");
             tap(240, 290);
             tap(240, 290);
-            assert(label_on(play_screen, "0") && label_on(play_screen, "Save to remove"));
+            assert(label_on(play_screen, "0") && label_on(play_screen, "Remove this entry?"));
             assert(tracker.active.used == 2);
-            matrix_click(save ? "Save" : "Cancel");
+            matrix_click(save ? "Remove" : "Cancel");
         }
         assert(!tracker.active.used && !button("Flying ×2"));
     }
@@ -463,16 +455,17 @@ static void matrix_play_focus(void)
                 assert((edit != NULL) == (mode == 0 || target != QUANTITY));
                 if (!edit) continue;
                 matrix_hit(edit);
-                assert(button("Cancel"));
-                assert(label_on(play_screen, target == STATS ? "Base power / toughness" :
+                const char *leave = target == STATS ? "Back" : "Cancel";
+                assert(button(leave));
+                assert(label_on(play_screen, target == STATS ? "Base stats" :
                                 target == QUANTITY ? "Choose name" : "Add ability"));
-                matrix_click("Cancel");
+                matrix_click(leave);
                 assert(section_expanded(target) && !memcmp(&previous, &tracker.active, sizeof(previous)));
                 ++editors;
             }
         }
     }
-    printf("Play focus matrix: %u directed section changes, %u editor/cancel paths in three modes\n",
+    printf("Play focus matrix: %u directed section changes, %u editor return paths in three modes\n",
            transitions, editors);
     tracker_ui_reset();
 }
@@ -497,14 +490,15 @@ static void matrix_number_boundaries(void)
             if (values[i] == 0 || values[i] == UINT16_MAX) {
                 tap(240, values[i] == 0 ? 290 : 140);
                 assert(label_on(play_screen, value));
-                assert(label_on(play_screen, values[i] == 0 ? "Save to remove" : "Limit reached"));
+                assert(label_on(play_screen, values[i] == 0 ? "Remove this entry?" : "Limit reached"));
             }
             tap(240, values[i] == UINT16_MAX || values[i] == 1 ? 290 : 140);
             assert(tracker.active.markers[0].amount == values[i] && tracker.active.markers[1].amount == values[i]);
-            matrix_click(save ? "Save" : "Cancel");
+            assert_editor_actions(true, values[i] == 1);
+            matrix_click(save ? (values[i] == 1 ? "Remove" : "Save") : "Cancel");
             assert(section_expanded(ABILITIES));
         }
-        // Saving zero removes only the selected numbered instance.
+        // Remove affects only the selected numbered instance.
         if (values[i] == 1) {
             assert(tracker.active.used == 1 && tracker.active.markers[0].amount == 1 && button(title));
         } else {
@@ -513,6 +507,13 @@ static void matrix_number_boundaries(void)
             assert(tracker.active.markers[1].amount == updated);
             snprintf(title, sizeof(title), "Vanishing %u", updated);
             assert(button(title));
+        }
+        if (values[i] == 0) {
+            // The unchanged zero on the other copy must still be removable.
+            matrix_click("Vanishing 0");
+            assert_editor_actions(false, true);
+            matrix_click("Remove");
+            assert(tracker.active.used == 1 && tracker.active.markers[0].amount == 1);
         }
     }
     tracker_ui_reset();
@@ -524,7 +525,7 @@ static void matrix_number_touch_gaps(void)
         matrix_hit(section_edit(ABILITIES));
         matrix_pick_catalog_entry("Absorb");
         tap(240, 290);
-        assert(label_on(play_screen, "1") && !label_on(play_screen, "Save to remove"));
+        assert(label_on(play_screen, "1") && !button("Remove"));
         finger = (lv_point_t){240, 140};
         touching = true;
         lv_indev_read(touch);
@@ -579,7 +580,8 @@ static void matrix_number_touch_gaps(void)
     step(750);
     assert(button("Flying") && !button("Cancel"));
     finger_up();
-    assert(button("Cancel") && button("Save") && label_on(play_screen, "1"));
+    assert(label_on(play_screen, "1"));
+    assert_editor_actions(false, false);
     finger_down(240, 140);
     step(1200);
     finger_up();
@@ -593,11 +595,51 @@ static void matrix_number_touch_gaps(void)
     tracker_ui_reset();
 }
 
+static void matrix_marker_rebase(void)
+{
+    tracker_ui_reset();
+    assert(tracker_add_marker(&tracker.active, "Shield", MARK_COUNTER));
+    focus(ABILITIES);
+    matrix_click("Shield");
+    assert_editor_actions(false, false);
+
+    // A credit moves both the displayed amount and the comparison baseline.
+    assert(tracker_add_marker(&tracker.active, "Shield", MARK_COUNTER));
+    tracker_ui_balance_changed();
+    assert(label_on(play_screen, "2"));
+    assert_editor_actions(false, false);
+    tap(240, 290);
+    tap(240, 290);
+    assert_editor_actions(true, true);
+    assert(tracker_add_marker(&tracker.active, "Shield", MARK_COUNTER));
+    tracker_ui_balance_changed();
+    assert(label_on(play_screen, "1"));
+    assert_editor_actions(true, false);
+    tap(240, 140);
+    tap(240, 140);
+    assert(label_on(play_screen, "3"));
+    assert_editor_actions(false, false);
+    matrix_click("Back");
+    assert(button("Shield ×3"));
+    tracker_ui_reset();
+}
+
 static void test_play_matrix(void)
 {
+    // Simulate storage becoming unavailable during an open edit.
+    press_edit(STATS);
+    tap(240, 140);
+    device_transfers()->uncertain = true;
+    matrix_click("Save");
+    assert(label_on(play_screen, "Storage uncertain. Restart to check."));
+    assert_footer_button("Close");
+    matrix_click("Close");
+    device_transfers()->uncertain = false;
+    assert(!tracker.active.base_power && !tracker.active.base_toughness);
     matrix_play_focus();
     matrix_marker_limits();
     matrix_number_boundaries();
+    matrix_marker_rebase();
     matrix_number_touch_gaps();
     matrix_apply_catalog();
     lv_obj_t *catalog = mtg_screen_create();

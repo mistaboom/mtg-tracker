@@ -6,7 +6,7 @@ static void power_menu(void)
     lv_obj_scroll_to_view(button("Update"), LV_ANIM_OFF);
     step(100);
     press("Power");
-    assert_footer_edges(button("Back"), button("Save"));
+    assert_settings_actions(false);
 }
 
 static void power_choice(const char *name)
@@ -62,7 +62,9 @@ static void tap_rating(const char *text)
     lv_obj_t *b = button(text);
     assert(b);
     lv_point_t point = center(b);
-    point.x = lv_obj_get_x(b) + 13;
+    lv_area_t bounds;
+    lv_obj_get_coords(b, &bounds);
+    point.x = bounds.x1 + 13;
     assert(lv_indev_search_obj(settings_screen, &point) == b);
     tap(point.x, point.y);
 }
@@ -76,8 +78,8 @@ static void power_row(const char *text, unsigned slot, bool selected, mtg_theme_
     check_rating(b, ratings[slot], theme, selected);
     assert(lv_obj_get_style_text_font(label_on(b, text), 0) == mtg_font_face(mtg_font_current(), 24));
     if (slot == 1) assert(label_on(b, "Tap to roll dice only."));
-    assert(lv_obj_get_y(b) == MTG_PAGE_TITLE_BOTTOM + (int)slot * (MTG_MIN_TOUCH + MTG_SPACE_XS));
-    assert(lv_obj_get_height(b) == MTG_MIN_TOUCH);
+    assert(lv_obj_get_y(b) == (int)slot * MTG_ROW_STEP);
+    assert(lv_obj_get_height(b) == MTG_ACTION_HEIGHT);
     mtg_palette_t p = mtg_palette_for(theme);
     assert(lv_color_eq(lv_obj_get_style_bg_color(b, 0), selected ? p.accent : p.surface));
     if (selected) assert(lv_color_eq(lv_obj_get_style_text_color(label_on(b, text), 0), p.on_accent));
@@ -120,7 +122,7 @@ static void power_ratings(void)
         press("Screen timeout  2 min");
         press("Screen timeout  5 min");
         power_row("Screen timeout  10 min", 4, true, MTG_THEME_BLACKOUT_LOTUS);
-        press("Back");
+        press("Cancel");
         assert(test_settings_commits == writes && test_panel_brightness == 100);
     }
     power_menu();
@@ -128,7 +130,7 @@ static void power_ratings(void)
     // A zero rating must leave the same centered layout and an empty gutter.
     for (int selected = 0; selected <= 1; ++selected) {
         lv_obj_t *zero = mtg_rated_value_row(settings_screen, "Motion dice", "Tap to roll dice only.",
-            MTG_SPACE_LG, MTG_PAGE_TITLE_BOTTOM, MTG_SCREEN_SIZE - 2 * MTG_SPACE_LG, MTG_MIN_TOUCH, selected, 0);
+            MTG_PAGE_INSET, MTG_PAGE_TITLE_BOTTOM, MTG_COUNT_WIDTH, MTG_ACTION_HEIGHT, selected, 0);
         check_rating(zero, 0, MTG_THEME_DEFAULT, selected);
         lv_obj_delete(zero);
     }
@@ -165,7 +167,7 @@ static void power_theme_history(void)
     press("Blackout Lotus  Off");
     manual_copy("Off restores Grixis");
     press("Blackout Lotus  On");
-    press("Back");
+    press("Cancel");
     assert(test_settings_commits == writes && mtg_theme_current() == MTG_THEME_BLACKOUT_LOTUS);
     power_menu();
     press("Blackout Lotus  On");
@@ -212,6 +214,67 @@ static void power_theme_history(void)
     reboot();
 }
 
+static void power_brightness_history(void)
+{
+    press_side(1150);
+    press("Brightness");
+    settings_matrix_slider(65);
+    press("Save");
+    power_menu();
+    manual_copy("Using 65%");
+    const char *steps[] = {"Eco brightness  Off", "Eco brightness  10%", "Eco brightness  20%"};
+    for (unsigned i = 0; i < 3; ++i) {
+        press(steps[i]);
+        manual_copy("Off restores 65%");
+        press("Save");
+        assert(device_settings_get().brightness == 10 * (i + 1));
+        power_menu();
+    }
+    reboot();
+    press_side(1150);
+    power_menu();
+    manual_copy("Off restores 65%");
+    manual_frame("power-eco-restore.ppm");
+    press("Eco brightness  30%");
+    manual_copy("Using 65%");
+    assert(test_panel_brightness == 65);
+    press("Cancel");
+    assert(test_panel_brightness == 30);
+    power_menu();
+    press("Eco brightness  30%");
+    press("Save");
+    reboot();
+    assert(device_settings_get().brightness == 65 && test_panel_brightness == 65);
+    press_side(1150);
+    power_menu();
+    manual_copy("Using 65%");
+    manual_frame("power-eco-restored.ppm");
+
+    // The first level above the ceiling replaces 65. Saving the ceiling
+    // itself and previewing a brighter level must both leave 31 intact.
+    reboot();
+    press_side(1150);
+    press("Brightness");
+    settings_matrix_slider(31);
+    press("Save");
+    press("Brightness");
+    settings_matrix_slider(30);
+    press("Save");
+    press("Brightness");
+    settings_matrix_slider(84);
+    press("Cancel");
+    reboot();
+    press_side(1150);
+    power_menu();
+    manual_copy("Off restores 31%");
+    press("Eco brightness  30%");
+    assert(test_panel_brightness == 31);
+    press("Save");
+    assert(device_settings_get().brightness == 31);
+    test_settings_backend_reset();
+    reboot();
+}
+
 static void power_shortcuts(void)
 {
     press_side(1150);
@@ -252,7 +315,7 @@ static void power_shortcuts(void)
     assert(mtg_theme_current() == MTG_THEME_DEFAULT && test_settings_commits == writes);
     manual_frame("power-black.ppm");
     press("Screen timeout  10 min");
-    press("Back");
+    press("Cancel");
     assert(test_panel_brightness == 17 && test_settings_commits == writes);
     assert(device_settings_save_brightness(71) && device_settings_save_theme(theme_named("Izzet")));
     step(120);
@@ -379,9 +442,25 @@ static void power_remote(tracker_group_t *g)
     press_side(1150);
     power_menu();
     manual_frame("power-editor.ppm");
+    press("Screen timeout  None");
+    assert_settings_actions(true);
+    assert(group_save(g, PREF_TIMEOUT, 2));
+    step(800);
+    assert_settings_actions(false);
+    press("Save");
+    assert_settings_actions(false);
+    assert(group_save(g, PREF_TIMEOUT, 0));
+    step(800);
+    assert_settings_actions(true);
+    assert(button("Screen timeout  2 min"));
+    receive_while_held(g, PREF_TIMEOUT, 2, "Cancel");
+    assert(button("Done") && device_settings_get().timeout_minutes == 2);
+    assert(group_save(g, PREF_TIMEOUT, 0));
+    step(800);
+    power_menu();
+    press("Screen timeout  None");
     press("Eco brightness  Off");
     press("Blackout Lotus  Off");
-    press("Screen timeout  None");
     assert(group_save(g, PREF_BRIGHTNESS, 63) && group_save(g, PREF_THEME, theme_named("Izzet")));
     // The user presses On to select Off. A peer commits Off while the
     // finger is down. Releasing must not invert the unseen new value.
@@ -398,7 +477,7 @@ static void power_remote(tracker_group_t *g)
     manual_copy("Off restores 63%");
     manual_copy("Off restores Izzet");
     manual_frame("power-incoming.ppm");
-    press("Back");
+    press("Cancel");
     assert(test_panel_brightness == 63 && mtg_theme_current() == theme_named("Izzet"));
     assert(group_revision(device_group(), PREF_BRIGHTNESS)->writer == g->device);
     assert(!device_settings_get().timeout_minutes);
@@ -523,7 +602,7 @@ static void power_delivery(tracker_group_t *g)
     assert(button("Motion dice  Off") && device_settings_get().motion);
     manual_copy("Tap for shutdown options");
     assert(!visible_copy(settings_screen, "confirmed saving"));
-    power_choice("Back");
+    power_choice("Cancel");
     power_menu();
     power_row("Wireless radio  On", 0, false, MTG_THEME_DEFAULT);
     manual_frame("power-pending.ppm");
@@ -631,6 +710,7 @@ static void test_power_matrix(void)
 {
     power_ratings();
     power_theme_history();
+    power_brightness_history();
     power_shortcuts();
     power_enable();
     ui_peer_t other = {0};

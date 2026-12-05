@@ -51,6 +51,7 @@ const preference_t *pref_at(unsigned slot);
 const preference_t *pref_find(uint16_t id);
 
 // Shortcut steps are draft values. Only saving the underlying preference edits it.
+uint8_t pref_restore_brightness(uint8_t saved);
 uint8_t pref_next_brightness(uint8_t current, uint8_t restore);
 uint8_t pref_next_theme(uint8_t current, uint8_t restore);
 uint8_t pref_next_timeout(uint8_t current);

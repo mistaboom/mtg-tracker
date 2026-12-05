@@ -176,7 +176,9 @@ static void remember(group_saved_t *s, uint8_t previous_theme)
 {
     uint8_t level = s->prefs[slot(PREF_BRIGHTNESS)].value;
     uint8_t theme = s->prefs[slot(PREF_THEME)].value;
-    if (level > DEVICE_ECO_MAX) s->restore_brightness = level;
+    // Only an above-Eco commit replaces the restore level. If the Eco
+    // ceiling changes, an obsolete hint must not invalidate the whole record.
+    s->restore_brightness = pref_restore_brightness(level > DEVICE_ECO_MAX ? level : s->restore_brightness);
     const uint8_t choices[] = {previous_theme, s->prior_themes[0], s->prior_themes[1]};
     s->prior_themes[0] = s->prior_themes[1] = MTG_THEME_INVALID;
     unsigned count = 0;
@@ -390,8 +392,7 @@ bool group_init(tracker_group_t *g, uint64_t device, group_io_t io,
         uint8_t flags = blob[LEGACY_HEADER + 2];
         s.radio_local_off = flags & 1;
         s.radio_pending = flags & 2;
-        if (flags > 3 || (s.radio_pending && s.prefs[slot(PREF_RADIO)].value) ||
-            s.restore_brightness <= DEVICE_ECO_MAX || s.restore_brightness > DEVICE_BRIGHTNESS_MAX) goto invalid;
+        if (flags > 3 || (s.radio_pending && s.prefs[slot(PREF_RADIO)].value)) goto invalid;
     }
     const group_pref_t *radio = &s.prefs[slot(PREF_RADIO)];
     if ((s.delivery.origin && radio->writer != device) ||

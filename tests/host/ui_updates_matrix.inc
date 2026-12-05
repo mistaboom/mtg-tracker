@@ -1,4 +1,20 @@
 // Use the same group, transaction wire and real LVGL touch paths as Transfers.
+static void check_restart_prompt(void)
+{
+    lv_obj_t *now = offer_button("Restart now"), *later = offer_button("Next power-on");
+    lv_obj_t *warning = label_on(lv_layer_top(),
+        "Restarting may clear\nyour unsaved game.\nTo keep playing, choose\nNext power-on.");
+    lv_obj_t *version = label_on(lv_layer_top(), "Version 4294967295");
+    assert_current_family(label_on(lv_layer_top(), "Firmware ready"));
+    assert_current_family(version);
+    assert_current_family(warning);
+    assert_current_family(label_on(now, "Restart now"));
+    assert_current_family(label_on(later, "Next power-on"));
+    assert(lv_obj_get_y(version) + lv_obj_get_height(version) < lv_obj_get_y(warning));
+    assert(lv_obj_get_y(warning) + lv_obj_get_height(warning) < lv_obj_get_y(now));
+    assert_footer_edges(now, later);
+}
+
 static void test_updates_matrix(void)
 {
     assert(update.inputs && device_group_create());
@@ -27,18 +43,18 @@ static void test_updates_matrix(void)
     step(120);
     finger_up();
     assert(!update.choices && device_settings_get().brightness != 71);
-    assert_label_shown(lv_layer_top(), "Firmware ready", true);
-    assert_label_shown(lv_layer_top(), "Version 4294967295", true);
-    assert(lv_obj_get_style_text_font(label_on(lv_layer_top(), "Version 4294967295"), 0) == MTG_FONT_BODY);
-    lv_obj_t *later = offer_button("Next power-on"), *now = offer_button("Restart now");
-    lv_obj_t *warning = label_on(lv_layer_top(),
-        "Restarting may clear\nyour unsaved game.\nTo keep playing, choose\nNext power-on.");
-    assert(warning && lv_obj_get_style_text_font(warning, 0) == MTG_FONT_BODY);
-    assert(lv_obj_get_y(warning) + lv_obj_get_height(warning) < lv_obj_get_y(now));
-    assert_footer_edges(later, later);
-    assert(lv_obj_get_x(now) == lv_obj_get_x(later) && lv_obj_get_width(now) == lv_obj_get_width(later));
-    assert(lv_obj_get_y(later) - lv_obj_get_y(now) - lv_obj_get_height(now) == MTG_SPACE_SM);
+    check_restart_prompt();
     screenshot_pixels("firmware-ready.ppm", framebuffer);
+
+    // Refit the warning and both actions while preserving the offer and
+    // the exact settings draft underneath. Finish in the original family.
+    uint8_t original = mtg_font_current();
+    for (unsigned i = 1; i <= MTG_FONT_COUNT; ++i) {
+        assert(device_settings_save_font((original + i) % MTG_FONT_COUNT));
+        step(150);
+        check_restart_prompt();
+        assert(!update.choices);
+    }
 
     // A new transfer cancels a held restart. On dismissal the unanswered
     // firmware question returns, leaving the exact brightness draft intact.
@@ -50,13 +66,21 @@ static void test_updates_matrix(void)
     assert(update.busy && !update.choices && !update_ui_active());
     assert_offer("From 000000123456", "Shield ×2");
     tap_offer("Dismiss");
-    step(100);
-    assert(update_ui_active() && !update.busy);
+    // Dismiss and Restart now share a slot. A double tap must not restart.
+    tap(restart.x, restart.y);
+    assert(update_ui_active() && !update.busy && !update.choices);
     update.fail = true;
     tap_offer("Next power-on");
     assert_label_shown(lv_layer_top(), "Could not save. Try again.", true);
     update.fail = false;
+    step(400);
     tap_offer("Next power-on");
+    // Once the dialog closes, the same position belongs to the untouched
+    // brightness draft. Neither a second nor a third tap may commit it.
+    assert(!update_ui_active() && button("Save"));
+    tap(save.x, save.y);
+    tap(save.x, save.y);
+    assert(button("Cancel") && device_settings_get().brightness != 71);
     advance_transfers(3000);
     assert(!update_ui_active() && update.choices == 1 && !update.restart);
     assert(!memcmp(draft, framebuffer, sizeof(draft)));

@@ -528,7 +528,7 @@ static lv_obj_t *section_edit(unsigned index)
     return find_button(panel(index), LV_SYMBOL_EDIT);
 }
 
-// Check the visible edges, including the outer corners of asymmetric overlays.
+// Menus, editors and overlays all share the same footer geometry.
 static void assert_footer_edges(lv_obj_t *left, lv_obj_t *right)
 {
     assert(left && right);
@@ -536,9 +536,15 @@ static void assert_footer_edges(lv_obj_t *left, lv_obj_t *right)
     lv_area_t a, b;
     lv_obj_get_coords(left, &a);
     lv_obj_get_coords(right, &b);
-    assert(a.x1 == 40 && b.x2 == MTG_SCREEN_SIZE - 1 - 40);
-    assert(a.y2 == MTG_SCREEN_SIZE - 1 - 24 && a.y2 == b.y2 && a.y1 == b.y1);
-    if (left != right) assert(b.x1 - a.x2 - 1 == 16);
+    assert(a.x1 == MTG_PAGE_INSET && b.x2 == MTG_SCREEN_SIZE - 1 - MTG_PAGE_INSET);
+    assert(a.y2 == MTG_SCREEN_SIZE - 1 - MTG_FOOTER_INSET && a.y2 == b.y2 && a.y1 == b.y1);
+    assert(lv_area_get_height(&a) == MTG_ACTION_HEIGHT);
+    assert(lv_obj_get_style_radius(left, 0) == MTG_ACTION_RADIUS);
+    assert(lv_obj_get_style_radius(right, 0) == MTG_ACTION_RADIUS);
+    if (left != right) {
+        assert(b.x1 - a.x2 - 1 == MTG_ACTION_GAP);
+        assert(lv_area_get_width(&a) == lv_area_get_width(&b));
+    }
     assert_inside_display(left);
     assert_inside_display(right);
 }
@@ -550,24 +556,21 @@ static void assert_footer_button(const char *text)
     lv_obj_update_layout(lv_screen_active());
     lv_area_t bounds;
     lv_obj_get_coords(action, &bounds);
-    assert(lv_area_get_height(&bounds) == 56);
-    assert(lv_obj_get_style_radius(action, 0) == MTG_BUTTON_RADIUS);
-    assert(lv_obj_get_style_text_font(label_on(action, text), 0) == mtg_font_face(mtg_font_current(), 24));
+    assert(lv_obj_get_style_text_font(label_on(action, text), 0) == mtg_font_face(mtg_font_current(), MTG_ACTION_TEXT));
     if (lv_area_get_width(&bounds) == MTG_COUNT_WIDTH) {
         assert_footer_edges(action, action);
     } else {
-        assert(lv_area_get_width(&bounds) == 192);
         lv_obj_t *parent = lv_obj_get_parent(action), *other = NULL;
         for (unsigned i = 0; i < lv_obj_get_child_count(parent); ++i) {
             lv_obj_t *child = lv_obj_get_child(parent, i);
             if (child != action && lv_obj_check_type(child, &lv_button_class) &&
                 lv_obj_get_y(child) == lv_obj_get_y(action)) other = child;
         }
-        assert(other && lv_obj_get_width(other) == 192);
-        if (bounds.x1 == MTG_SPACE_LG) assert_footer_edges(action, other);
+        assert(other);
+        if (bounds.x1 == MTG_PAGE_INSET) assert_footer_edges(action, other);
         else assert_footer_edges(other, action);
     }
-    if (!strcmp(text, "Back") || !strcmp(text, "Done")) {
+    if (!strcmp(text, "Back") || !strcmp(text, "Cancel") || !strcmp(text, "Close") || !strcmp(text, "Done")) {
         mtg_palette_t palette = mtg_palette();
         assert(lv_color_eq(lv_obj_get_style_bg_color(action, 0), palette.surface));
         assert(lv_color_eq(lv_obj_get_style_text_color(label_on(action, text), 0), palette.text));
@@ -956,7 +959,7 @@ static void test_section_edit_controls(void)
     assert_label_shown(panel(QUANTITY), "×1", true);
     press("Flying");
     tap(240, 300);
-    press("Save");
+    press("Remove");
     assert(!tracker.active.used);
     assert_section_contents();
     assert_label_shown(panel(ABILITIES), "Flying", false);
@@ -1005,13 +1008,24 @@ static void test_full_ability_summary(void)
     select_suggestion("Absorb");
     press("Add");
     assert(label_on(play_screen, "Marker limit reached") && tracker.active.used == TRACKER_MARKERS);
-    assert_footer_button("Back");
+    assert_footer_button("Close");
     screenshot("search-error.ppm");
-    press("Back");
+    press("Close");
     press("Cancel");
     focus(STATS);
     assert_label_shown(panel(ABILITIES), expected, true);
     reset_tracker();
+}
+
+static void assert_editor_actions(bool changed, bool remove)
+{
+    const char *leave = changed ? "Cancel" : "Back";
+    const char *action = remove ? "Remove" : "Save";
+    assert_footer_button(leave);
+    assert_footer_button(action);
+    assert(!button(changed ? "Back" : "Cancel") && !button(remove ? "Save" : "Remove"));
+    assert(center(button(leave)).x < center(button(action)).x);
+    assert(lv_obj_has_state(button(action), LV_STATE_DISABLED) == (!changed && !remove));
 }
 
 static void test_base_stats_editor(void)
@@ -1021,21 +1035,28 @@ static void test_base_stats_editor(void)
     // must use the new footer's position as soon as the pencil opens it.
     lv_point_t pencil = center(section_edit(STATS));
     traced_tap(pencil, 0, 0, 0);
-    assert(button("Cancel"));
-    int footer_midpoint = mtg_footer_y(MTG_SCREEN_SIZE, MTG_MIN_TOUCH) + MTG_MIN_TOUCH / 2;
+    assert(button("Back"));
+    int footer_midpoint = mtg_action_y(play_screen, 0) + MTG_ACTION_HEIGHT / 2;
     traced_tap((lv_point_t){MTG_SCREEN_SIZE / 4, footer_midpoint}, 0, 0, 0);
-    assert(!button("Cancel"));
+    assert(!button("Back"));
     press_edit(STATS);
-    assert(label_on(play_screen, "Base power / toughness") && label_on(play_screen, "0/0"));
-    assert(lv_color_eq(lv_obj_get_style_text_color(label_on(play_screen, "Base power / toughness"), 0), mtg_palette().title));
+    lv_obj_t *heading = label_on(play_screen, "Base stats");
+    assert(heading && label_on(play_screen, "0/0"));
+    assert(lv_color_eq(lv_obj_get_style_text_color(heading, 0), mtg_palette().title));
+    assert(lv_obj_get_style_text_font(heading, 0) == mtg_font_face(mtg_font_current(), MTG_TEXT_TITLE));
     assert(lv_color_eq(lv_obj_get_style_text_color(label_on(play_screen, "0/0"), 0), mtg_palette().accent));
-    assert_footer_button("Cancel");
-    assert_footer_button("Save");
-    assert(center(button("Cancel")).x < center(button("Save")).x);
+    assert_editor_actions(false, false);
+    lv_obj_t *leave = button("Back"), *confirm = button("Save");
+    lv_point_t disabled = center(confirm);
+    tap(disabled.x, disabled.y);
+    assert_editor_actions(false, false);
     tap(140, 140);
     assert(label_on(play_screen, "1/1"));
+    assert_editor_actions(true, false);
+    assert(button("Cancel") == leave && button("Save") == confirm);
     tap(340, 300);
     assert(label_on(play_screen, "0/0"));
+    assert_editor_actions(false, false);
     swipe(140, 300, 140, 140);
     swipe(340, 140, 340, 300);
     assert(label_on(play_screen, "1/-1"));
@@ -1061,7 +1082,7 @@ static void test_base_stats_editor(void)
     lv_point_t cancel = center(button("Cancel"));
     lv_point_t save = center(button("Save"));
     swipe(cancel.x, cancel.y, save.x, save.y);
-    assert(label_on(play_screen, "Base power / toughness") && label_on(play_screen, "1/19"));
+    assert(label_on(play_screen, "Base stats") && label_on(play_screen, "1/19"));
     press_side(1150);
     press("Done");
     assert(label_on(play_screen, "1/19"));
@@ -1122,7 +1143,7 @@ static void test_base_stats_editor(void)
     swipe(340, 140, 340, 300);
     press_side(180);
     press("Cancel");
-    assert(label_on(play_screen, "Base power / toughness") && label_on(play_screen, "1/0"));
+    assert(label_on(play_screen, "Base stats") && label_on(play_screen, "1/0"));
     press("Save");
     assert_stats(3, 2);
     tap_panel(STATS, 40, 72);
@@ -1181,18 +1202,17 @@ static void test_numbered_abilities(void)
     assert_label_shown(panel(ABILITIES), "Absorb 2, Absorb 1", true);
     focus(ABILITIES);
     press("Absorb 1");
-    assert_footer_button("Cancel");
-    assert_footer_button("Save");
+    assert_editor_actions(false, false);
     assert(!button("Edit number") && !button("Remove ability"));
     screenshot("numbered-ability-menu.ppm");
     tap(240, 300);
-    assert(label_on(play_screen, "Save to remove"));
+    assert_editor_actions(true, true);
     press("Cancel");
     assert(button("Absorb 1") && tracker.active.used == 2);
     press("Absorb 1");
     tap(240, 300);
     assert(label_on(play_screen, "0"));
-    press("Save");
+    press("Remove");
     assert(!button("Absorb 0") && !button("Absorb 1"));
     assert(button("Absorb 2") && tracker.active.used == 1);
 
@@ -1362,8 +1382,7 @@ static void assert_filtered_counters(void)
         assert(index >= 0 && tracker.active.markers[index].amount == 1);
         assert_label_shown(panel(ABILITIES), name, true);
         press(name);
-        assert_footer_button("Cancel");
-        assert_footer_button("Save");
+        assert_editor_actions(false, false);
         assert(!button("Add one") && !button("Remove one") && !button("Remove ability"));
         if (!strcmp(name, "Shield")) {
             screenshot("shield-editor.ppm");
@@ -1379,9 +1398,9 @@ static void assert_filtered_counters(void)
             press(name);
         }
         tap(240, 300);
-        assert(label_on(play_screen, "0") && label_on(play_screen, "Save to remove"));
+        assert(label_on(play_screen, "0") && label_on(play_screen, "Remove this entry?"));
         if (!strcmp(name, "Shield")) screenshot("shield-zero.ppm");
-        press("Save");
+        press("Remove");
         assert(!button(name));
         assert(tracker_find_marker(&tracker.active, name, MARK_COUNTER) < 0);
     }
@@ -1471,8 +1490,7 @@ static void test_paper_and_creature(void)
     select_suggestion("Deathtouch");
     assert(section_expanded(ABILITIES) && tracker.active.markers[counter].amount == 2);
     press("Deathtouch ×2");
-    assert_footer_button("Cancel");
-    assert_footer_button("Save");
+    assert_editor_actions(false, false);
     screenshot("counter-menu.ppm");
     tap(240, 140);
     press("Save");
@@ -1496,7 +1514,7 @@ static void test_paper_and_creature(void)
     focus(ABILITIES);
     press("Deathtouch");
     tap(240, 300);
-    press("Save");
+    press("Remove");
     assert(tracker_find_marker(&tracker.active, "Deathtouch", MARK_COUNTER) < 0);
     assert(tracker_find_marker(&tracker.active, "Deathtouch", MARK_ABILITY) < 0);
     assert(tracker_find_marker(&tracker.active, "Flying", MARK_COUNTER) >= 0);
@@ -3000,7 +3018,8 @@ static void test_catalog_name_and_wide_values(void)
     swipe(140, 140, 140, 300);
     swipe(340, 300, 340, 140);
     assert(label_on(play_screen, "-2147483648/2147483647"));
-    press("Save");
+    assert_editor_actions(false, false);
+    press("Back");
     drag_panel(STATS, 25, 40, 75, 700);
     drag_panel(STATS, 75, 70, 35, 700);
     assert_stats((int64_t)INT32_MIN - 10, (int64_t)INT32_MAX + 10);
@@ -3090,10 +3109,10 @@ static void test_keyboard_layout(void)
     assert(!button("Q") && !button("E") && !button("Custom"));
     assert(lv_obj_get_width(button("Erase")) == MTG_COUNT_WIDTH);
     keyboard_show_error("Unable to open number picker");
-    assert_footer_button("Back");
-    assert(lv_obj_get_width(button("Back")) == MTG_COUNT_WIDTH);
-    press("Back");
-    assert(button("Erase") && !button("Back"));
+    assert_footer_button("Close");
+    assert(lv_obj_get_width(button("Close")) == MTG_COUNT_WIDTH);
+    press("Close");
+    assert(button("Erase") && !button("Close"));
     assert(lv_obj_has_state(button("Erase"), LV_STATE_DISABLED));
     press("More");
     assert_footer_button("First page");
@@ -3123,8 +3142,8 @@ static void test_keyboard_layout(void)
     assert(button("Undo") && button("Merfolk") && !fixture_result);
     lv_area_t result;
     lv_obj_get_coords(button("Merfolk"), &result);
-    assert(result.x1 == MTG_SPACE_LG && result.y1 == MTG_PAGE_TITLE_BOTTOM + MTG_SPACE_SM);
-    assert(lv_area_get_width(&result) == MTG_COUNT_WIDTH && lv_area_get_height(&result) == MTG_MIN_TOUCH);
+    assert(result.x1 == MTG_PAGE_INSET && result.y1 == MTG_LIST_TOP);
+    assert(lv_area_get_width(&result) == MTG_COUNT_WIDTH && lv_area_get_height(&result) == MTG_ACTION_HEIGHT);
     press("Undo");
     assert(button("N") && button("R") && label_on(test, "Me"));
     press("Merfolk");
@@ -3157,13 +3176,15 @@ static void assert_keyboard_grid(lv_obj_t *parent, bool keypad)
         if (!lv_obj_check_type(key, &lv_button_class)) continue;
         lv_area_t area;
         lv_obj_get_coords(key, &area);
-        if (parent == lv_screen_active() && (area.y1 < MTG_KEY_TOP || area.y1 >= lv_obj_get_y(button("Cancel"))))
+        if (parent == lv_screen_active() && (area.y1 < MTG_KEY_TOP || area.y1 >= mtg_action_y(parent, 0)))
             continue;
         lv_obj_t *label = lv_obj_get_child(key, 0);
         const char *text = lv_label_get_text(label);
         assert_key_text_fits(key, text);
-        assert(lv_color_eq(lv_obj_get_style_bg_color(key, 0), palette.surface));
-        assert(lv_color_eq(lv_obj_get_style_text_color(label, 0), palette.text));
+        bool disabled = lv_obj_has_state(key, LV_STATE_DISABLED);
+        assert(lv_obj_get_style_radius(key, 0) == MTG_KEY_RADIUS);
+        assert(lv_color_eq(lv_obj_get_style_bg_color(key, 0), disabled ? palette.background : palette.surface));
+        assert(lv_color_eq(lv_obj_get_style_text_color(label, 0), disabled ? palette.muted : palette.text));
         const lv_font_t *font = lv_obj_get_style_text_font(label, 0);
         if (strlen(text) == 1) {
             if (!face) face = font;
@@ -3184,7 +3205,7 @@ static void assert_keyboard_grid(lv_obj_t *parent, bool keypad)
         started = true;
     }
     assert(started && previous.x2 == MTG_SCREEN_SIZE - MTG_KEY_MARGIN - 1);
-    assert(previous.y2 + 1 + MTG_SPACE_SM == lv_obj_get_y(button("Cancel")));
+    assert(previous.y2 + 1 + MTG_KEY_FOOTER_GAP == mtg_action_y(lv_screen_active(), 0));
 }
 
 static void assert_letter_grid(bool three_rows)
@@ -3204,18 +3225,25 @@ static void assert_letter_grid(bool three_rows)
         bottom = LV_MAX(bottom, area.y2);
     }
     assert(shortest != INT_MAX && tallest - shortest <= 1);
-    if (three_rows) assert(shortest == 64 && tallest == 64 && bottom == 383);
+    if (three_rows) {
+        int end = mtg_action_y(play_screen, 0) - MTG_KEY_FOOTER_GAP;
+        assert(shortest == (end - MTG_KEY_TOP - 2 * MTG_KEY_GAP) / 3 && bottom == end - 1);
+    }
 }
 
 static void assert_keyboard_footer(void)
 {
     lv_refr_now(display);
-    // Measure the first rendered title pixel, including the heading font's
-    // internal top bearing. The object rectangle alone misses that spacing.
+    // Verify the heading sits in the standard title band, clear of the results.
+    lv_obj_t *title = label_on(play_screen, picker_heading());
+    lv_area_t bounds;
+    lv_obj_get_coords(title, &bounds);
+    assert(abs(bounds.y1 + bounds.y2 + 1 - (2 * MTG_TITLE_TOP + MTG_TITLE_HEIGHT)) <= 1);
+    assert(bounds.y2 < MTG_KEY_CONTENT_TOP);
     unsigned pixel = 0;
-    while (pixel < MTG_SCREEN_SIZE * MTG_MIN_TOUCH && framebuffer[pixel] == framebuffer[0]) ++pixel;
+    while (pixel < MTG_SCREEN_SIZE * MTG_PAGE_TITLE_BOTTOM && framebuffer[pixel] == framebuffer[0]) ++pixel;
     int top = (int)(pixel / MTG_SCREEN_SIZE);
-    assert(top < MTG_MIN_TOUCH);
+    assert(top >= MTG_TITLE_TOP && top < MTG_PAGE_TITLE_BOTTOM);
     const char *labels[] = {"Cancel", "Erase"};
     for (unsigned i = 0; i < sizeof(labels) / sizeof(*labels); ++i) {
         lv_obj_t *key = button(labels[i]);
@@ -3223,7 +3251,7 @@ static void assert_keyboard_footer(void)
         lv_area_t area;
         lv_obj_get_coords(key, &area);
         int bottom = MTG_SCREEN_SIZE - 1 - area.y2;
-        assert(abs(bottom - top) <= 5 && abs(bottom - MTG_SPACE_MD) <= 2);
+        assert(bottom == MTG_FOOTER_INSET);
         assert_inside_display(key);
     }
 }
@@ -3297,16 +3325,32 @@ static void open_theme_row(mtg_theme_id_t id)
     press(mtg_theme_name(id));
 }
 
+static void assert_settings_actions(bool dirty)
+{
+    const char *leave = dirty ? "Cancel" : "Back";
+    // A preview uses its candidate palette even while the game keeps the
+    // saved palette. Check its ink against the candidate in assert_preview.
+    assert(button(leave) && !button(dirty ? "Back" : "Cancel"));
+    assert(lv_obj_get_style_text_font(label_on(button(leave), leave), 0) ==
+           mtg_font_face(mtg_font_current(), MTG_ACTION_TEXT));
+    assert_footer_button("Save");
+    assert_footer_edges(button(leave), button("Save"));
+    assert(lv_obj_has_state(button("Save"), LV_STATE_DISABLED) == !dirty);
+}
+
 static void assert_preview(mtg_theme_id_t id)
 {
     const mtg_palette_t colors = mtg_palette_for(id);
     lv_obj_t *title = label_on(settings_screen, mtg_theme_name(id));
     assert(title && label_on(settings_screen, mtg_theme_detail(id)));
-    assert(lv_screen_active() == settings_screen && button("Save") && button("Cancel"));
+    assert(lv_screen_active() == settings_screen);
     assert(lv_color_eq(lv_obj_get_style_bg_color(settings_screen, 0), colors.background));
-    assert(lv_color_eq(lv_obj_get_style_bg_color(button("Save"), 0), colors.accent));
-    assert_footer_button("Save");
-    assert_footer_button("Cancel");
+    bool dirty = id != device_settings_get().theme_id;
+    assert(lv_color_eq(lv_obj_get_style_bg_color(button("Save"), 0), dirty ? colors.accent : colors.background));
+    assert_settings_actions(dirty);
+    const char *leave = dirty ? "Cancel" : "Back";
+    assert(lv_color_eq(lv_obj_get_style_bg_color(button(leave), 0), colors.surface));
+    assert(lv_color_eq(lv_obj_get_style_text_color(label_on(button(leave), leave), 0), colors.text));
     assert_inside_display(title);
     assert_inside_display(label_on(settings_screen, mtg_theme_detail(id)));
 }
@@ -3334,7 +3378,7 @@ static void test_theme_families(void)
         open_theme_family(family);
         if (button("Save")) {
             assert_preview(MTG_THEME_DEFAULT);
-            press("Cancel");
+            press("Back");
         }
         unsigned size = mtg_theme_family_size(family);
         assert(size && mtg_theme_family_at(family, size) == MTG_THEME_INVALID);
@@ -3365,9 +3409,10 @@ static void test_theme_families(void)
         }
         assert_preview(mtg_theme_family_at(family, 0));
         swipe(100, 130, 320, 130);
-        assert_preview(mtg_theme_family_at(family, size - 1));
-        press("Cancel");
-        assert(button(mtg_theme_name(mtg_theme_family_at(family, size - 1))));
+        mtg_theme_id_t last = mtg_theme_family_at(family, size - 1);
+        assert_preview(last);
+        press(last == MTG_THEME_DEFAULT ? "Back" : "Cancel");
+        assert(button(mtg_theme_name(last)));
         assert_footer_button("Back");
         assert(device_settings_get().theme_id == MTG_THEME_DEFAULT);
         press("Back");
@@ -3393,8 +3438,9 @@ static void test_settings(void)
     const lv_color_t old_key = lv_obj_get_style_bg_color(button("O"), 0);
     press_side(1150);
     press("Brightness");
-    assert_footer_button("Cancel");
-    assert_footer_button("Save");
+    assert_settings_actions(false);
+    press("Save");
+    assert_settings_actions(false);
     test_panel_error = ESP_FAIL;
     tap(190, 248);
     assert(label_on(settings_screen, "Could not set brightness") && label_on(settings_screen, "100%"));
@@ -3493,10 +3539,11 @@ static void test_settings(void)
     assert_preview(MTG_THEME_DEFAULT);
     unsigned untouched = test_settings_commits;
     press("Save");
-    assert(test_settings_commits == untouched && button("Theme"));
-    open_theme_family(MTG_FAMILY_MONO);
-    press("Cancel");
+    assert(test_settings_commits == untouched);
+    assert_settings_actions(false);
+    press("Back");
     open_theme_row(MTG_THEME_DEFAULT);
+    assert_settings_actions(true);
     test_settings_write_error = ESP_FAIL;
     press("Save");
     assert(label_on(settings_screen, "Could not save theme"));

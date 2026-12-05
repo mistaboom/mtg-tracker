@@ -6,7 +6,9 @@ If wireless is off, use **Open Power**, turn the radio on and **Save**, then ret
 
 A fresh visit checks both available sources once. A visit during an operation shows its status. After a failed download or an incomplete trial, read the result and tap **Check again**. If an earlier request is still finishing, wait for the button to become available. Reconnecting, restoring a covered screen and changing the shared font do not start checks.
 
-Review the source and version. **Not now** declines. Swipe right to return to Settings without accepting an offer. After **Download**, choose **Back to play** to resume play or **Back** to see progress in Settings. An unfinished transfer editor retains its draft. The tracker reports verification during final flash inspection. **Firmware ready** waits for handoffs and keeps the warning about unsaved play visible if a choice fails. After **Next power-on**, open **Update → Restart choices** to revisit the same local decision without wireless.
+Review the source and version. **Not now** declines. Swipe right to return to Settings without accepting an offer. After **Download**, choose **Back to play** to resume play or **Back** to see progress in Settings. An unfinished transfer editor retains its draft. The tracker reports verification during final flash inspection.
+
+**Firmware ready** waits for handoffs. Restarting may clear unsaved play. Choose **Restart now** on the left when you're ready, or **Next power-on** on the right to keep playing. The warning stays visible if a choice fails. To revisit a deferred restart without wireless, open **Update → Restart choices**.
 
 ## What a check does
 

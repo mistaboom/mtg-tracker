@@ -98,18 +98,6 @@ static void revisit(lv_event_t *event)
     }
 }
 
-static int footer_y(void)
-{
-    return mtg_footer_y(lv_obj_get_content_height(page.screen), MTG_MIN_TOUCH);
-}
-
-static void small(int y, mtg_text_role_t role, const char *text)
-{
-    mtg_label_box_t box = mtg_page_caption(page.screen, y, MTG_SPACE_MD, role, "");
-    box.max_px = 16;
-    mtg_label_box_set_text(&box, text);
-}
-
 static void footer(const char *left, lv_event_cb_t cancel, const char *right, lv_event_cb_t confirm)
 {
     lv_obj_t *back = mtg_footer_action(page.screen, left, right ? MTG_SLOT_LEFT : MTG_SLOT_FULL,
@@ -117,7 +105,8 @@ static void footer(const char *left, lv_event_cb_t cancel, const char *right, lv
     mtg_separate_taps(back);
     play_gesture_on_button(back, cancel, 0);
     if (!right) return;
-    lv_obj_t *action = mtg_footer_action(page.screen, right, MTG_SLOT_RIGHT, MTG_ACTION_PRIMARY, NULL, 0);
+    mtg_action_style_t style = confirm == page.play ? MTG_ACTION_PLAIN : MTG_ACTION_PRIMARY;
+    lv_obj_t *action = mtg_footer_action(page.screen, right, MTG_SLOT_RIGHT, style, NULL, 0);
     mtg_guard_until_drawn(action, &page.painted);
     mtg_separate_taps(action);
     play_gesture_on_button(action, confirm, 0);
@@ -152,7 +141,7 @@ static const char *source_text(update_result_t result)
     return "Unavailable";
 }
 
-static void source(int top, const char *label, update_result_t result, uint32_t version)
+static int source(int top, const char *label, update_result_t result, uint32_t version)
 {
     char text[48];
     if (result == SOURCE_CONFLICT && version)
@@ -160,8 +149,10 @@ static void source(int top, const char *label, update_result_t result, uint32_t 
     else if (result == SOURCE_NEWER && version)
         snprintf(text, sizeof(text), "Version %" PRIu32, version);
     else snprintf(text, sizeof(text), "%s", source_text(result));
-    small(top, MTG_SECTION_SUMMARY, label);
-    mtg_page_caption(page.screen, top + MTG_SPACE_MD, MTG_SPACE_LG, MTG_HEADING, text);
+    mtg_page_caption(page.screen, top, MTG_NOTE_HEIGHT, MTG_NOTE, label);
+    top += MTG_NOTE_HEIGHT;
+    mtg_page_caption(page.screen, top, MTG_CAPTION_HEIGHT, MTG_VALUE, text);
+    return top + MTG_CAPTION_HEIGHT + MTG_ROW_GAP;
 }
 
 static const char *result_title(const update_snapshot_t *v)
@@ -180,7 +171,6 @@ static const char *result_title(const update_snapshot_t *v)
 static void results(const update_snapshot_t *v)
 {
     char offer[48];
-    int top = MTG_PAGE_TITLE_BOTTOM + MTG_SPACE_LG;
     const char *title, *hint = "";
     if (v->state == UPDATE_CHECKING) {
         title = "Checking for updates...";
@@ -197,12 +187,12 @@ static void results(const update_snapshot_t *v)
             hint = "Images disagree. Nothing was downloaded.";
         retry();
     }
-    mtg_page_caption(page.screen, top, MTG_MIN_TOUCH, MTG_HEADING, title);
-    top += MTG_MIN_TOUCH + MTG_SPACE_XS;
-    int step = MTG_SPACE_MD + MTG_SPACE_LG + MTG_SPACE_XS;
-    source(top, "Internet", v->internet, v->internet_version);
-    source(top + step, "Nearby group", v->nearby, v->nearby_version);
-    if (!page.notice && !v->draining) small(top + 2 * step, MTG_CAPTION, hint);
+    mtg_page_caption(page.screen, MTG_STATUS_TOP, MTG_STATUS_HEIGHT, MTG_HEADING, title);
+    int top = MTG_STATUS_TOP + MTG_STATUS_HEIGHT + MTG_ROW_GAP;
+    top = source(top, "Internet", v->internet, v->internet_version);
+    top = source(top, "Nearby group", v->nearby, v->nearby_version);
+    if (!page.notice && !v->draining)
+        mtg_page_caption(page.screen, top, MTG_NOTE_HEIGHT, MTG_HINT, hint);
 }
 
 static void progress(const update_snapshot_t *v)
@@ -216,15 +206,16 @@ static void progress(const update_snapshot_t *v)
 
 static void downloading(const update_snapshot_t *v)
 {
-    int top = MTG_PAGE_TITLE_BOTTOM + MTG_SPACE_LG;
-    page.amount = mtg_page_caption(page.screen, top, MTG_MIN_TOUCH, MTG_HEADING, "");
-    top += MTG_MIN_TOUCH;
+    int top = MTG_STATUS_TOP;
+    page.amount = mtg_page_caption(page.screen, top, MTG_STATUS_HEIGHT, MTG_VALUE, "");
+    top += MTG_STATUS_HEIGHT;
     page.bar = mtg_progress_bar(page.screen, top);
     progress(v);
-    top += 2 * MTG_SPACE_SM;
-    small(top, MTG_SECTION_SUMMARY, v->source == UPDATE_INTERNET ? "From GitHub" : "From a nearby tracker");
-    top += MTG_SPACE_MD;
-    mtg_page_caption(page.screen, top, footer_y() - top - MTG_MIN_TOUCH, MTG_HEADING,
+    top += lv_obj_get_style_height(page.bar, 0) + MTG_SPACE_SM;
+    mtg_page_caption(page.screen, top, MTG_NOTE_HEIGHT, MTG_NOTE,
+                     v->source == UPDATE_INTERNET ? "From GitHub" : "From a nearby tracker");
+    top += MTG_NOTE_HEIGHT;
+    mtg_page_caption(page.screen, top, mtg_action_y(page.screen, 0) - top - MTG_CAPTION_HEIGHT, MTG_CAPTION,
                      v->verifying ? "Checking the download.\nYou can keep playing." :
                      "You can keep playing while\nthe update downloads");
     footer("Back", page.back, "Back to play", page.play);
@@ -237,7 +228,7 @@ static void draw(update_snapshot_t v)
     mtg_page_heading(page.screen, "Update");
     char text[80];
     snprintf(text, sizeof(text), "Running version %s", *v.running ? v.running : "unavailable");
-    small(MTG_PAGE_TITLE_BOTTOM + MTG_SPACE_XS, MTG_CAPTION, text);
+    mtg_page_caption(page.screen, MTG_PAGE_TITLE_BOTTOM, MTG_CAPTION_HEIGHT, MTG_HINT, text);
 
     // Local activation always outranks radio availability.
     if (v.state == UPDATE_DEFERRED) {
@@ -280,7 +271,8 @@ static void draw(update_snapshot_t v)
         retry();
     } else results(&v);
     if (page.notice || v.draining)
-        small(footer_y() - MTG_SPACE_LG, MTG_CAPTION, v.draining ? "Finishing the previous request..." : page.notice);
+        mtg_page_caption(page.screen, mtg_action_y(page.screen, 0) - MTG_CAPTION_HEIGHT,
+                         MTG_NOTE_HEIGHT, MTG_HINT, v.draining ? "Finishing the previous request..." : page.notice);
     lv_obj_update_layout(page.screen);
 }
 

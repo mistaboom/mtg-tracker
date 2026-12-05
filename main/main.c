@@ -55,6 +55,7 @@ static void refresh_fonts(void)
     rendered_font = mtg_font_current();
     page_slide_invalidate_snapshot();
     tracker_ui_refit();
+    dice_screen_refit();
     // Transfers is rebuilt on entry. Only an already open page has a draft.
     lv_obj_t *active = lv_screen_active();
     if (active == transfer_screen || page_slide_target() == transfer_screen ||

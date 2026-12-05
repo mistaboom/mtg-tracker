@@ -33,6 +33,9 @@ typedef struct {
     size_t count;
 } device_settings_draft_t;
 uint8_t device_draft_value(const device_settings_draft_t *draft, uint16_t id);
+// A peer can match an edit and then change it again. Keep the selection
+// pinned, but only offer Save while at least one field would change.
+bool device_draft_dirty(const device_settings_draft_t *draft);
 bool device_draft_set(device_settings_draft_t *draft, uint16_t id, uint8_t value);
 // Failure leaves every selection available for correction or retry.
 bool device_draft_save(device_settings_draft_t *draft, bool local_radio_off);

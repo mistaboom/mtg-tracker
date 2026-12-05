@@ -6,7 +6,8 @@
 #include <stdio.h>
 
 typedef struct {
-    int32_t minimum, maximum, value;
+    int32_t minimum, maximum, value, saved;
+    bool edit_marker;
     number_picker_result_cb_t on_result;
     void *context;
     number_editor_t editor;
@@ -24,9 +25,17 @@ static void refresh(number_picker_t *picker)
     char text[sizeof("-2147483648")];
     snprintf(text, sizeof(text), "%" PRId32, picker->value);
     mtg_label_box_set_text(&picker->editor.number, text);
-    if (picker->hint.label)
-        mtg_label_box_set_text(&picker->hint, !picker->value ? "Save to remove" :
-                               picker->value == picker->maximum ? "Limit reached" : "");
+    if (!picker->edit_marker) return;
+
+    bool remove = !picker->value;
+    number_editor_t *editor = &picker->editor;
+    mtg_label_box_set_text(&picker->hint, remove ? "Remove this entry?" :
+                           picker->value == picker->maximum ? "Limit reached" : "");
+    mtg_action_set_text(editor->confirm, remove ? "Remove" : "Save");
+    mtg_edit_actions_update(editor->leave, editor->confirm, picker->value != picker->saved);
+    // A stored numbered ability can itself have value zero. Removing it
+    // still changes the record, even when there is no draft to discard.
+    if (remove) lv_obj_remove_state(editor->confirm, LV_STATE_DISABLED);
 }
 
 static void adjust(number_picker_t *picker, int step)
@@ -57,25 +66,25 @@ static lv_obj_t *editor_layout(lv_obj_t *page, const char *title, const char *co
     int width = lv_obj_get_content_width(page);
     int margin = mtg_action_inset(width);
     int inner_width = width - 2 * margin;
-    int footer = mtg_footer_y(lv_obj_get_content_height(page), MTG_MIN_TOUCH);
-    int bottom = alternate_label ? footer - MTG_MIN_TOUCH - MTG_SPACE_SM : footer;
+    int bottom = mtg_action_y(page, alternate_label ? 1 : 0);
     int height = bottom - MTG_PAGE_TITLE_BOTTOM;
-    if (inner_width < 2 * MTG_MIN_TOUCH + MTG_SPACE_SM || height < 2 * MTG_MIN_TOUCH) return NULL;
+    if (inner_width < 2 * MTG_MIN_TOUCH + MTG_ACTION_GAP || height < 2 * MTG_MIN_TOUCH) return NULL;
 
-    editor->title = mtg_page_caption(page, MTG_SPACE_MD, MTG_MIN_TOUCH, MTG_SECTION_TITLE, title);
+    editor->title = mtg_page_title(page, title);
     lv_obj_t *surface = lv_obj_create(page);
     if (!surface) return NULL;
     lv_obj_remove_style_all(surface);
     lv_obj_set_pos(surface, 0, MTG_PAGE_TITLE_BOTTOM);
     lv_obj_set_size(surface, width, height);
-    editor->number = mtg_label_box(surface, margin, 0, inner_width, height, 0);
-    mtg_label_box_style(&editor->number, MTG_SECTION_NUMBER, true);
+    editor->number = mtg_role_box(surface, "", margin, 0, inner_width, height, MTG_SECTION_NUMBER, true);
 
     if (alternate_label)
         mtg_row_action(page, alternate_label, bottom, MTG_SLOT_FULL,
                        MTG_ACTION_PLAIN, done, NUMBER_PICKER_ALTERNATE);
-    mtg_footer_action(page, "Cancel", MTG_SLOT_LEFT, MTG_ACTION_PLAIN, done, NUMBER_PICKER_CANCEL);
-    mtg_footer_action(page, confirm_label, MTG_SLOT_RIGHT, MTG_ACTION_PRIMARY, done, NUMBER_PICKER_CONFIRM);
+    editor->leave = mtg_footer_action(page, "Cancel", MTG_SLOT_LEFT, MTG_ACTION_PLAIN,
+                                      done, NUMBER_PICKER_CANCEL);
+    editor->confirm = mtg_footer_action(page, confirm_label, MTG_SLOT_RIGHT, MTG_ACTION_PRIMARY,
+                                        done, NUMBER_PICKER_CONFIRM);
     return surface;
 }
 
@@ -96,25 +105,37 @@ void number_picker_refit(lv_obj_t *parent)
 {
     number_picker_t *picker = lv_obj_get_user_data(lv_obj_get_child(parent, 0));
     number_editor_refit(&picker->editor);
-    if (picker->hint.label)
+    if (picker->edit_marker)
         mtg_label_box_refit(&picker->hint);
 }
 
-void number_picker_update(lv_obj_t *parent, int32_t maximum, int32_t delta)
+void number_picker_set_maximum(lv_obj_t *parent, int32_t maximum)
 {
     lv_obj_t *page = lv_obj_get_child(parent, 0);
     number_picker_t *picker = page ? lv_obj_get_user_data(page) : NULL;
-    if (!picker || maximum < picker->minimum || (maximum == picker->maximum && !delta)) return;
+    if (!picker || maximum < picker->minimum || maximum == picker->maximum) return;
     picker->maximum = maximum;
-    int64_t next = (int64_t)picker->value + delta;
+    picker->value = LV_MIN(picker->value, maximum);
+    refresh(picker);
+}
+
+void number_picker_rebase_marker(lv_obj_t *parent, int32_t maximum, int32_t saved)
+{
+    number_picker_t *picker = lv_obj_get_user_data(lv_obj_get_child(parent, 0));
+    if (maximum == picker->maximum && saved == picker->saved) return;
+    int64_t next = (int64_t)picker->value + saved - picker->saved;
+    picker->saved = saved;
+    picker->maximum = maximum;
     picker->value = (int32_t)LV_CLAMP(picker->minimum, next, maximum);
     refresh(picker);
 }
 
 bool number_picker_open(lv_obj_t *parent, const number_picker_config_t *config)
 {
-    if (!parent || !config || !config->title || !config->confirm_label || !config->on_result ||
-        config->minimum > config->maximum) return false;
+    if (!parent || !config || !config->title || !config->on_result || config->minimum > config->maximum)
+        return false;
+    const char *confirm = config->edit_marker ? "Save" : config->confirm_label;
+    if (!confirm) return false;
     number_picker_t *picker = lv_malloc(sizeof(*picker));
     if (!picker) return false;
     lv_obj_t *page = lv_obj_create(parent);
@@ -126,7 +147,7 @@ bool number_picker_open(lv_obj_t *parent, const number_picker_config_t *config)
     *picker = (number_picker_t){
         .minimum = config->minimum, .maximum = config->maximum,
         .value = LV_CLAMP(config->minimum, config->initial, config->maximum),
-        .on_result = config->on_result, .context = config->context
+        .edit_marker = config->edit_marker, .on_result = config->on_result, .context = config->context
     };
     lv_obj_set_user_data(page, picker);
     lv_obj_remove_style_all(page);
@@ -134,17 +155,18 @@ bool number_picker_open(lv_obj_t *parent, const number_picker_config_t *config)
     lv_obj_set_scrollable(page, false);
     lv_obj_update_layout(page);
 
-    lv_obj_t *surface = editor_layout(page, config->title, config->confirm_label,
+    lv_obj_t *surface = editor_layout(page, config->title, confirm,
                                       config->alternate_label, finish, &picker->editor);
     if (!surface || !play_gesture_attach_count_editor(surface, adjust_surface)) {
         lv_obj_delete(page);
         return false;
     }
-    if (config->remove_at_zero) {
+    if (config->edit_marker) {
+        picker->saved = picker->value;
         // The hint is inside the lower tap target. Reserve equal space above
         // the value so its center always marks the split between + and -.
         int height = picker->editor.number.height;
-        int inset = LV_MIN(MTG_SPACE_LG, height / 4);
+        int inset = LV_MIN(MTG_CAPTION_HEIGHT, height / 4);
         picker->editor.number.top += inset;
         picker->editor.number.height -= 2 * inset;
         lv_obj_update_layout(page);

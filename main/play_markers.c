@@ -39,13 +39,11 @@ void play_marker_summary(const tracker_record_t *record, char *summary, size_t s
     }
 }
 
-enum { ROW_STEP = MTG_MIN_TOUCH + MTG_SPACE_XS };
-
 lv_obj_t *play_marker_row(lv_obj_t *list, unsigned index, int width, const char *text,
                           mtg_action_style_t style, lv_event_cb_t action, unsigned value)
 {
-    lv_obj_t *row = mtg_action(list, text, MTG_SPACE_XS, index * ROW_STEP, width - 2 * MTG_SPACE_XS,
-                               MTG_MIN_TOUCH, style, NULL, 0);
+    lv_obj_t *row = mtg_action(list, text, MTG_LIST_GUTTER, index * MTG_ROW_STEP,
+                               width - 2 * MTG_LIST_GUTTER, MTG_ACTION_HEIGHT, style, NULL, 0);
     if (action) play_gesture_on_button(row, action, value);
     else lv_obj_set_clickable(row, false);
     return row;
@@ -61,7 +59,7 @@ void play_counter_row(lv_obj_t *list, unsigned index, int width, const char *nam
     snprintf(label, sizeof(label), "%s%s%s", name, selected ? "   " : " ", count);
     mtg_action_style_t style = selected ? MTG_ACTION_PRIMARY : MTG_ACTION_ABILITY;
     lv_obj_t *row = play_marker_row(list, index, width, label, style, action, value);
-    mtg_action_keep_amount_visible(row, style, name, count);
+    mtg_action_keep_amount_visible(row, name, count);
 }
 
 bool play_marker_list_fit(lv_obj_t *list, unsigned count)
@@ -70,7 +68,7 @@ bool play_marker_list_fit(lv_obj_t *list, unsigned count)
         lv_obj_set_hidden(list, true);
         return false;
     }
-    return mtg_action_list_fit(list, (int)count * ROW_STEP - MTG_SPACE_XS);
+    return mtg_action_list_fit(list, (int)count * MTG_ROW_STEP - MTG_ROW_GAP);
 }
 
 lv_obj_t *play_marker_list(lv_obj_t *parent, const tracker_record_t *record, int x, int y,

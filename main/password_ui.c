@@ -20,8 +20,16 @@ static struct {
     entry_kind_t kind;
     password_submit_t submit;
     mtg_label_box_t subject, status;
-    lv_obj_t *keys, *erase;
+    lv_obj_t *keys, *erase, *leave;
+    bool return_to_name;
 } editor;
+
+static const char *leave_label(void)
+{
+    // Going back to a hidden name preserves it. Leaving a typed password
+    // discards the password. Leaving any other entry aborts its operation.
+    return editor.return_to_name && !editor.length ? "Back" : "Cancel";
+}
 
 void password_ui_clear(void)
 {
@@ -61,6 +69,7 @@ static void type(lv_event_t *event)
         return;
     }
     lv_obj_set_state(editor.erase, LV_STATE_DISABLED, !editor.length);
+    if (editor.return_to_name) mtg_action_set_text(editor.leave, leave_label());
     show_length();
 }
 
@@ -108,15 +117,14 @@ static void draw_keys(void)
     const keyboard_key_t keypad[] = {{0}, {"0", type, '0'}, {"Erase", type, 0}};
     keyboard_key_grid(keys, 0, lv_obj_get_height(keys), rows[code ? 4 : editor.layout], 3,
                       type, code ? keypad : controls, code ? 3 : 4);
-    // Both layouts put Erase last. Install the shared disabled appearance once per redraw.
+    // Both layouts put Erase last.
     editor.erase = lv_obj_get_child(keys, -1);
-    mtg_button_disable(editor.erase);
     lv_obj_set_state(editor.erase, LV_STATE_DISABLED, !editor.length);
     lv_obj_update_layout(keys);
 }
 
 void password_ui_draw(lv_obj_t *screen, entry_kind_t kind, const char *subject,
-                      const char *back_label, password_submit_t callback, lv_event_cb_t back)
+                      bool return_to_name, password_submit_t callback, lv_event_cb_t back)
 {
     board_touch_private(true);
     // Back restores just the name. A theme redraw must preserve edits,
@@ -125,22 +133,22 @@ void password_ui_draw(lv_obj_t *screen, entry_kind_t kind, const char *subject,
         editor.length = snprintf(editor.draft, sizeof(editor.draft), "%.32s", subject);
     editor.kind = kind;
     editor.submit = callback;
-    int footer = mtg_footer_y(lv_obj_get_content_height(screen), MTG_MIN_TOUCH);
-    int y = MTG_KEY_MARGIN;
-    mtg_page_caption(screen, y, MTG_SPACE_LG, MTG_SECTION_TITLE, fields[kind].title);
-    y += MTG_SPACE_LG;
-    editor.subject = mtg_page_caption(screen, y, MTG_SPACE_LG, MTG_HEADING, subject);
-    y += MTG_SPACE_LG;
-    editor.status = mtg_page_caption(screen, y, MTG_SPACE_LG, MTG_CAPTION, "");
+    editor.return_to_name = return_to_name;
+    mtg_page_heading(screen, fields[kind].title);
+    int y = MTG_KEY_CONTENT_TOP;
+    editor.subject = mtg_page_caption(screen, y, MTG_CAPTION_HEIGHT, MTG_VALUE, subject);
+    y += MTG_CAPTION_HEIGHT;
+    editor.status = mtg_page_caption(screen, y, MTG_CAPTION_HEIGHT, MTG_CAPTION, "");
     show_length();
-    y += MTG_SPACE_LG + MTG_SPACE_XS;
+    y += MTG_CAPTION_HEIGHT + MTG_KEY_GAP;
     editor.keys = lv_obj_create(screen);
     lv_obj_remove_style_all(editor.keys);
     lv_obj_set_scrollable(editor.keys, false);
     lv_obj_set_pos(editor.keys, 0, y);
-    lv_obj_set_size(editor.keys, MTG_SCREEN_SIZE, footer - MTG_SPACE_SM - y);
+    lv_obj_set_size(editor.keys, lv_obj_get_content_width(screen),
+                    mtg_action_y(screen, 0) - MTG_KEY_FOOTER_GAP - y);
     lv_obj_update_layout(editor.keys);
     draw_keys();
-    mtg_footer_action(screen, back_label, MTG_SLOT_LEFT, MTG_ACTION_PLAIN, back, 0);
+    editor.leave = mtg_footer_action(screen, leave_label(), MTG_SLOT_LEFT, MTG_ACTION_PLAIN, back, 0);
     mtg_footer_action(screen, fields[kind].action, MTG_SLOT_RIGHT, MTG_ACTION_PRIMARY, submit, 0);
 }

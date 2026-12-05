@@ -24,7 +24,9 @@ typedef struct {
 static picker_item_t items[DICE_COUNT];
 static unsigned selected;
 static lv_obj_t *picker, *roll_error;
-static mtg_label_box_t title;
+static mtg_label_box_t title, error_caption;
+// Short swipes should still pick the next die when page spacing changes.
+enum { PICKER_SWIPE_PX = 24 };
 static int32_t pitch, floor_side, drag_start;
 static dice_random_fn random_word;
 static dice_motion_t motion;
@@ -192,19 +194,19 @@ static void show_roll_error(picker_item_t *item)
         // landed face visible in the middle, with normal picker gestures.
         int width = lv_obj_get_width(item->card);
         int left = (width - floor_side) / 2;
-        int y = mtg_footer_y(pitch, MTG_MIN_TOUCH);
+        int y = mtg_footer_y(pitch, MTG_ACTION_HEIGHT);
         int button_width = floor_side / 3;
         roll_error = lv_obj_create(item->card);
         lv_obj_remove_style_all(roll_error);
         lv_obj_set_clickable(roll_error, false);
         lv_obj_set_scrollable(roll_error, false);
-        lv_obj_set_size(roll_error, floor_side, MTG_MIN_TOUCH);
+        lv_obj_set_size(roll_error, floor_side, MTG_ACTION_HEIGHT);
         lv_obj_set_pos(roll_error, left, y);
-        int text_y = (MTG_MIN_TOUCH - lv_font_get_line_height(MTG_FONT_BODY)) / 2;
-        mtg_caption(roll_error, "Couldn't roll", MTG_FONT_BODY, 0, text_y,
-                    floor_side - MTG_SPACE_SM - button_width);
-        lv_obj_t *retry = mtg_text_button(roll_error, "Retry", button_width, MTG_MIN_TOUCH, MTG_ACTION_PRIMARY);
-        lv_obj_set_pos(retry, floor_side - button_width, 0);
+        error_caption = mtg_role_box(roll_error, "Couldn't roll", 0, 0,
+                                     floor_side - MTG_ACTION_GAP - button_width, MTG_ACTION_HEIGHT,
+                                     MTG_HEADING, false);
+        lv_obj_t *retry = mtg_action(roll_error, "Retry", floor_side - button_width, 0,
+                                     button_width, MTG_ACTION_HEIGHT, MTG_ACTION_PRIMARY, NULL, 0);
         play_gesture_on(retry, PLAY_INPUT_TAP, toss, 0);
     } else if (lv_obj_get_parent(roll_error) != item->card) {
         lv_obj_set_parent(roll_error, item->card);
@@ -296,9 +298,19 @@ static void show_title(void)
 
     // Give each upright glyph the vertical room of the original single-line heading.
     mtg_label_box_t column = title;
-    column.height = LV_MIN(title.height, (int32_t)length * MTG_MIN_TOUCH);
+    column.height = LV_MIN(title.height, (int32_t)length * MTG_TRAY_TITLE_LINE_HEIGHT);
     column.top = (pitch - column.height) / 2;
     mtg_label_box_set_text(&column, stacked);
+}
+
+void dice_screen_refit(void)
+{
+    // Keep the selected card, pose, gesture and cached artwork intact.
+    show_title();
+    if (roll_error) {
+        mtg_label_box_refit(&error_caption);
+        mtg_refit_actions(roll_error);
+    }
 }
 
 static void picker_scrolled(lv_event_t *event)
@@ -338,7 +350,7 @@ static void picker_scroll_begin(lv_event_t *event)
     // short swipe one step when its natural snap would return to the start.
     unsigned origin = nearest_item(drag_start);
     int32_t distance = y - drag_start;
-    if (nearest_item(-snap->end_value) == origin && LV_ABS(distance) >= MTG_SPACE_MD) {
+    if (nearest_item(-snap->end_value) == origin && LV_ABS(distance) >= PICKER_SWIPE_PX) {
         int32_t target = LV_CLAMP(0, (int32_t)origin + (distance > 0 ? 1 : -1), DICE_COUNT - 1);
         lv_anim_set_values(snap, snap->start_value, -target * pitch);
     }
@@ -412,7 +424,7 @@ lv_obj_t *dice_screen_create(dice_random_fn source)
     lv_obj_update_layout(screen);
     int32_t width = lv_obj_get_content_width(screen);
     pitch = lv_obj_get_content_height(screen);
-    floor_side = LV_MIN(width, pitch) * 2 / 3;
+    floor_side = LV_MIN(width, pitch) * MTG_TRAY_FLOOR_NUMERATOR / MTG_TRAY_FLOOR_DENOMINATOR;
     picker = lv_obj_create(screen);
     lv_obj_remove_style_all(picker);
     lv_obj_set_size(picker, width, pitch);
@@ -445,11 +457,9 @@ lv_obj_t *dice_screen_create(dice_random_fn source)
         if (!lv_obj_add_event_cb(item->card, draw_item, LV_EVENT_DRAW_MAIN, item)) trays_cover_picker = false;
     }
     int32_t wall_width = (width - floor_side) / 2;
-    int32_t title_width = wall_width / 2 - MTG_SPACE_XS;
+    int32_t title_width = wall_width / 2 - MTG_TRAY_TITLE_INSET;
     int32_t title_left = width - wall_width + (wall_width - title_width) / 2;
-    title = mtg_label_box(screen, title_left, 0, title_width, floor_side, 0);
-    mtg_style_overlay_label(title.label);
-    mtg_label_box_style(&title, MTG_HEADING, true);
+    title = mtg_label_box(screen, title_left, 0, title_width, floor_side, MTG_TRAY_TITLE, true);
     show_title();
     // The clamped picker always has opaque, edge-to-edge trays across its viewport.
     if (trays_cover_picker) mtg_mark_opaque_rect(picker);
