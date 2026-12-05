@@ -387,7 +387,7 @@ static void groups_from_side_dialog(void)
     static uint16_t transfers[MTG_SCREEN_SIZE * MTG_SCREEN_SIZE];
     groups_partial_display();
     press_side(150);
-    assert(lv_screen_active() == reset_screen && button("Reset") && !button("Transfers"));
+    assert(lv_screen_active() == quick_screen && button("Reset") && !button("Transfers"));
     memcpy(dialog, framebuffer, sizeof(dialog));
     press_side(1150);
     press("Groups");
@@ -399,7 +399,7 @@ static void groups_from_side_dialog(void)
     memcpy(menu, framebuffer, sizeof(menu));
     screenshot_pixels("groups-side-settings.ppm", menu);
     press("Done");
-    assert(lv_screen_active() == reset_screen && !memcmp(dialog, framebuffer, sizeof(dialog)));
+    assert(lv_screen_active() == quick_screen && !memcmp(dialog, framebuffer, sizeof(dialog)));
     press("Cancel");
     swipe_to_transfers();
     assert(lv_screen_active() == transfer_screen && button("Send"));

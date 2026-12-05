@@ -470,7 +470,7 @@ static void settings_matrix_font_returns(void)
 
     press_side(180);
     change_font_over_current_page(MTG_FONT_CRIMSON_PRO);
-    assert_current_family(label_on(reset_screen, "Reset tracker?"));
+    assert_current_family(label_on(quick_screen, "Reset tracker?"));
     assert_footer_button("Reset");
     press("Cancel");
     assert(tracker.active.used && tracker.active.base_power == 1);
@@ -767,9 +767,9 @@ static void settings_matrix_reset_drag(void)
     press_side(180);
     lv_point_t from = center(button("Reset")), to = center(button("Cancel"));
     swipe(from.x, from.y, to.x, to.y);
-    assert(lv_screen_active() == reset_screen && tracker.active.quantity == 1);
+    assert(lv_screen_active() == quick_screen && tracker.active.quantity == 1);
     swipe(to.x, to.y, from.x, from.y);
-    assert(lv_screen_active() == reset_screen && tracker.active.quantity == 1);
+    assert(lv_screen_active() == quick_screen && tracker.active.quantity == 1);
     lv_area_t bounds;
     lv_obj_get_coords(button("Cancel"), &bounds);
     traced_tap((lv_point_t){to.x, bounds.y2 - 1}, 0, 5, 30);
@@ -837,10 +837,13 @@ static void settings_matrix_origins(void)
         tracker_record_t before = tracker.active;
         if (page == play_screen) {
             press_side(180);
-            assert(lv_screen_active() == reset_screen);
+            assert(lv_screen_active() == quick_screen);
             press("Cancel");
-        } else {
-            press_side(180); // A short press on Dice or on Reset has no transition.
+        } else if (page == quick_screen) {
+            press_side(180);
+            assert(lv_screen_active() == play_screen);
+            press_side(180);
+            sentinel = button("Reset");
         }
         assert(lv_screen_active() == page && lv_obj_is_visible(sentinel));
         assert(!memcmp(&before, &tracker.active, sizeof(before)));
@@ -902,10 +905,10 @@ static void settings_matrix_origins(void)
             swipe(75, 240, 340, 240);
         }
         if (lv_screen_active() == play_screen) press_side(180);
-        assert(lv_screen_active() == reset_screen);
+        assert(lv_screen_active() == quick_screen);
         press_side(1150);
         press("Done");
-        assert(lv_screen_active() == reset_screen);
+        assert(lv_screen_active() == quick_screen);
         press("Reset");
         assert_fresh();
         reboot();

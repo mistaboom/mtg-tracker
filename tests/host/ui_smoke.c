@@ -506,7 +506,7 @@ static void exercise_key_without_touch(void)
     step(100);
     assert(last_flushed_screen == play_screen);
     press_side(150);
-    assert(last_flushed_screen == reset_screen && button("Cancel"));
+    assert(last_flushed_screen == quick_screen && button("Cancel"));
 }
 
 enum { QUANTITY, ABILITIES, STATS, SECTION_COUNT };
@@ -1580,7 +1580,7 @@ static void test_treasure_and_side_button(void)
     press_side(1150);
     assert(lv_screen_active() == settings_screen);
     press("Done");
-    assert(lv_screen_active() == reset_screen);
+    assert(lv_screen_active() == quick_screen);
     press("Cancel");
     assert(label_on(play_screen, "Treasure") && quantity_font(2));
     // Interrupt an active edit. Holding through Done must produce one event.
@@ -2083,7 +2083,7 @@ static void test_horizontal_pager(void)
     finger_move(200, 240);
     assert(lv_obj_get_x(play_screen) < 0 && !imu.active);
     press_side(180);
-    assert(lv_screen_active() == reset_screen);
+    assert(lv_screen_active() == quick_screen);
     finger_up();
     press("Cancel");
     assert(lv_obj_get_x(play_screen) == 0);
@@ -3751,7 +3751,7 @@ static void soak(unsigned contacts)
         lv_obj_t *active = lv_screen_active();
         unsigned kind = pick(100);
         // Periodically return from dialogs so long runs keep exercising gameplay.
-        if (active == reset_screen && kind < 50) {
+        if (active == quick_screen && kind < 50) {
             press(pick(2) ? "Reset" : "Cancel");
         } else if (active == transfer_screen && kind < 50) {
             if (button("Cancel")) press("Cancel");
@@ -3786,8 +3786,8 @@ static void soak(unsigned contacts)
                      (device_wifi_enabled() && device_wifi_saved());
         assert(host_entropy_active == (active == dice_screen && !radio));
         assert(active == play_screen || active == dice_screen ||
-               active == settings_screen || active == reset_screen || active == transfer_screen);
-        ++visits[active == play_screen ? 0 : active == dice_screen ? 1 : active == settings_screen ? 2 : active == reset_screen ? 3 : 4];
+               active == settings_screen || active == quick_screen || active == transfer_screen);
+        ++visits[active == play_screen ? 0 : active == dice_screen ? 1 : active == settings_screen ? 2 : active == quick_screen ? 3 : 4];
     }
     printf("Seed %u completed %u actions in %u simulated seconds. "
            "Ended on Play %u, Dice %u, Settings %u, Reset %u and Transfers %u times.\n",
@@ -3909,7 +3909,7 @@ int main(int argc, char **argv)
     before_touch_attach = exercise_key_without_touch;
     app_main();
     before_touch_attach = NULL;
-    assert(!adapter_locked && lv_screen_active() == reset_screen);
+    assert(!adapter_locked && lv_screen_active() == quick_screen);
     press("Cancel"); // The first recovered contact works in the open dialog.
     assert(last_flushed_screen == play_screen && lv_screen_active() == play_screen);
     step(100);
