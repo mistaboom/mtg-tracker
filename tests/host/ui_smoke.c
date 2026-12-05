@@ -740,12 +740,16 @@ static void assert_section_contents(void)
     bool expanded = lv_obj_get_height(top) * 2 >= MTG_SCREEN_SIZE;
     char count[16];
     snprintf(count, sizeof(count), expanded ? "%" PRId32 : "×%" PRId32, record->quantity);
-    assert_label_shown(top, count, expanded || record->quantity != 0);
-    if (expanded || record->quantity)
+    bool show_count = expanded || record->quantity > 1 || (record->quantity == 1 && record->mode != TRACK_CREATURE);
+    assert_label_shown(top, count, show_count);
+    if (show_count)
         assert(lv_color_eq(lv_obj_get_style_text_color(label_on(top, count), 0), mtg_palette().accent));
     if (!expanded) {
-        if (record->quantity) assert_centered(top, count);
-        else assert_label_shown(top, "0", false);
+        if (show_count) assert_centered(top, count);
+        else {
+            assert_label_shown(top, "0", false);
+            assert(abs(center(label_on(top, name)).y - center(top).y) <= MTG_SPACE_SM);
+        }
     }
 
     if (tracker_has_creature_sections(record)) {
@@ -979,7 +983,17 @@ static void test_section_edit_controls(void)
     tap_panel(QUANTITY, 38, 40);
     assert(quantity_font(1));
     focus(ABILITIES);
-    assert_label_shown(panel(QUANTITY), "×1", true);
+    assert_label_shown(panel(QUANTITY), "×1", false);
+    assert_section_contents();
+    focus(QUANTITY);
+    tap_panel(QUANTITY, 38, 40);
+    assert(quantity_font(2));
+    focus(STATS);
+    assert_label_shown(panel(QUANTITY), "×2", true);
+    focus(QUANTITY);
+    tap_panel(QUANTITY, 45, 72);
+    assert(quantity_font(1));
+    focus(ABILITIES);
     press("Flying");
     tap(240, 300);
     press("Remove");
@@ -1535,7 +1549,7 @@ static void test_paper_and_creature(void)
     lv_obj_t *row = find_button(panel(ABILITIES), "+ Deathtouch ×3");
     assert(row && lv_obj_get_child_count(lv_obj_get_parent(row)) == 3);
     assert(find_button(lv_obj_get_parent(row), "Flying ×2"));
-    assert_label_shown(panel(QUANTITY), "×1", true);
+    assert_label_shown(panel(QUANTITY), "×1", false);
     screenshot("ability-and-counters.ppm");
     press("+ Deathtouch ×3");
     assert(label_on(play_screen, "3"));

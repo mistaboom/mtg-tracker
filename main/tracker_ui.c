@@ -79,7 +79,8 @@ static void refresh_quantity(bool draw_title)
 {
     const tracker_record_t *r = &state->active;
     char number[16] = "";
-    if (show_section_value(SECTION_QUANTITY, r->quantity != 0)) {
+    bool show_count = r->mode == TRACK_CREATURE ? r->quantity > 1 : r->quantity != 0;
+    if (show_section_value(SECTION_QUANTITY, show_count)) {
         const char *prefix = focused == SECTION_QUANTITY ? "" : "×";
         snprintf(number, sizeof(number), "%s%" PRId32, prefix, r->quantity);
     }
