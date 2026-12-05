@@ -88,6 +88,13 @@ static void audit_settings_controls(void)
     assert(lv_screen_active() == play_screen);
 }
 
+static void audit_grouped_transfers(void)
+{
+    assert(device_group_create());
+    transfer_pill_swipes();
+    assert(device_group_forget());
+}
+
 static void test_graphics_matrix(void)
 {
     const struct {
@@ -103,7 +110,7 @@ static void test_graphics_matrix(void)
         {"token and creature", test_paper_and_creature},
         {"Treasure and side button", test_treasure_and_side_button},
         {"interrupted page swipes", test_interrupted_page_swipes},
-        {"transfer pill swipes", transfer_pill_swipes},
+        {"transfer pill swipes", audit_grouped_transfers},
         {"Merfolk and D20", test_merfolk_d20_round_trip},
         {"wide values", test_catalog_name_and_wide_values},
         {"catalog keyboard", test_catalog_keyboard},

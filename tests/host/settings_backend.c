@@ -192,6 +192,8 @@ static struct { uint64_t from; size_t size; uint8_t bytes[GROUP_FRAME_MAX]; } rx
 uint64_t group_radio_device_id(void) { return UINT64_C(0x0288aabbccdd); }
 uint64_t group_radio_nonce(void) { static uint64_t next = UINT64_C(0x8370ac0192a64129); return next++; }
 
+bool test_radio_active(void) { return active; }
+
 static bool group_radio_set_active(bool on)
 {
     if (!on) rx_count = 0;

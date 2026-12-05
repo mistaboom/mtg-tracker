@@ -16,6 +16,7 @@ void test_settings_backend_reset(void);
 #include "tracker_group.h"
 void test_radio_connect(tracker_group_t *peer);
 void test_radio_disconnect(void);
+bool test_radio_active(void);
 bool test_radio_broadcast(void *ctx, const uint8_t *data, size_t size);
 
 #include "device_wifi.h"

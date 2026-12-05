@@ -3793,8 +3793,8 @@ static void soak(unsigned contacts)
         }
         assert(tracker_valid(&tracker.active));
         active = lv_screen_active();
-        bool radio = group_active(device_group()) || device_wifi_status()->scanning ||
-                     (device_wifi_enabled() && device_wifi_saved());
+        // A retained membership can outlive a coordinated radio shutdown.
+        bool radio = test_radio_active();
         bool rolling = active == dice_screen || (active == quick_screen && quick_origin == dice_screen);
         assert(host_entropy_active == (rolling && !radio));
         assert(active == play_screen || active == dice_screen ||

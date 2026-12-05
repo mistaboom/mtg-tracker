@@ -23,8 +23,16 @@ static uint32_t ability_id(const char *name)
 
 static const vocabulary_t *ability(uint32_t id)
 {
-    for (size_t i = 0; i < vocabulary_count; ++i)
-        if (ability_id(vocabulary[i].name) == id) return vocabulary + i;
+    // Heartbeats and menu redraws repeatedly decode the same few names.
+    // A cache collision only costs a catalog scan. Verify every hit.
+    static const vocabulary_t *recent[64];
+    const vocabulary_t **slot = &recent[id % (sizeof(recent) / sizeof(*recent))];
+    if (*slot && ability_id((*slot)->name) == id) return *slot;
+    for (size_t i = 0; i < vocabulary_count; ++i) {
+        if (ability_id(vocabulary[i].name) != id) continue;
+        *slot = vocabulary + i;
+        return *slot;
+    }
     return NULL;
 }
 
@@ -114,6 +122,7 @@ typedef struct {
 } history_t;
 
 static EXT_RAM_BSS_ATTR history_t history, draft;
+static EXT_RAM_BSS_ATTR tracker_record_t check;
 static bool ready;
 typedef struct {
     uint64_t id;
@@ -169,7 +178,6 @@ static bool decode_entry(entry_t *e, const uint8_t *p, size_t n)
     e->writer = get(p + 8, 8);
     e->preset.size = p[16];
     memcpy(e->preset.data, p + 17, e->preset.size);
-    static EXT_RAM_BSS_ATTR tracker_record_t check;
     return e->order && e->order != UINT64_MAX && quick_restore(&check, &e->preset);
 }
 
@@ -244,6 +252,7 @@ bool quick_history_remember(const tracker_record_t *outgoing, const tracker_reco
     if (!ready) quick_history_load();
     if (!ready) return false;
     draft = history;
+    if (!draft.count && !draft.epoch) draft.group = device_group()->saved.id;
     bool changed = remember(outgoing, false);
     if (remember(selected, true)) changed = true;
     return !changed || save();
@@ -291,21 +300,24 @@ void quick_history_receive(uint64_t source, const uint8_t *p, size_t n)
         if (size < 4 || size > QUICK_SIZE + 4) return;
         e.preset.size = size - 4;
         memcpy(e.preset.data, p + HEADER + 4, e.preset.size);
-        static EXT_RAM_BSS_ATTR tracker_record_t check;
         if (e.preset.size && !quick_restore(&check, &e.preset)) return;
     } else if (p[1] != RECENT || !decode_entry(&e, p + HEADER, size) ||
                size != 17u + e.preset.size || !e.writer) return;
 
     // Only an explicit clear advances the epoch. Delayed or offline peers
     // cannot reintroduce entries from before it. Scope clears to this group.
-    bool cleared = incoming > epoch();
-    if (cleared || p[1] == RECENT) {
+    uint64_t group = device_group()->saved.id;
+    bool advanced = incoming > epoch();
+    // A new member brings its own shortcuts. Adopt the table's current
+    // generation without applying a clear from before those rows joined it.
+    bool adopting = history.group != group && history.count;
+    if (advanced || adopting || p[1] == RECENT) {
         draft = history;
-        if (cleared) draft.count = 0;
-        draft.group = device_group()->saved.id;
+        if (advanced && !adopting) draft.count = 0;
+        draft.group = group;
         draft.epoch = incoming;
         bool changed = p[1] == RECENT && merge(&draft, &e);
-        if ((cleared || changed) && !save()) return;
+        if ((advanced || adopting || changed) && !save()) return;
     }
     if (p[1] != LIVE) return;
     live_t *slot = NULL;

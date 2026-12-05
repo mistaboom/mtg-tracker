@@ -219,6 +219,28 @@ static void history_and_clear(void)
     assert(!strcmp(choice(1, 0).name, "Treasure"));
 }
 
+static void join_after_clear(void)
+{
+    select_board(0);
+    assert(quick_history_clear());
+    sim_frame_t previous = broadcast(&empty);
+    memset(&flash[1], 0, sizeof(flash[1]));
+    select_board(1);
+    uint64_t table_id = air.node[1].group.saved.id;
+    air.node[1].group.saved.id = 0;
+    assert(quick_history_remember(&human, NULL));
+    air.node[1].group.saved.id = table_id;
+    sim_deliver(&air, &previous);
+    select_board(1);
+    assert(!strcmp(choice(1, 0).name, "Human"));
+    select_board(0);
+    assert(quick_history_clear());
+    sim_frame_t later = broadcast(&empty);
+    select_board(1);
+    sim_deliver(&air, &later);
+    assert(!quick_history_choices(rows));
+}
+
 static void ability_ids(void)
 {
     // A catalog collision would restore a different spelling or reject the entry.
@@ -241,5 +263,6 @@ int main(void)
     table();
     live_edits();
     history_and_clear();
+    join_after_clear();
     puts("Quick sharing, authentication, active edits, expiry, persistent merge and offline clear passed");
 }

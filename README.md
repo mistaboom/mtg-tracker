@@ -34,7 +34,35 @@ Close other tabs or apps using the port and try a known data cable directly in a
 
 ## Play with or without Wi-Fi
 
-Hold the programmable side button **KEY3** for about a second to open **Settings**. Pressing that button briefly while on the tracker screen opens a reset prompt. Choose **Done** to return from Settings.
+Press the programmable side button **KEY3** briefly to open quick actions for the current screen. Press again to close them. Hold for about a second to open **Settings**.
+
+| Screen | Short press |
+| --- | --- |
+| Tracker | Reuse a configuration or reset this tracker. |
+| Dice | Tap Coin or a die for an instant result. The roll number advances even when the result repeats. Back shows the same result in the animated tray. |
+| Transfers | Select all +1/+1 counters, select all counters, or clear the selection. Review before tapping **Send**. The receiving player still chooses **Receive**. |
+
+Swipe left from Tracker for Dice. Swipe right for Transfers when grouped. The Transfers page stays available when a group temporarily turns wireless off.
+
+### Reuse a token
+
+Use the pencil in **Power / Toughness** to set base stats and the pencil in **Abilities** to add base abilities. Adjust stats directly on the expanded section for counter changes. Tap **+** or open space in expanded Abilities to add a counter. A leading **+** marks counter entries. If a name can be either, tap its entry and choose **Make ability** or **Make counter**, then save. Only counters are eligible for transfer.
+
+For example, set a Merfolk's base stats to 1/1 and add Hexproof with the pencil. Even after five +1/+1 counters, its shortcut creates one 1/1 Merfolk with Hexproof. Treasure, Food and Experience also start at one. Choosing a shortcut on a populated tracker asks before replacing it.
+
+Named configurations appear as you edit them, including on nearby paired trackers. Copies are independent. Resetting or replacing a named tracker saves its base configuration. The scrolling menu shows active configurations first when they have no matching saved entry. It keeps the ten most recently used distinct saved entries across restarts. Ability order, quantities of tokens and attached counters do not create extra versions. Saved entries travel with the tracker and synchronize with its current group. Clear history before joining a different table if you want to start fresh.
+
+### Manage stored data
+
+Open **Settings → Storage** and confirm the action you want.
+
+* **Clear quick actions history** clears saved shortcuts across the group as trackers reconnect. Active configurations remain available.
+* **Reset preferences** restores appearance and power defaults using normal group sharing.
+* **Clear Wi-Fi networks** removes saved networks on this tracker. A group can still share a new network.
+* **Forget group** leaves the group and retains an independently saved network.
+* **Factory reset** clears this tracker's game, history, preferences, group and Wi-Fi data and restarts it. It keeps the installed firmware, update records and diagnostics. Finish transfers and updates first.
+
+### Settings and connectivity
 
 This guide describes the current source. Older releases may lack **Power** or **Update**. Swipe up in Settings to find the lower rows. See the [change notes and upgrade considerations](docs/power-and-update-changes.md) for this series.
 
