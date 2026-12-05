@@ -59,7 +59,6 @@ enum {
     MTG_EDIT_SIZE = MTG_MIN_TOUCH,
     MTG_EDIT_INSET = MTG_SPACE_SM,
     MTG_EDIT_GAP = MTG_SPACE_SM,
-    MTG_STAT_GAP = 6,
 
     // The tray and the label backing use identical wall ink. Neither the
     // wall lettering nor its curvature is determined by touch target size.
@@ -144,8 +143,6 @@ typedef struct {
 void mtg_label_box_set_text(const mtg_label_box_t *box, const char *text);
 void mtg_label_box_refit(const mtg_label_box_t *box);
 void mtg_refit_actions(lv_obj_t *page);
-// Center three fitted P/T pairs vertically with equal gaps between the visible numerals.
-void mtg_center_stat_rows(const mtg_label_box_t rows[3]);
 
 typedef enum {
     MTG_SECTION_TITLE, MTG_SECTION_NAME, MTG_SECTION_NUMBER, MTG_SECTION_SUMMARY,

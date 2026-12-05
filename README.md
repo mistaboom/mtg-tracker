@@ -46,7 +46,11 @@ Swipe left from Tracker for Dice. Swipe right for Transfers when grouped. The Tr
 
 ### Reuse a token
 
-Use the pencil in **Power / Toughness** to set base stats and the pencil in **Abilities** to add base abilities. Adjust stats directly on the expanded section for counter changes. Tap **+** or open space in expanded Abilities to add a counter. A leading **+** marks counter entries. If a name can be either, tap its entry and choose **Make ability** or **Make counter**, then save. Only counters are eligible for transfer.
+The **Base** pencil sets the printed stats and abilities that Quick Token remembers. The stack of counters marks changes made during play. Only counters are eligible for transfer.
+
+* In **Abilities**, tap **Base** to add a printed ability. Tap **Counter** or open space in the expanded section to add a counter. A stack beside an entry identifies it as a counter even when the section is collapsed. If a name can be either, tap its entry and choose **Make ability** or **Make counter**, then save.
+* In **Power / Toughness**, the large numbers show the total. The side buttons show the base and counter contributions separately, even for a 0/0 base. Tap either button to edit that pair with **Save** and **Cancel**.
+* For immediate changes, tap the upper or lower half of the main stats area to raise or lower both stats together. Swipe vertically on the power or toughness side to change just that stat. Hold a tap or pause at the end of a swipe to repeat in tens.
 
 For example, set a Merfolk's base stats to 1/1 and add Hexproof with the pencil. Even after five +1/+1 counters, its shortcut creates one 1/1 Merfolk with Hexproof. Treasure, Food and Experience also start at one. Choosing a shortcut on a populated tracker asks before replacing it.
 
@@ -71,8 +75,6 @@ In **Brightness**, **Theme**, **Font** and **Power**, **Back** returns without c
 Open **Font** to preview the lettering and digits, choose a [typeface](assets/fonts/README.md) and tap **Save**. Metamorphous is the default. The vertical Coin and dice labels follow your font. The markings on the pieces keep their original lettering.
 
 With compatible group members, each saved setting travels independently, including Font, Theme and Brightness. A tracker keeps the original edit time and writer when it relays a change. When clocks cannot establish the order, members use a consistent tie-break. See [shared preferences and upgrade compatibility](docs/shared-preferences.md).
-
-Tap the pencil in the power and toughness section to open **Base stats**. Changes there leave counter adjustments intact. Use **Save** to keep an edit or **Cancel** to discard it. If you return to the saved values, **Back** reappears and **Save** is disabled.
 
 To change an existing counter or ability, tap its name. Tap the upper half to increase the number or the lower half to decrease it. Hold to repeat. To delete the entry, lower the quantity to zero and tap **Remove**.
 

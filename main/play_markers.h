@@ -4,7 +4,7 @@
 
 #define PLAY_MARKER_SEPARATOR ", "
 #define PLAY_MARKER_MULTIPLIER " ×"
-#define PLAY_COUNTER_PREFIX "+ "
+#define PLAY_COUNTER_PREFIX MTG_SYMBOL_COUNTER " "
 enum {
     PLAY_MARKER_LABEL_SIZE = TRACKER_NAME_SIZE + sizeof(PLAY_COUNTER_PREFIX) - 1
                            + sizeof(PLAY_MARKER_MULTIPLIER) - 1 + sizeof("65535") - 1,

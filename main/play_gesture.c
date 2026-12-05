@@ -12,6 +12,7 @@ enum {
 
 typedef struct {
     play_gesture_mode_t mode;
+    int split_x;
     play_gesture_cb_t dispatch;
     play_count_editor_cb_t editor;
 } gesture_binding_t;
@@ -143,7 +144,7 @@ static void begin_contact(lv_obj_t *surface, const gesture_binding_t *binding,
     }
     lv_area_t bounds;
     lv_obj_get_coords(surface, &bounds);
-    contact.midpoint.x = bounds.x1 + lv_area_get_width(&bounds) / 2;
+    contact.midpoint.x = bounds.x1 + (binding->split_x ? binding->split_x : lv_area_get_width(&bounds) / 2);
     contact.midpoint.y = bounds.y1 + lv_area_get_height(&bounds) / 2;
     arm_adjust(TAP, binding->mode == PLAY_GESTURE_COUNT ? PLAY_ADJUST_COUNT : PLAY_ADJUST_PAIR,
                point.y < contact.midpoint.y ? 1 : -1);
@@ -309,6 +310,11 @@ static bool attach(lv_obj_t *surface, gesture_binding_t config)
 void play_gesture_attach(lv_obj_t *surface, play_gesture_mode_t mode, play_gesture_cb_t cb)
 {
     attach(surface, (gesture_binding_t){.mode = mode, .dispatch = cb});
+}
+
+void play_gesture_attach_stats(lv_obj_t *surface, int split_x, play_gesture_cb_t cb)
+{
+    attach(surface, (gesture_binding_t){.mode = PLAY_GESTURE_STATS, .split_x = split_x, .dispatch = cb});
 }
 
 bool play_gesture_attach_count_editor(lv_obj_t *surface, play_count_editor_cb_t cb)

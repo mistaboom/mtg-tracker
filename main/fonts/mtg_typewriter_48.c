@@ -2443,8 +2443,10 @@ static const lv_font_fmt_txt_dsc_t font_dsc = {
     .glyph_bitmap=glyph_bitmap, .glyph_dsc=glyph_dsc, .cmaps=cmaps,
     .cmap_num=1, .bpp=4, .bitmap_format=LV_FONT_FMT_TXT_PLAIN
 };
+LV_FONT_DECLARE(mtg_font_48);
 const lv_font_t mtg_typewriter_48 = {
     .get_glyph_dsc=lv_font_get_glyph_dsc_fmt_txt, .get_glyph_bitmap=lv_font_get_bitmap_fmt_txt,
     .line_height=61, .base_line=14,
+    .fallback=&mtg_font_48,
     .static_bitmap=1, .dsc=&font_dsc
 };

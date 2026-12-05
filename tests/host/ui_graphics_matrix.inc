@@ -104,6 +104,7 @@ static void test_graphics_matrix(void)
         {"quantity", test_quantity},
         {"section edit controls", test_section_edit_controls},
         {"base editor", test_base_stats_editor},
+        {"stat counter editor", test_stat_counter_editor},
         {"numbered abilities", test_numbered_abilities},
         {"section swipes", test_section_swipes},
         {"hidden sections", test_hidden_section_navigation},

@@ -469,6 +469,16 @@ static void settings_matrix_font_returns(void)
     press("Save");
     assert(tracker.active.base_power == 1 && tracker.active.base_toughness == 1);
 
+    press(MTG_SYMBOL_COUNTER);
+    tap(140, 140);
+    change_font_over_current_page(MTG_FONT_MONASPACE_KRYPTON);
+    assert_current_family(label_on(play_screen, "Stat counters"));
+    assert_current_family(label_on(play_screen, "+1/+1"));
+    assert_footer_button("Save");
+    press("Cancel");
+    assert_stats(1, 1);
+    assert_current_family(label_on(panel(STATS), "Counters"));
+
     press_side(180);
     change_font_over_current_page(MTG_FONT_CRIMSON_PRO);
     assert_current_family(label_on(quick_screen, "Quick Token"));

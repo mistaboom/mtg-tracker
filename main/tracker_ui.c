@@ -16,16 +16,17 @@ typedef enum { SECTION_QUANTITY, SECTION_ABILITIES, SECTION_STATS, SECTION_COUNT
 static tracker_state_t *state;
 static lv_obj_t *screen;
 static tracker_section_t focused;
-static enum { PLAY_VIEW, SEARCH_VIEW, BASE_VIEW, NUMBER_VIEW, ERROR_VIEW } view_kind;
+static enum { PLAY_VIEW, SEARCH_VIEW, STATS_VIEW, NUMBER_VIEW, ERROR_VIEW } view_kind;
 static mtg_label_box_t error_message;
 static lv_obj_t *marker_list;
 static mtg_titled_value_t quantity_boxes;
 static struct {
-    int32_t power, toughness;
+    bool counters;
+    int32_t power, toughness, saved_power, saved_toughness;
     number_editor_t editor;
-} base_editor;
-enum { STAT_BASE, STAT_COUNTERS, STAT_TOTAL, STAT_ROWS };
-static mtg_label_box_t stat_rows[STAT_ROWS];
+} stats_editor;
+enum { STAT_BASE, STAT_COUNTERS };
+static mtg_label_box_t stat_values[2], stat_total;
 
 static void play(void);
 
@@ -88,61 +89,58 @@ static void refresh_quantity(bool draw_title)
     else mtg_label_box_set_text(&quantity_boxes.value, number);
 }
 
-static bool has_base_stats(const tracker_record_t *record)
+static bool has_stats(const tracker_record_t *r)
 {
-    return record->base_power != 0 || record->base_toughness != 0;
+    return r->base_power || r->base_toughness || r->power_modifier || r->toughness_modifier;
+}
+
+static void show_pair(const mtg_label_box_t *box, int64_t power, int64_t toughness, bool counters)
+{
+    char text[32];
+    snprintf(text, sizeof(text), counters ? "%+" PRId64 "/%+" PRId64 : "%" PRId64 "/%" PRId64,
+             power, toughness);
+    mtg_label_box_set_text(box, text);
 }
 
 static void refresh_stats(bool draw_base)
 {
-    const tracker_record_t *record = &state->active;
-    bool expanded = focused == SECTION_STATS;
-    bool has_base = has_base_stats(record);
-    bool has_modifiers = record->power_modifier || record->toughness_modifier;
-    if (!expanded && !has_base && !has_modifiers) {
-        mtg_label_box_set_text(&stat_rows[STAT_TOTAL], "Power / Toughness");
+    const tracker_record_t *r = &state->active;
+    if (focused != SECTION_STATS && !has_stats(r)) {
+        mtg_label_box_set_text(&stat_total, "Power / Toughness");
         return;
     }
-    char pair[32];
-    snprintf(pair, sizeof(pair), "%" PRId64 "/%" PRId64,
-             tracker_total_power(record), tracker_total_toughness(record));
-    mtg_label_box_t total = stat_rows[STAT_TOTAL];
-    if (expanded && has_base) {
-        // Keep the labels and the active gesture in place as modifiers cross zero.
-        draw_base = draw_base || lv_obj_is_hidden(stat_rows[STAT_BASE].label);
-        lv_obj_set_hidden(stat_rows[STAT_BASE].label, !has_modifiers);
-        lv_obj_set_hidden(stat_rows[STAT_COUNTERS].label, !has_modifiers);
-        if (has_modifiers) total.height /= 2;
-    }
-    const lv_font_t *previous_font = lv_obj_get_style_text_font(total.label, 0);
-    mtg_label_box_set_text(&total, pair);
-    if (!expanded || !has_base || !has_modifiers) return;
-
-    char base[32], counters[32];
-    snprintf(base, sizeof(base), "%" PRId32 "/%" PRId32, record->base_power, record->base_toughness);
-    snprintf(counters, sizeof(counters), "%+" PRId32 "/%+" PRId32,
-             record->power_modifier, record->toughness_modifier);
-    const char *details[] = {base, counters};
-    const lv_font_t *total_font = lv_obj_get_style_text_font(total.label, 0);
-    // Counter adjustments leave the base unchanged. Its font can still need
-    // refitting when a wider or narrower total changes the space for details.
-    unsigned first = draw_base || previous_font != total_font ? STAT_BASE : STAT_COUNTERS;
-    for (unsigned i = first; i <= STAT_COUNTERS; ++i) {
-        mtg_label_box_t box = stat_rows[i];
-        box.height = LV_MIN(box.height, total_font->line_height - 1);
-        mtg_label_box_set_text(&box, details[i]);
-    }
-    mtg_center_stat_rows(stat_rows);
+    show_pair(&stat_total, tracker_total_power(r), tracker_total_toughness(r), false);
+    if (focused != SECTION_STATS) return;
+    if (draw_base) show_pair(&stat_values[STAT_BASE], r->base_power, r->base_toughness, false);
+    show_pair(&stat_values[STAT_COUNTERS], r->power_modifier, r->toughness_modifier, true);
 }
 
-static void refresh_base_editor(void)
+static void refresh_stats_editor(void)
 {
-    char text[32];
-    snprintf(text, sizeof(text), "%" PRId32 "/%" PRId32, base_editor.power, base_editor.toughness);
-    mtg_label_box_set_text(&base_editor.editor.number, text);
-    bool dirty = base_editor.power != state->active.base_power ||
-                 base_editor.toughness != state->active.base_toughness;
-    mtg_edit_actions_update(base_editor.editor.leave, base_editor.editor.confirm, dirty);
+    show_pair(&stats_editor.editor.number, stats_editor.power, stats_editor.toughness, stats_editor.counters);
+    bool dirty = stats_editor.power != stats_editor.saved_power ||
+                 stats_editor.toughness != stats_editor.saved_toughness;
+    mtg_edit_actions_update(stats_editor.editor.leave, stats_editor.editor.confirm, dirty);
+}
+
+static int32_t rebase_counter(int32_t draft, int32_t saved, int32_t current)
+{
+    int64_t next = (int64_t)draft + current - saved;
+    return (int32_t)LV_CLAMP(INT32_MIN, next, INT32_MAX);
+}
+
+// A transfer can land while the counter editor is covered by another screen.
+// Keep the local adjustment relative to the new balance. Cancel leaves the credit intact.
+static void rebase_stats_editor(void)
+{
+    const tracker_record_t *r = &state->active;
+    if (stats_editor.saved_power == r->power_modifier && stats_editor.saved_toughness == r->toughness_modifier)
+        return;
+    stats_editor.power = rebase_counter(stats_editor.power, stats_editor.saved_power, r->power_modifier);
+    stats_editor.toughness = rebase_counter(stats_editor.toughness, stats_editor.saved_toughness, r->toughness_modifier);
+    stats_editor.saved_power = r->power_modifier;
+    stats_editor.saved_toughness = r->toughness_modifier;
+    refresh_stats_editor();
 }
 
 static void adjust(play_gesture_action_t action, int delta)
@@ -154,9 +152,9 @@ static void adjust(play_gesture_action_t action, int delta)
     } else {
         int power = action == PLAY_ADJUST_TOUGHNESS ? 0 : delta;
         int toughness = action == PLAY_ADJUST_POWER ? 0 : delta;
-        if (view_kind == BASE_VIEW) {
-            if (tracker_shift_pair(&base_editor.power, &base_editor.toughness, power, toughness))
-                refresh_base_editor();
+        if (view_kind == STATS_VIEW) {
+            if (tracker_shift_pair(&stats_editor.power, &stats_editor.toughness, power, toughness))
+                refresh_stats_editor();
         } else if (tracker_shift_stats(&state->active, power, toughness) && persist(false)) {
             refresh_stats(false);
         }
@@ -241,36 +239,56 @@ static void add_counter(lv_event_t *event)
     search("Add counter", keyboard_counters(), SECTION_ABILITIES);
 }
 
-static void finish_base_edit(lv_event_t *event)
+static void finish_stats_edit(lv_event_t *event)
 {
     if ((uintptr_t)lv_event_get_user_data(event) != NUMBER_PICKER_CONFIRM) {
         play();
         return;
     }
-    tracker_set_base_stats(&state->active, base_editor.power, base_editor.toughness);
+    if (stats_editor.counters) {
+        rebase_stats_editor();
+        state->active.power_modifier = stats_editor.power;
+        state->active.toughness_modifier = stats_editor.toughness;
+    } else {
+        tracker_set_base_stats(&state->active, stats_editor.power, stats_editor.toughness);
+    }
     finish_edit();
 }
 
-static void edit_base_stats(lv_event_t *event)
+static void edit_stats(bool counters)
 {
-    (void)event;
     play_gesture_cancel();
-    view_kind = BASE_VIEW;
-    board_diagnostics_page(DIAG_BASE);
+    view_kind = STATS_VIEW;
+    board_diagnostics_page(counters ? DIAG_NUMBER : DIAG_BASE);
     focused = SECTION_STATS;
-    base_editor.power = state->active.base_power;
-    base_editor.toughness = state->active.base_toughness;
+    const tracker_record_t *r = &state->active;
+    stats_editor.counters = counters;
+    stats_editor.saved_power = stats_editor.power = counters ? r->power_modifier : r->base_power;
+    stats_editor.saved_toughness = stats_editor.toughness = counters ? r->toughness_modifier : r->base_toughness;
     lv_obj_clean(screen);
 
-    lv_obj_t *body = number_editor_create(screen, "Base stats", "Save", finish_base_edit, &base_editor.editor);
+    lv_obj_t *body = number_editor_create(screen, counters ? "Stat counters" : "Base stats", "Save",
+                                          finish_stats_edit, &stats_editor.editor);
     if (!body) {
         play();
         return;
     }
     play_gesture_attach(body, PLAY_GESTURE_STAT_EDITOR, adjust);
-    refresh_base_editor();
+    refresh_stats_editor();
     // Another touch sample can arrive before LVGL's next display refresh.
     lv_obj_update_layout(screen);
+}
+
+static void edit_base_stats(lv_event_t *event)
+{
+    (void)event;
+    edit_stats(false);
+}
+
+static void edit_stat_counters(lv_event_t *event)
+{
+    (void)event;
+    edit_stats(true);
 }
 
 static struct {
@@ -345,7 +363,7 @@ static void draw_quantity(const section_view_t *view)
 static void draw_abilities(const section_view_t *view)
 {
     const tracker_record_t *record = &state->active;
-    int right = section_edit_and_add(view, add_ability, add_counter);
+    int right = section_base_controls(view, add_ability, add_counter, NULL);
     if (view->expanded && record->used) {
         int inset = mtg_action_inset(view->width);
         marker_list = play_marker_list(view->panel, record, inset, view->top,
@@ -364,18 +382,18 @@ static void draw_abilities(const section_view_t *view)
 
 static void draw_stats(const section_view_t *view)
 {
-    int right = section_edit_button(view, edit_base_stats);
-    int height = view->bottom - view->top;
-    if (view->expanded && has_base_stats(&state->active)) {
-        for (unsigned i = STAT_BASE; i <= STAT_COUNTERS; ++i)
-            stat_rows[i] = text_box(view, right, view->top, view->top + height / 4, MTG_STAT_DETAIL);
+    int right = section_base_controls(view, edit_base_stats, edit_stat_counters, stat_values);
+    if (view->expanded) {
+        int left = MTG_SECTION_EDGE;
+        stat_total = mtg_label_box(view->panel, left, view->top, right - left, view->bottom - view->top,
+                                   MTG_SECTION_NUMBER, true);
+        // Split vertical swipes at the displayed pair. The whole panel still accepts taps and holds.
+        play_gesture_attach_stats(view->panel, left + (right - left) / 2, adjust);
+    } else {
+        stat_total = text_box(view, right, view->top, view->bottom,
+                              has_stats(&state->active) ? MTG_SECTION_NUMBER : MTG_SECTION_TITLE);
     }
-    const tracker_record_t *record = &state->active;
-    bool numbered = view->expanded || has_base_stats(record) || record->power_modifier || record->toughness_modifier;
-    stat_rows[STAT_TOTAL] = text_box(view, right, view->top, view->top + height,
-                                    numbered ? MTG_SECTION_NUMBER : MTG_SECTION_TITLE);
     refresh_stats(true);
-    if (view->expanded) play_gesture_attach(view->panel, PLAY_GESTURE_STATS, adjust);
 }
 
 static void play(void)
@@ -408,13 +426,12 @@ static void refresh_play_in_place(void)
     if (marker_list) lv_obj_scroll_to_y(marker_list, y, LV_ANIM_OFF);
 }
 
-// A credit can arrive while a keyboard, number picker or base edit is open.
+// A credit can arrive while a keyboard, number picker or stat edit is open.
 // Those editors apply their draft to the live record when the player finishes.
 void tracker_ui_balance_changed(void)
 {
     if (view_kind != PLAY_VIEW) {
-        // Incoming credits only append or increase markers. Carry the change
-        // into the open draft exactly once, even behind Settings or Receive.
+        if (view_kind == STATS_VIEW && stats_editor.counters) rebase_stats_editor();
         if (marker_editor.page) {
             int32_t value = tracker_marker_value(&state->active, marker_editor.index);
             number_picker_rebase_marker(screen, UINT16_MAX, value);
@@ -430,7 +447,7 @@ void tracker_ui_refit(void)
     switch (view_kind) {
     case PLAY_VIEW: refresh_play_in_place(); break;
     case SEARCH_VIEW: keyboard_refit(); break;
-    case BASE_VIEW: number_editor_refit(&base_editor.editor); break;
+    case STATS_VIEW: number_editor_refit(&stats_editor.editor); break;
     case NUMBER_VIEW: number_picker_refit(screen); break;
     case ERROR_VIEW:
         mtg_label_box_refit(&error_message);

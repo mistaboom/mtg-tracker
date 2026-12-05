@@ -1,5 +1,5 @@
 #pragma once
-#include "lvgl.h"
+#include "ui_theme.h"
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -15,8 +15,11 @@ typedef struct {
 // Place the shared edit control on the right. Returns the exclusive content
 // edge to its left, including a gap. A tap sends the section index to on_edit.
 int section_edit_button(const section_view_t *view, lv_event_cb_t on_edit);
-// Add a second action under the pencil while expanded.
-int section_edit_and_add(const section_view_t *view, lv_event_cb_t on_edit, lv_event_cb_t on_add);
+// Collapsed sections keep the pencil. Expanded sections label both actions.
+// For stats, pass two output boxes for the base and counter values. Pass NULL
+// for abilities. Returns the exclusive right edge for the section content.
+int section_base_controls(const section_view_t *view, lv_event_cb_t base, lv_event_cb_t counter,
+                          mtg_label_box_t *values);
 
 typedef struct {
     bool visible;

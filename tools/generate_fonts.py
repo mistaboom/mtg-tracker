@@ -128,9 +128,27 @@ def matched_face(source, family, size, reference):
     return result
 
 
-def generate_face(credit, name, size, chars, face, bounds):
+def counter_stack(size, bounds):
+    # Three overlapping discs with a plus on the top one. Center the symbol
+    # in the shared text line so the same glyph also fits the round button.
+    scale = 8
+    image = Image.new("L", (24 * scale, 23 * scale))
+    draw = ImageDraw.Draw(image)
+    for y in (10, 5, 0):
+        draw.rounded_rectangle((0, y * scale, image.width - 1, (y + 13) * scale - 1),
+                               radius=6 * scale, fill=0, outline=255, width=2 * scale)
+    cx, cy = image.width // 2, 13 * scale // 2
+    for dx, dy in ((4 * scale, scale), (scale, 3 * scale)):
+        draw.rectangle((cx - dx, cy - dy, cx + dx - 1, cy + dy - 1), fill=255)
+    height = round(size * image.height / image.width)
+    image = image.resize((size, height), Image.Resampling.LANCZOS)
+    return image, 0, (sum(bounds) - height) // 2, size * 16
+
+
+def generate_face(credit, name, size, face, bounds, fallback=None):
     top, descent = bounds
     ascent = -top
+    chars = [ord(ch) for ch in face]
     bitmap = bytearray()
     glyphs = ["    {0},"]
     for image, x, y, advance in face.values():
@@ -157,9 +175,11 @@ def generate_face(credit, name, size, chars, face, bounds):
         "    .glyph_bitmap=glyph_bitmap, .glyph_dsc=glyph_dsc, .cmaps=cmaps,",
         "    .cmap_num=1, .bpp=4, .bitmap_format=LV_FONT_FMT_TXT_PLAIN",
         "};",
+        *([f"LV_FONT_DECLARE({fallback});"] if fallback else []),
         f"const lv_font_t {name} = {{",
         "    .get_glyph_dsc=lv_font_get_glyph_dsc_fmt_txt, .get_glyph_bitmap=lv_font_get_bitmap_fmt_txt,",
         f"    .line_height={ascent+descent}, .base_line={descent},",
+        *([f"    .fallback=&{fallback},"] if fallback else []),
         "    .static_bitmap=1, .dsc=&font_dsc",
         "};", "",
     ]
@@ -183,7 +203,16 @@ def generated_files():
             name = f"{prefix}_{size}"
             model = reference[size]
             face = model if prefix == "mtg_font" else matched_face(source, family, size, model)
-            yield f"{name}.c", generate_face(credit, name, size, chars, face, line_bounds(model))
+            bounds = line_bounds(model)
+            fallback = None
+            if chars == TEXT_CHARS:
+                # Store each icon bitmap once. All families have matching line
+                # metrics, so LVGL can use the default face for this symbol.
+                if prefix == "mtg_font":
+                    face = {**face, "\ue000": counter_stack(size, bounds)}
+                else:
+                    fallback = f"mtg_font_{size}"
+            yield f"{name}.c", generate_face(credit, name, size, face, bounds, fallback)
             declarations.append(f"LV_FONT_DECLARE({name});")
             cmake.append(f'    "${{CMAKE_CURRENT_LIST_DIR}}/{name}.c"')
             names.append("&" + name)

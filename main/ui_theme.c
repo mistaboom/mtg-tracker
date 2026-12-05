@@ -114,7 +114,7 @@ typedef struct {
 #define HEADING_STYLE {INK_TEXT, MTG_TEXT_BODY, MTG_TEXT_DISPLAY}
 static const text_style_t text_styles[] = {
     [MTG_SECTION_TITLE]   = TITLE_STYLE,
-    [MTG_STAT_DETAIL]     = TITLE_STYLE,
+    [MTG_STAT_DETAIL]     = {INK_TEXT, MTG_TEXT_BODY, MTG_TEXT_BODY},
     [MTG_SECTION_NAME]    = {INK_TITLE, MTG_TEXT_BODY, MTG_TEXT_DISPLAY},
     [MTG_SECTION_NUMBER]  = {INK_ACCENT, MTG_TEXT_EMPHASIS, 0},
     [MTG_SECTION_SUMMARY] = {INK_TITLE, MTG_TEXT_TITLE, MTG_TEXT_TITLE},
@@ -546,14 +546,14 @@ static lv_obj_t *mtg_text_button(lv_obj_t *parent, const char *text, int32_t wid
     return button;
 }
 
-static lv_obj_t *section_icon(lv_obj_t *parent, const char *symbol)
+static lv_obj_t *section_icon(lv_obj_t *parent, const char *symbol, const lv_font_t *font)
 {
     lv_obj_t *button = mtg_button_create(parent, MTG_EDIT_SIZE, MTG_EDIT_SIZE, false);
     lv_obj_set_style_radius(button, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_border_width(button, MTG_HAIRLINE_WIDTH, 0);
     bind_color(button, BORDER_TITLE, 0);
     lv_obj_set_style_border_opa(button, LV_OPA_50, 0);
-    lv_obj_t *icon = mtg_label_create(button, symbol, LV_FONT_DEFAULT);
+    lv_obj_t *icon = mtg_label_create(button, symbol, font);
     bind_color(icon, INK_TITLE, 0);
     lv_obj_center(icon);
     return button;
@@ -561,12 +561,12 @@ static lv_obj_t *section_icon(lv_obj_t *parent, const char *symbol)
 
 lv_obj_t *mtg_edit_button_create(lv_obj_t *parent)
 {
-    return section_icon(parent, LV_SYMBOL_EDIT);
+    return section_icon(parent, LV_SYMBOL_EDIT, LV_FONT_DEFAULT);
 }
 
 lv_obj_t *mtg_add_button_create(lv_obj_t *parent)
 {
-    return section_icon(parent, LV_SYMBOL_PLUS);
+    return section_icon(parent, MTG_SYMBOL_COUNTER, MTG_FONT_BODY);
 }
 
 // Horizontal and vertical clearance from a label's center to the display edges.
@@ -677,34 +677,6 @@ void mtg_label_box_set_text(const mtg_label_box_t *box, const char *text)
 void mtg_label_box_refit(const mtg_label_box_t *box)
 {
     mtg_label_box_set_text(box, lv_label_get_text(box->label));
-}
-
-void mtg_center_stat_rows(const mtg_label_box_t rows[3])
-{
-    enum { ROW_COUNT = 3 };
-    int height[ROW_COUNT], bearing[ROW_COUNT];
-    int stack_height = (ROW_COUNT - 1) * MTG_STAT_GAP;
-    for (unsigned i = 0; i < ROW_COUNT; ++i) {
-        const lv_font_t *font = lv_obj_get_style_text_font(rows[i].label, 0);
-        // A slash can be shorter than the digits. Measure the visible ink
-        // across the entire numeric alphabet so the stack stays still on taps.
-        int top = 0, bottom = 0;
-        for (const char *p = "/+-0123456789"; *p; ++p) {
-            lv_font_glyph_dsc_t glyph;
-            if (!lv_font_get_glyph_dsc(font, &glyph, *p, 0)) continue;
-            top = LV_MAX(top, glyph.box_h + glyph.ofs_y);
-            bottom = LV_MIN(bottom, glyph.ofs_y);
-        }
-        height[i] = top - bottom;
-        bearing[i] = font->line_height - font->base_line - top;
-        stack_height += height[i];
-    }
-    lv_obj_t *panel = lv_obj_get_parent(rows[0].label);
-    int y = (lv_obj_get_content_height(panel) - stack_height) / 2;
-    for (unsigned i = 0; i < ROW_COUNT; ++i) {
-        lv_obj_set_y(rows[i].label, y - bearing[i]);
-        y += height[i] + MTG_STAT_GAP;
-    }
 }
 
 void mtg_titled_value_set_text(const mtg_titled_value_t *boxes, const char *title, const char *value)

@@ -40,8 +40,21 @@ static void check_metrics(unsigned id, unsigned px)
     lv_font_glyph_dsc_t multiply = glyph(face, 0xd7);
     if (mono) assert(multiply.adv_w == zero.adv_w);
 
+    if (px <= 80) {
+        // Every text face shares the same stack bitmap at its own size.
+        lv_font_glyph_dsc_t stack;
+        assert(lv_font_get_glyph_dsc(face, &stack, 0xe000, 0));
+        assert(!stack.is_placeholder && stack.resolved_font == reference);
+        assert(stack.box_w == px && stack.box_h && lv_font_get_glyph_static_bitmap(&stack));
+        assert(stack.ofs_y >= -face->base_line);
+        assert(stack.ofs_y + stack.box_h <= face->line_height - face->base_line);
+        lv_point_t size;
+        lv_text_get_size(&size, MTG_SYMBOL_COUNTER, face, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_EXPAND);
+        assert(size.x == stack.adv_w);
+    }
+
     if (px == 136) {
-        // The expanded stats panel reserves equal space on both sides for the edit button.
+        // A common power/toughness pair fits beside the expanded controls.
         lv_point_t size;
         lv_text_get_size(&size, "3/3", face, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_EXPAND);
         assert(size.x > 0 && size.x <= 304);

@@ -294,7 +294,7 @@ static void matrix_apply_catalog(void)
                     if (mode == 2) assert(tracker_confirm_name(&tracker.active, "Rabbit", TRACK_CREATURE));
                     if (mode == 3) {
                         focus(ABILITIES);
-                        matrix_click(LV_SYMBOL_PLUS);
+                        matrix_click(MTG_SYMBOL_COUNTER);
                     } else matrix_hit(section_edit(mode == 0 ? QUANTITY : ABILITIES));
                     matrix_pick_catalog_entry(entry->name);
                     if (allowed & (allowed - 1)) matrix_click(action == VOC_CREATURE ? "Creature" : "Noncreature");
@@ -341,7 +341,7 @@ static void matrix_marker_limits(void)
         assert(tracker_add_marker(&tracker.active, "Flying", MARK_COUNTER));
         tracker.active.markers[0].amount = UINT16_MAX;
         focus(ABILITIES);
-        matrix_click("+ Flying ×65535");
+        matrix_click(PLAY_COUNTER_PREFIX "Flying ×65535");
         matrix_marker_editor("Flying", "65535");
         assert(label_on(play_screen, "Limit reached"));
         tap(240, 140);
@@ -350,17 +350,17 @@ static void matrix_marker_limits(void)
         assert(label_on(play_screen, "65534") && tracker.active.markers[0].amount == UINT16_MAX);
         matrix_click("Cancel");
         assert(tracker.active.markers[0].amount == UINT16_MAX);
-        matrix_click(LV_SYMBOL_PLUS);
+        matrix_click(MTG_SYMBOL_COUNTER);
         matrix_pick_catalog_entry("Flying");
         assert(label_on(play_screen, "Counter limit reached"));
         assert(tracker.active.used == 1 && tracker.active.markers[0].amount == UINT16_MAX);
         matrix_click("Close");
         matrix_click("Cancel");
-        matrix_click("+ Flying ×65535");
+        matrix_click(PLAY_COUNTER_PREFIX "Flying ×65535");
         tap(240, 290);
         matrix_click("Save");
         assert(tracker.active.markers[0].amount == UINT16_MAX - 1);
-        matrix_click("+ Flying ×65534");
+        matrix_click(PLAY_COUNTER_PREFIX "Flying ×65534");
         tap(240, 140);
         assert(label_on(play_screen, "Limit reached"));
         matrix_click("Save");
@@ -385,7 +385,7 @@ static void matrix_marker_limits(void)
         matrix_marker_editor("Flying", "2");
         tap(240, 290);
         matrix_click("Save");
-        matrix_click(LV_SYMBOL_PLUS);
+        matrix_click(MTG_SYMBOL_COUNTER);
         matrix_pick_catalog_entry("Shield");
         assert(label_on(play_screen, "Marker limit reached"));
         matrix_click("Close");
@@ -406,7 +406,7 @@ static void matrix_marker_limits(void)
         assert(label_on(play_screen, "Remove this entry?") && tracker.active.used == TRACKER_MARKERS);
         matrix_click("Remove");
         assert(tracker.active.used == TRACKER_MARKERS - 1 && !button("Flying"));
-        matrix_click(LV_SYMBOL_PLUS);
+        matrix_click(MTG_SYMBOL_COUNTER);
         matrix_pick_catalog_entry("Shield");
         assert(tracker.active.used == TRACKER_MARKERS && tracker_find_marker(&tracker.active, "Shield", MARK_COUNTER) >= 0);
 
@@ -417,8 +417,8 @@ static void matrix_marker_limits(void)
         assert(tracker_add_marker(&tracker.active, "Flying", MARK_ABILITY));
         assert(tracker_add_marker(&tracker.active, "Flying", MARK_COUNTER));
         focus(ABILITIES);
-        assert(button("Flying") && button("+ Flying"));
-        matrix_click("+ Flying");
+        assert(button("Flying") && button(PLAY_COUNTER_PREFIX "Flying"));
+        matrix_click(PLAY_COUNTER_PREFIX "Flying");
         matrix_marker_editor("Flying", "1");
         assert(label_on(play_screen, "Counter"));
         matrix_click("Make ability");
@@ -428,13 +428,13 @@ static void matrix_marker_limits(void)
         assert_editor_actions(false, false);
         matrix_click("Make ability");
         matrix_click("Cancel");
-        assert(button("Flying") && button("+ Flying"));
+        assert(button("Flying") && button(PLAY_COUNTER_PREFIX "Flying"));
         matrix_click("Flying");
         matrix_click("Make counter");
         tap(240, 140);
         matrix_click("Save");
-        assert(tracker.active.used == 1 && button("+ Flying ×3") && !button("Flying"));
-        matrix_click("+ Flying ×3");
+        assert(tracker.active.used == 1 && button(PLAY_COUNTER_PREFIX "Flying ×3") && !button("Flying"));
+        matrix_click(PLAY_COUNTER_PREFIX "Flying ×3");
         matrix_click("Make ability");
         matrix_click("Save");
         assert(button("Flying ×3") && !counter_available(&tracker.active, "Flying"));
@@ -580,19 +580,19 @@ static void matrix_number_touch_gaps(void)
     tracker_ui_reset();
     assert(tracker_add_marker(&tracker.active, "Flying", MARK_COUNTER));
     focus(ABILITIES);
-    assert(button("+ Flying"));
-    lv_point_t row = center(button("+ Flying"));
+    assert(button(PLAY_COUNTER_PREFIX "Flying"));
+    lv_point_t row = center(button(PLAY_COUNTER_PREFIX "Flying"));
     finger_down(row.x, row.y);
     finger_move(row.x, row.y + 100);
     finger_up();
-    assert(button("+ Flying") && !button("Cancel") && section_expanded(ABILITIES));
+    assert(button(PLAY_COUNTER_PREFIX "Flying") && !button("Cancel") && section_expanded(ABILITIES));
     finger_down(row.x, row.y);
     lv_indev_wait_release(touch);
     finger_up();
-    assert(button("+ Flying") && !button("Cancel"));
+    assert(button(PLAY_COUNTER_PREFIX "Flying") && !button("Cancel"));
     finger_down(row.x, row.y);
     step(750);
-    assert(button("+ Flying") && !button("Cancel"));
+    assert(button(PLAY_COUNTER_PREFIX "Flying") && !button("Cancel"));
     finger_up();
     assert(label_on(play_screen, "1"));
     assert_editor_actions(false, false);
@@ -614,7 +614,7 @@ static void matrix_marker_rebase(void)
     tracker_ui_reset();
     assert(tracker_add_marker(&tracker.active, "Shield", MARK_COUNTER));
     focus(ABILITIES);
-    matrix_click("+ Shield");
+    matrix_click(PLAY_COUNTER_PREFIX "Shield");
     assert(!button("Make ability"));
     assert_editor_actions(false, false);
 
@@ -635,7 +635,27 @@ static void matrix_marker_rebase(void)
     assert(label_on(play_screen, "3"));
     assert_editor_actions(false, false);
     matrix_click("Back");
-    assert(button("+ Shield ×3"));
+    assert(button(PLAY_COUNTER_PREFIX "Shield ×3"));
+    tracker_ui_reset();
+}
+
+static void matrix_stat_counter_rebase(void)
+{
+    tracker_ui_reset();
+    assert(tracker_set_base_stats(&tracker.active, 1, 1));
+    focus(STATS);
+    for (unsigned save = 0; save < 2; ++save) {
+        matrix_click(MTG_SYMBOL_COUNTER);
+        tap(240, 140); // Unsaved local increment.
+        assert(tracker_shift_stats(&tracker.active, 1, 1));
+        tracker_ui_balance_changed();
+        tracker_ui_balance_changed(); // The same credit is applied just once.
+        assert(label_on(play_screen, save ? "+3/+3" : "+2/+2"));
+        assert_editor_actions(true, false);
+        matrix_click(save ? "Save" : "Cancel");
+        assert(tracker.active.base_power == 1 && tracker.active.base_toughness == 1);
+        assert_stats(save ? 4 : 2, save ? 4 : 2);
+    }
     tracker_ui_reset();
 }
 
@@ -655,6 +675,7 @@ static void test_play_matrix(void)
     matrix_marker_limits();
     matrix_number_boundaries();
     matrix_marker_rebase();
+    matrix_stat_counter_rebase();
     matrix_number_touch_gaps();
     matrix_apply_catalog();
     lv_obj_t *catalog = mtg_screen_create();

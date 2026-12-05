@@ -25,6 +25,9 @@ typedef enum {
 // Attach once to a section. A touch is interpreted relative to that section's
 // bounds at press time. Interactive children can handle their own events.
 void play_gesture_attach(lv_obj_t *surface, play_gesture_mode_t mode, play_gesture_cb_t cb);
+// A side column can move the displayed power/toughness pair off center.
+// Split vertical swipes at this local x coordinate without shrinking the tap area.
+void play_gesture_attach_stats(lv_obj_t *surface, int split_x, play_gesture_cb_t cb);
 // A modal editor uses the same upper/lower count taps and holds, ignores
 // horizontal drags, and receives its own surface for per-editor state.
 typedef void (*play_count_editor_cb_t)(lv_obj_t *surface, int delta);

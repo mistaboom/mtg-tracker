@@ -489,7 +489,7 @@ static void offer_over_nested_editors(void)
     // Credit the saved balance and carry the unsaved +1 through both
     // overlays, preserving the foreground brightness draft as well.
     focus(ABILITIES);
-    press("+ Shield");
+    press(PLAY_COUNTER_PREFIX "Shield");
     assert(label_on(play_screen, "1"));
     tap(240, 140);
     assert(label_on(play_screen, "2") && counter_available(&tracker.active, "Shield") == 1);
@@ -506,10 +506,10 @@ static void offer_over_nested_editors(void)
     press("Done");
     assert(label_on(play_screen, "3") && counter_available(&tracker.active, "Shield") == 2);
     press("Save");
-    assert(button("+ Shield ×3") && counter_available(&tracker.active, "Shield") == 3);
+    assert(button(PLAY_COUNTER_PREFIX "Shield ×3") && counter_available(&tracker.active, "Shield") == 3);
 
     // Cancel discards the local decrement while retaining the new credit.
-    press("+ Shield ×3");
+    press(PLAY_COUNTER_PREFIX "Shield ×3");
     tap(240, 290);
     assert(label_on(play_screen, "2") && counter_available(&tracker.active, "Shield") == 3);
     assert(transfer_send(&peer.tx, &one) == TX_OK);
@@ -519,7 +519,7 @@ static void offer_over_nested_editors(void)
     assert_offer_closed(play_screen);
     assert(label_on(play_screen, "3") && counter_available(&tracker.active, "Shield") == 4);
     press("Cancel");
-    assert(button("+ Shield ×4") && counter_available(&tracker.active, "Shield") == 4);
+    assert(button(PLAY_COUNTER_PREFIX "Shield ×4") && counter_available(&tracker.active, "Shield") == 4);
     reset_tracker();
 }
 
