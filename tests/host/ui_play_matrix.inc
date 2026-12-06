@@ -596,11 +596,13 @@ static void matrix_number_touch_gaps(void)
     finger_up();
     assert(label_on(play_screen, "1"));
     assert_editor_actions(false, false);
-    finger_down(240, 140);
+    lv_point_t title = center(label_on(play_screen, "Flying"));
+    finger_down(title.x, title.y);
     step(1200);
     finger_up();
     assert(label_on(play_screen, "21"));
-    finger_down(240, 290);
+    lv_point_t hint = center(label_on(play_screen, "Counter"));
+    finger_down(hint.x, hint.y);
     step(700);
     finger_up();
     assert(label_on(play_screen, "11") && tracker.active.markers[0].amount == 1);

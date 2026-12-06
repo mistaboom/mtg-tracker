@@ -83,13 +83,15 @@ static lv_obj_t *editor_layout(lv_obj_t *page, const char *title, const char *co
     int height = bottom - MTG_PAGE_TITLE_BOTTOM;
     if (inner_width < 2 * MTG_MIN_TOUCH + MTG_ACTION_GAP || height < 2 * MTG_MIN_TOUCH) return NULL;
 
-    editor->title = mtg_page_title(page, title);
+    // Keep the visual layout between the title and actions. The gesture
+    // surface spans the page so its midpoint never depends on the buttons.
     lv_obj_t *surface = lv_obj_create(page);
     if (!surface) return NULL;
     lv_obj_remove_style_all(surface);
-    lv_obj_set_pos(surface, 0, MTG_PAGE_TITLE_BOTTOM);
-    lv_obj_set_size(surface, width, height);
-    editor->number = mtg_role_box(surface, "", margin, 0, inner_width, height, MTG_SECTION_NUMBER, true);
+    lv_obj_set_size(surface, lv_pct(100), lv_pct(100));
+    editor->title = mtg_page_title(page, title);
+    editor->number = mtg_role_box(surface, "", margin, MTG_PAGE_TITLE_BOTTOM, inner_width, height,
+                                  MTG_SECTION_NUMBER, true);
 
     editor->alternate = alternate_label
         ? mtg_row_action(page, alternate_label, bottom, MTG_SLOT_FULL,
@@ -99,6 +101,9 @@ static lv_obj_t *editor_layout(lv_obj_t *page, const char *title, const char *co
                                       done, NUMBER_PICKER_CANCEL);
     editor->confirm = mtg_footer_action(page, confirm_label, MTG_SLOT_RIGHT, MTG_ACTION_PRIMARY,
                                         done, NUMBER_PICKER_CONFIRM);
+    mtg_action_press_on_face(editor->leave);
+    mtg_action_press_on_face(editor->confirm);
+    if (editor->alternate) mtg_action_press_on_face(editor->alternate);
     return surface;
 }
 
@@ -179,14 +184,14 @@ bool number_picker_open(lv_obj_t *parent, const number_picker_config_t *config)
     }
     if (config->edit_marker) {
         picker->saved = picker->value;
-        // The hint is inside the lower tap target. Reserve equal space above
-        // the value so its center always marks the split between + and -.
+        // Keep the value centered in the available space when showing a hint.
         int height = picker->editor.number.height;
         int inset = LV_MIN(MTG_CAPTION_HEIGHT, height / 4);
         picker->editor.number.top += inset;
         picker->editor.number.height -= 2 * inset;
         lv_obj_update_layout(page);
-        picker->hint = mtg_page_caption(surface, height - inset, inset, MTG_CAPTION, "");
+        int hint_top = picker->editor.number.top + picker->editor.number.height;
+        picker->hint = mtg_page_caption(surface, hint_top, inset, MTG_CAPTION, "");
     }
     refresh(picker);
 

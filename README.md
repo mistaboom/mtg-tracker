@@ -76,7 +76,9 @@ Open **Font** to preview the lettering and digits, choose a [typeface](assets/fo
 
 With compatible group members, each saved setting travels independently, including Font, Theme and Brightness. A tracker keeps the original edit time and writer when it relays a change. When clocks cannot establish the order, members use a consistent tie-break. See [shared preferences and upgrade compatibility](docs/shared-preferences.md).
 
-To change an existing counter or ability, tap its name. Tap the upper half to increase the number or the lower half to decrease it. Hold to repeat. To delete the entry, lower the quantity to zero and tap **Remove**.
+In full-screen number editors, tap anywhere in the upper half to increase or the lower half to decrease. Hold to repeat. The split stays at the center of the screen, even with extra buttons. Titles and gaps between buttons count as open space. A gesture stays with the control where it started. On the tracker itself, each section keeps its own touch area.
+
+To change an existing counter or ability, tap its name. To delete the entry, lower the quantity to zero and tap **Remove**.
 
 * **Play offline.** Counters and dice work without a router. Choose **Wi-Fi → Disconnect** to skip router connections and keep nearby group play. Choose **Resume Wi-Fi** to reconnect.
 * **Choose a visible network.** Open **Wi-Fi → Find network**. Pick a 2.4 GHz network. If names repeat, check the channel and access point. Enter the password on the tracker and tap **Connect**.

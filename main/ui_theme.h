@@ -199,6 +199,8 @@ static inline int mtg_action_inset(int width)
 // Row zero sits at the bottom. Stack additional actions above it.
 int mtg_action_y(lv_obj_t *parent, unsigned above);
 void mtg_action_set_text(lv_obj_t *button, const char *text);
+// Let the surface behind a button receive presses in gaps and rounded corners.
+void mtg_action_press_on_face(lv_obj_t *button);
 // Leave and Save retain their geometry, event handlers and any press guards.
 void mtg_edit_actions_update(lv_obj_t *leave, lv_obj_t *save, bool dirty);
 lv_obj_t *mtg_overlay_action(lv_obj_t *panel, const char *text, mtg_action_slot_t slot,

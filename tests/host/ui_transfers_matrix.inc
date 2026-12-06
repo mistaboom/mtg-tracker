@@ -65,13 +65,12 @@ static void assert_transfer_pinned(void)
 
 static void transfer_amount_touch(const char *before, bool up, unsigned hold_ms, const char *after)
 {
-    lv_obj_t *value = label_on(transfer_screen, before);
-    assert(value);
-    lv_area_t area;
-    lv_obj_get_coords(lv_obj_get_parent(value), &area);
-    int x = area.x1 + lv_area_get_width(&area) / 2;
-    int y = area.y1 + lv_area_get_height(&area) * (up ? 1 : 3) / 4;
-    finger_down(x, y);
+    assert(label_on(transfer_screen, before));
+    // Exercise the entire height, independently of the visible number.
+    int mid = MTG_SCREEN_SIZE / 2;
+    int y = up ? mid - 1 : mid;
+    if (hold_ms) y = up ? MTG_TITLE_TOP + MTG_TITLE_HEIGHT / 2 : MTG_SCREEN_SIZE - 1;
+    finger_down(mid, y);
     step(hold_ms);
     finger_up();
     assert(label_on(transfer_screen, after));

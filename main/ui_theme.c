@@ -485,6 +485,23 @@ static void remember_overlay_tap(lv_event_t *event)
     overlay_tick = lv_tick_get();
 }
 
+static void hit_button_face(lv_event_t *event)
+{
+    lv_obj_t *button = lv_event_get_current_target(event);
+    // Once the button owns the press, keep the normal release tolerance.
+    if (lv_indev_get_active_obj() == button) return;
+    lv_hit_test_info_t *hit = lv_event_get_hit_test_info(event);
+    lv_area_t face;
+    lv_obj_get_coords(button, &face);
+    hit->res = lv_area_is_point_on(&face, hit->point, lv_obj_get_style_radius(button, 0));
+}
+
+void mtg_action_press_on_face(lv_obj_t *button)
+{
+    lv_obj_set_adv_hittest(button, true);
+    lv_obj_add_event_cb(button, hit_button_face, LV_EVENT_HIT_TEST, NULL);
+}
+
 static void check_button_release(lv_event_t *event)
 {
     lv_indev_t *pointer = lv_event_get_indev(event);

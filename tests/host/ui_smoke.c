@@ -1167,18 +1167,38 @@ static void test_base_stats_editor(void)
     assert(lv_color_eq(lv_obj_get_style_text_color(label_on(play_screen, "0/0"), 0), mtg_palette().accent));
     assert_editor_actions(false, false);
     lv_obj_t *leave = button("Back"), *confirm = button("Save");
-    lv_point_t disabled = center(confirm);
-    tap(disabled.x, disabled.y);
+    lv_point_t confirm_at = center(confirm);
+    tap(confirm_at.x, confirm_at.y);
     assert_editor_actions(false, false);
-    tap(140, 140);
+
+    // The title and the visible space between footer actions both adjust.
+    lv_point_t title = center(heading);
+    tap(title.x, title.y);
+    assert(label_on(play_screen, "1/1"));
+    int mid = MTG_SCREEN_SIZE / 2;
+    tap(mid, footer_midpoint);
+    assert(label_on(play_screen, "0/0"));
+    // The unpainted corner of a rounded button is also open space.
+    lv_area_t face;
+    lv_obj_get_coords(confirm, &face);
+    tap(face.x1, face.y1);
+    assert(label_on(play_screen, "-1/-1"));
+    tap(mid, 0);
+    assert(label_on(play_screen, "0/0"));
+    tap(mid, 0);
+    assert(label_on(play_screen, "1/1"));
+    tap(mid, MTG_SCREEN_SIZE - 1);
+    assert(label_on(play_screen, "0/0"));
+
+    tap(mid, mid - 1);
     assert(label_on(play_screen, "1/1"));
     assert_editor_actions(true, false);
     assert(button("Cancel") == leave && button("Save") == confirm);
-    tap(340, 300);
+    tap(mid, mid);
     assert(label_on(play_screen, "0/0"));
     assert_editor_actions(false, false);
-    swipe(140, 300, 140, 140);
-    swipe(340, 140, 340, 300);
+    swipe(mid - 1, 300, mid - 1, 140);
+    swipe(mid, title.y, mid, 300);
     assert(label_on(play_screen, "1/-1"));
     finger_down(140, 300);
     step(700);
@@ -1188,10 +1208,13 @@ static void test_base_stats_editor(void)
     step(1200);
     finger_up();
     assert(label_on(play_screen, "11/9"));
-    finger_down(140, 140);
-    finger_move(140, 300);
+    // A slide that starts left of center still adjusts power while held
+    // over Save. Releasing there must leave the draft open.
+    finger_down(mid - 1, title.y);
+    finger_move(confirm_at.x, confirm_at.y);
     step(700);
     finger_up();
+    assert(label_on(play_screen, "1/9") && button("Save"));
     finger_down(340, 300);
     finger_move(340, 140);
     step(700);
@@ -1295,7 +1318,11 @@ static void test_stat_counter_editor(void)
     press_edit(QUANTITY);
     select_suggestion("Merfolk");
     focus(STATS);
-    tap_panel(STATS, 40, 35);
+    // The tracker still splits each section locally. This tap is below
+    // screen center but above the midpoint of the expanded stats section.
+    lv_point_t upper = panel_point(STATS, 40, 35);
+    assert(upper.y > MTG_SCREEN_SIZE / 2);
+    tap(upper.x, upper.y);
     assert_stats(1, 1); // A 0/0 base with +1/+1 must expose both values.
     screenshot("sections-zero-base-counter.ppm");
 
@@ -1320,8 +1347,10 @@ static void test_stat_counter_editor(void)
 
     lv_point_t icon = center(label_on(panel(STATS), MTG_SYMBOL_COUNTER));
     tap(icon.x, icon.y);
-    assert(label_on(play_screen, "Stat counters"));
-    swipe(140, 140, 140, 300);
+    lv_obj_t *heading = label_on(play_screen, "Stat counters");
+    assert(heading);
+    lv_point_t title = center(heading);
+    swipe(MTG_SCREEN_SIZE / 2 - 1, title.y, MTG_SCREEN_SIZE / 2 - 1, 300);
     assert(label_on(play_screen, "+0/+2"));
     finger_down(240, 290);
     step(700);
@@ -1412,6 +1441,12 @@ static void test_numbered_abilities(void)
     press_edit(ABILITIES);
     select_suggestion("Vanishing");
     screenshot("optional-ability.ppm");
+    // The extra button shifts the visible number, but never the tap split.
+    int mid = MTG_SCREEN_SIZE / 2;
+    tap(mid, mid - 1);
+    assert(label_on(play_screen, "2"));
+    tap(mid, mid);
+    assert(label_on(play_screen, "1"));
     press("No number");
     assert(button("Vanishing"));
     press_edit(ABILITIES);
