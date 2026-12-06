@@ -1,6 +1,6 @@
 # Power, shared settings and manual updates
 
-Changes since v12. Trackers still running v12 use the earlier controls until they restart into the new firmware.
+These historical notes cover the introduction of Power and manual updates after v12. The test counts below apply to that rollout. See the [current player guide](../README.md) for newer controls, including [turning off a whole group](power.md#turning-off-a-group).
 
 ## Changes for players
 

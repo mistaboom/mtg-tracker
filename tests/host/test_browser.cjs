@@ -183,6 +183,9 @@ async function test(browser) {
   await page.locator("#battery summary").focus();
   await press("Enter");
   assert(await page.locator("#battery[open]").getByText(/two-pin MX1.25 plug/).isVisible());
+  assert(await page.locator("#battery[open]").getByText(/model 103030/).isVisible());
+  assert(await page.locator("#battery[open]").getByText(/1,000 mAh/).isVisible());
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await press("Enter");
   await page.locator('a[href="#owners"]').click();
   await page.waitForSelector("#owners[open]");

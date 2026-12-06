@@ -1,22 +1,32 @@
 # MTG Tracker
 
-Track counters, creature stats and abilities on a standalone Waveshare touchscreen. Nearby trackers can share signed firmware updates without a router.
+Track tokens, counters, power, toughness and abilities on a standalone Waveshare touchscreen. Roll dice, flip a coin or place the tracker on a paper card. Pair nearby trackers to share token shortcuts, transfer counters and pass along signed updates without a router.
 
 <img src="installer/tracker.png" width="220" alt="Tracker screen with Name, Abilities and Power / Toughness"> <img src="installer/d8.png" width="220" alt="The d8 screen showing a roll of eight">
 
 **Already playing on a tracker?** Go straight to [normal updates and recovery](#already-using-a-tracker). The browser installer wipes the board.
 
+## What's new since v15
+
+* **More room on a paper card.** Hide Name to give abilities and stats more space. Power and toughness grow to fit, and collapsed rows keep their text centered. Bring Name back from Quick Token.
+* **See where a bonus comes from.** In an expanded section, hold the pencil to preview the base or the stack to preview counters. The labels slide over the display and disappear without moving the controls. A quick tap still opens the editor.
+* **Larger touch areas.** In full-screen number editors, tap or hold anywhere above or below the midpoint, including the title. Buttons keep their own actions. On the tracker, gestures stay inside their section.
+* **Shut down one tracker or the whole table.** Hold PWR for three seconds. Release to turn off this tracker, tap Cancel to keep playing, or tap Shut Down All and let go. Paired trackers report progress and the sender shuts down last. Update each tracker to use group shutdown. A continuous ten-second hold forces the local tracker off.
+* **Battery buying guide.** For portable play, choose Waveshare’s included 3.7 V, 1,000 mAh battery (model 103030). Charging settings and battery estimates are unchanged.
+
+<img src="docs/screens/name-hidden.png" width="200" alt="Large 1/1 stats with Name hidden"> <img src="docs/screens/ability-base-flag.png" width="200" alt="Holding Base highlights printed Flying and Haste and dims counters"> <img src="docs/screens/shutdown-choose.png" width="200" alt="Group shutdown choices after holding PWR">
+
 ## Buying the board and battery
 
 Check the full model **Waveshare ESP32-S3-Touch-AMOLED-2.16** against your order and [the board photos](https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-2.16#onboard-resources). Look for the 2.16-inch rounded square touchscreen and 16 MB flash. A similar name or a matching USB port cannot identify the model.
 
-USB powers the board during installation. For portable play, [order directly from Waveshare](https://www.waveshare.com/esp32-s3-touch-amoled-2.16.htm) with the battery included, or buy the board alone and supply a compatible battery separately.
+USB powers the board during installation and play. **For portable play, select Included under 3.7V Lithium Batt** on the [Waveshare order page](https://www.waveshare.com/product/esp32-s3-touch-amoled-2.16.htm).
 
-[Waveshare specifies](https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-2.16#onboard-resources) a **3.7 V rechargeable lithium battery with a two-pin MX1.25 plug**. Many separate batteries come with a different plug. Check the dimensions and the positive and negative pin positions before connecting. If the plug differs, ask the supplier for a correctly wired pack or have a qualified technician replace the connector.
+Waveshare specified **model 103030**, a **3.7 V, 1,000 mAh** rechargeable lithium pack with a **two-pin MX1.25 plug** and **50 mm leads**. This is the recommended pack. We haven't measured its runtime yet.
 
-The exact supplied battery and maximum case dimensions are unconfirmed. Ask Waveshare before ordering a separate pack.
+Buying separately? Check the case fit, connector polarity, protection and charging limits with the supplier. Packs with the same plug can have opposite wiring. See the [board connections](https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-2.16#onboard-resources) and [battery guide](docs/battery.md).
 
-The [battery indicator](docs/battery.md) shows a mint bolt during charging and five mint bars when charging finishes. On battery power it normally stays hidden until the charge runs low. Check the pack and charger limits before connecting a cell.
+**Five mint bars with a bolt** mean the estimate is between 81% and 100% and charging is still active. **Five mint bars without the bolt** mean the charger reports completion. On battery power the icon normally stays hidden until charge runs low.
 
 ## Install on a new board
 
@@ -36,7 +46,9 @@ Close other tabs or apps using the port and try a known data cable directly in a
 
 On battery, press the middle **PWR** button briefly to start. Hold it to shut down. A full-screen bar appears after one second and fills at three seconds. Release early to cancel. Once the bar fills, release to turn off this tracker, or tap **Cancel** and let go to keep playing.
 
-With wireless on in a paired group, tap **Shut Down All** while holding PWR. [Group shutdown](docs/power.md) starts immediately. Let go of PWR and watch the progress. This tracker shuts down last. Finish transfers and updates first. Powering off can discard unsaved play. A continuous ten-second hold forces this board off and bypasses normal checks. Connecting USB can turn it back on.
+**Shut Down All** appears only in a paired group with wireless on. Finish transfers and updates and check that everyone is done playing. Tap it while holding PWR, then let go. [Group shutdown](docs/power.md#turning-off-a-group) starts on tap. Other trackers can power off without another prompt. You can follow progress, retry missing devices or cancel to keep this tracker on. Your group and wireless settings stay saved.
+
+Powering off can discard unsaved play. A continuous **ten-second emergency hold** forces this board off and bypasses normal checks. Connecting USB can turn it back on.
 
 Press the programmable side button **KEY3** briefly to open the current screen’s shortcut menu. Press again to close it. Hold for about a second to open **Settings**.
 
@@ -50,11 +62,11 @@ Swipe left from Tracker for Dice. Swipe right for Transfers when grouped. The Tr
 
 ### Track a paper card
 
-When Power / Toughness is expanded, swipe up from Abilities or Power / Toughness and lift your finger inside Name to hide that section. This keeps your game intact and gives the other two sections more room.
+When Power / Toughness is expanded, swipe up from Abilities or Power / Toughness and lift your finger inside Name to hide that section. The tracker remembers this choice locally across restarts for the current creature. Its name, quantity, stats, abilities and counters stay intact.
 
 You can also tap the Name pencil and choose **None** on the first keyboard page, or expand Name, hold the pencil, then drag it left and release over the ×. Let go early to cancel.
 
-Open **Quick Token → Show Name** to bring the section back. Resetting or choosing a token also brings it back. On a named creature, expand Name and tap its pencil to rename it. A noncreature such as Treasure keeps its quantity screen.
+Open **Quick Token → Show Name** to bring the section back. Resetting or choosing a token also brings it back. To rename a creature without losing its stats, expand Name and tap its pencil. A noncreature such as Treasure keeps its quantity screen.
 
 ### Inspect and edit abilities and stats
 
@@ -82,7 +94,7 @@ Open **Settings → Storage** and confirm the action you want.
 
 ### Settings and connectivity
 
-This guide describes the current source. Older releases may lack **Power** or **Update**. Swipe up in Settings to find the lower rows. See the [change notes and upgrade considerations](docs/power-and-update-changes.md) for this series.
+Swipe up in Settings to find the lower rows. Older releases may lack **Power** or **Update**. See the [earlier power and update changes](docs/power-and-update-changes.md) if you're upgrading from v12.
 
 In **Brightness**, **Theme**, **Font** and **Power**, **Back** returns without changing anything. **Save** stays disabled until a selection differs from the saved settings. Then **Cancel** discards the changes and **Save** keeps them.
 

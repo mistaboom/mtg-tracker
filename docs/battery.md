@@ -1,5 +1,21 @@
 # Battery and charging
 
+## Recommended battery
+
+On the [Waveshare ESP32-S3-Touch-AMOLED-2.16 order page](https://www.waveshare.com/product/esp32-s3-touch-amoled-2.16.htm), choose **Included** under **3.7V Lithium Batt** for portable play. USB alone works too.
+
+| Feature | Pack specified by Waveshare |
+| --- | --- |
+| Model | 103030 |
+| Nominal voltage | 3.7 V rechargeable lithium |
+| Rated capacity | 1,000 mAh |
+| Connector | MX1.25, two pins |
+| Lead length | 50 mm |
+
+For a separate pack, verify the positive and negative pin positions, fit and charging limits before connecting it. The model number and plug shape alone cannot confirm polarity or protection.
+
+## Reading the indicator
+
 The small battery in the upper left stays in place across screens and dialogs. It takes no taps. The tracker keeps readings and warnings local. The small bolts inside [Power buttons](power.md) rate potential savings in either button state. Only the bolt next to the battery reports charging.
 
 | Symbol | Meaning |
@@ -10,6 +26,12 @@ The small battery in the upper left stays in place across screens and dialogs. I
 | One amber bar on battery | The estimate fell to 15% or below. The warning stays active through 19% during recovery. |
 | Empty red outline on battery | The estimate is 0–5%. |
 | Nothing | Normal during healthy battery use or USB-only use. Missing, inconsistent or stale readings also hide the symbol. |
+
+The percentage is the board’s estimate. Even at five bars, the bolt can appear or disappear as the charger tops up the cell. This release leaves the gauge profile and charging settings unchanged.
+
+## How long does charging take?
+
+The development board reported a 200 mA charge setting, a 4.2 V target and a 125 mA termination setting. At a steady 200 mA, adding 1,000 mAh would take five hours. Actual current varies and tapers near the end. These are readings from one board and a calculation. We haven't measured charge time or play time with the recommended pack yet.
 
 ## What the board reports
 

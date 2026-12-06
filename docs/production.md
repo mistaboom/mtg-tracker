@@ -15,6 +15,8 @@ The project owner can release from any computer through this repository. Normal 
 
 The workflow reserves the next number for a new revision, builds once, checks the inputs, signs the firmware and saves the exact signed package. It stages the numbered installer, verifies public files and release downloads, then switches the [installer entry point](https://mistaboom.github.io/mtg-tracker/install/). Preserve all older numbered directories and immutable releases. Correct a published mistake with a higher signed number.
 
+The [publisher](../tools/release_publish.py) fills in the GitHub release title, description and link to that version’s installer automatically. No manual release text is needed. Keep player-facing changes in the README. Publication retries check the release description against the generated text.
+
 ## Resume or check a release
 
 **Start a new workflow dispatch on current main for every retry.** GitHub's **Re-run jobs** repeats an old attempt and the workflow rejects it. Enter numbers as plain decimal digits without the `v` prefix. Check the newest [reservation](https://github.com/mistaboom/mtg-tracker/tree/firmware-vault) before choosing inputs.

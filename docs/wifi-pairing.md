@@ -6,6 +6,8 @@ Keep the two screens together. On the new tracker, choose **Settings → Groups 
 
 Approve only a tracker whose owner may know the network credentials and invite others. Approval gives that tracker access to future changes. Any approved member can help another Join, even with the creator asleep. The initial exchange works without an access point or IP address. See [radio operation and hardware checks](wifi-radio.md).
 
+Paired members can also request [group shutdown](power.md#turning-off-a-group). Reachable trackers with compatible firmware can power off without a separate prompt. Check that everyone has finished playing first.
+
 A membership created before private pairing has no sharing key. It can continue playing and exchanging ordinary public settings. To enable private sharing for an old table, first finish any outstanding transfer. Have one tracker Forget and Create a new group, then approve each remaining tracker through Join. Keep independently entered network details private on legacy trackers until their owners choose to share.
 
 ## What goes over the air

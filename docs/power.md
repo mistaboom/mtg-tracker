@@ -10,6 +10,8 @@ The [board schematic](https://files.waveshare.com/wiki/ESP32-S3-Touch-AMOLED-2.1
 
 ## Turning off a group
 
+Update each tracker before using **Shut Down All**. The button stays hidden without a paired group or when wireless is off. Any paired member can start shutdown. Check with the other players first, since a ready tracker can power off without a local prompt.
+
 With wireless on in a paired group, hold **PWR** until the bar fills. Tap **Shut Down All** and let go of PWR. The tap starts delivery immediately and takes over the press, so releasing PWR keeps the progress screen open. Release promptly to avoid the ten-second emergency cutoff.
 
 The initiating tracker shows how many others have confirmed and how many are busy. Each reachable tracker checks for work that must finish first. A confirmation means the tracker accepted shutdown. The sender cannot measure whether another board actually lost power.
@@ -19,6 +21,8 @@ Once everyone confirms and PWR is released, the initiating tracker shows **Thank
 Missing, busy or older trackers can leave delivery incomplete. **Retry** contacts outstanding members again. **Finish here** turns off the initiating tracker. **Cancel** stops further delivery and keeps the initiating tracker on. A tracker that already accepted may still shut down.
 
 Each request is temporary and requires a fresh exchange with the sender. It leaves group membership and wireless preferences intact. A tracker that was out of range will not shut down later because it missed a request. Each powered-off tracker needs to be started individually.
+
+To keep playing offline and save a wireless preference instead, use [Wireless radio in Settings](#turning-wireless-off).
 
 ## Power settings
 
