@@ -46,7 +46,9 @@ Swipe left from Tracker for Dice. Swipe right for Transfers when grouped. The Tr
 
 ### Track a paper card
 
-Tap the Name pencil and choose **None** on the first keyboard page to hide Name and Quantity. You can also expand Name, hold the pencil, then drag it left and release over the ×. Let go early to cancel. Hiding the section gives Abilities and Power / Toughness more room and preserves the current game.
+When Power / Toughness is expanded, swipe up from Abilities or Power / Toughness and lift your finger inside Name to hide that section. This keeps your game intact and gives the other two sections more room.
+
+You can also tap the Name pencil and choose **None** on the first keyboard page, or expand Name, hold the pencil, then drag it left and release over the ×. Let go early to cancel.
 
 Open **Quick Token → Show Name** to bring the section back. Resetting or choosing a token also brings it back. On a named creature, expand Name and tap its pencil to rename it. A noncreature such as Treasure keeps its quantity screen.
 

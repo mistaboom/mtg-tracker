@@ -73,11 +73,15 @@ void section_stack_draw(lv_obj_t *parent, const section_item_t *items, size_t co
         lv_obj_set_size(panel, width, h);
         lv_obj_set_y(panel, y);
         mtg_style_section(panel, selected, y != 0);
+        int above = y ? MTG_SECTION_PADDING : MTG_SECTION_EDGE;
+        int below = y + h == height ? MTG_SECTION_EDGE : MTG_SECTION_PADDING;
+        // Center compact text on the pencil while keeping the same fitting
+        // height, including when a name and quantity share the row.
+        if (!selected) above = below = (above + below) / 2;
         section_view_t view = {
             .panel = panel, .width = width, .expanded = selected, .index = i,
             .navigation = selected ? NULL : &navigation,
-            .top = y ? MTG_SECTION_PADDING : MTG_SECTION_EDGE,
-            .bottom = h - (y + h == height ? MTG_SECTION_EDGE : MTG_SECTION_PADDING)
+            .top = above, .bottom = h - below
         };
         if (!selected) {
             play_gesture_on(panel, PLAY_INPUT_TAP, expand, (intptr_t)i);

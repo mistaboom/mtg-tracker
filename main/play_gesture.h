@@ -52,6 +52,9 @@ typedef void (*play_navigation_cb_t)(lv_obj_t *screen, play_navigation_phase_t p
                                      int32_t dx, int32_t pixels_per_second);
 // Report motion from the original press point after the horizontal axis locks.
 void play_gesture_set_navigation(play_navigation_cb_t cb);
+// Register the single upward swipe destination while its panel exists.
+// A release inside it from below takes priority over the source's swipe.
+void play_gesture_swipe_up_into(lv_obj_t *panel, void (*action)(void));
 // A controller can briefly replay the last point across a failed read. Wait
 // for a fresh down sample before advancing any numeric hold at that point.
 void play_gesture_set_sample_confirmed(lv_indev_t *finger, bool confirmed);

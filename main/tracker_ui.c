@@ -398,6 +398,7 @@ static void expand_section(lv_event_t *event)
 
 static void draw_quantity(const section_view_t *view)
 {
+    if (focused == SECTION_STATS) play_gesture_swipe_up_into(view->panel, tracker_ui_hide_name);
     bool unnamed = state->active.mode == TRACK_UNNAMED;
     static const section_action_t name = {.tap = choose_name, .hide = tracker_ui_hide_name};
     bool editable = unnamed || (view->expanded && state->active.mode == TRACK_CREATURE);

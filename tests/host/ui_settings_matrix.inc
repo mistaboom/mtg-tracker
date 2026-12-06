@@ -396,6 +396,18 @@ static void check_font_sizing(uint8_t id)
     lv_obj_t *pair = label_on(play_screen, "0/0");
     assert(pair && lv_obj_get_style_text_font(pair, 0) == mtg_font_face(id, 192));
     assert_inside_display(pair);
+
+    // Without Name, both remaining sections sit on a screen edge. Check
+    // their collapsed placeholders and populated labels in every family.
+    assert_compact_center(panel(0), "Abilities");
+    tap_panel(0, 50, 50);
+    assert_compact_center(panel(1), "Power / Toughness");
+    assert(tracker_set_base_stats(&tracker.active, 2, 2));
+    assert(tracker_add_marker(&tracker.active, "Flying", MARK_ABILITY));
+    tracker_ui_refresh();
+    assert_compact_center(panel(1), "2/2");
+    tap_panel(1, 50, 50);
+    assert_compact_center(panel(0), "Flying");
     reset_tracker();
 }
 

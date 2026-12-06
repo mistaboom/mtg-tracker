@@ -676,6 +676,14 @@ static void assert_centered(lv_obj_t *section, const char *text)
     assert(lv_obj_get_style_text_align(label, 0) == LV_TEXT_ALIGN_CENTER);
 }
 
+static void assert_compact_center(lv_obj_t *section, const char *text)
+{
+    assert_centered(section, text);
+    lv_obj_t *label = label_on(section, text);
+    assert(abs(center(label).y - center(section).y) <= 1);
+    assert_inside_display(label);
+}
+
 static bool section_expanded(unsigned index)
 {
     return lv_obj_get_height(panel(index)) * 2 >= MTG_SCREEN_SIZE;
@@ -712,11 +720,7 @@ static void assert_stats(int64_t power, int64_t toughness)
         assert(lv_color_eq(lv_obj_get_style_text_color(total, 0), mtg_palette().accent));
     } else {
         assert(!find_button(stats, MTG_SYMBOL_COUNTER));
-        assert(abs(center(total).x - MTG_SCREEN_SIZE / 2) <= 1);
-    }
-    if (!show_pair) {
-        int offset = center(label_on(stats, "Power / Toughness")).y - center(stats).y;
-        assert(abs(offset) <= MTG_SPACE_SM);
+        assert_compact_center(stats, lv_label_get_text(total));
     }
 }
 
@@ -741,10 +745,13 @@ static void assert_section_contents(void)
     if (show_count)
         assert(lv_color_eq(lv_obj_get_style_text_color(label_on(top, count), 0), mtg_palette().accent));
     if (!expanded) {
-        if (show_count) assert_centered(top, count);
-        else {
+        if (show_count) {
+            assert_centered(top, count);
+            int middle = (center(label_on(top, name)).y + center(label_on(top, count)).y) / 2;
+            assert(abs(middle - center(top).y) <= 1);
+        } else {
             assert_label_shown(top, "0", false);
-            assert(abs(center(label_on(top, name)).y - center(top).y) <= MTG_SPACE_SM);
+            assert_compact_center(top, name);
         }
     }
 
@@ -762,7 +769,7 @@ static void assert_section_contents(void)
                 int right = lv_obj_get_x(section_edit(ABILITIES)) - MTG_EDIT_GAP;
                 assert(abs(center(title).x - (left + right) / 2) <= 1);
                 assert(lv_obj_get_style_text_align(title, 0) == LV_TEXT_ALIGN_CENTER);
-            } else assert_centered(panel(ABILITIES), "Abilities");
+            } else assert_compact_center(panel(ABILITIES), "Abilities");
         }
         assert_edit_layout(ABILITIES);
         assert_edit_layout(STATS);
@@ -1123,6 +1130,27 @@ static void test_ability_flags(void)
     reset_tracker();
 }
 
+// End exactly on the last row of Name. Pausing there must neither hide
+// before release nor start a repeated stat adjustment underneath the swipe.
+static void swipe_name_away(lv_point_t start, unsigned pause_ms)
+{
+    tracker_record_t original = tracker.active;
+    lv_area_t name;
+    lv_obj_get_coords(panel(QUANTITY), &name);
+    finger_down(start.x, start.y);
+    finger_move(start.x, name.y2);
+    step(pause_ms);
+    assert(lv_obj_get_child_count(play_screen) == SECTION_COUNT);
+    finger_up();
+    assert(lv_obj_get_child_count(play_screen) == 2);
+    assert(!label_on(play_screen, original.name[0] ? original.name : "Name"));
+    assert(!memcmp(&original, &tracker.active, sizeof(original)));
+    press_side(180);
+    press("Show Name");
+    assert(lv_obj_get_child_count(play_screen) == SECTION_COUNT && section_expanded(STATS));
+    assert_section_contents();
+}
+
 static void test_hide_name(void)
 {
     assert_fresh();
@@ -1144,6 +1172,11 @@ static void test_hide_name(void)
     assert(lv_obj_get_child_count(play_screen) == SECTION_COUNT);
     assert_stats(1, 1);
 
+    // Both lower sections and their controls can start a close swipe.
+    swipe_name_away(center(panel(ABILITIES)), 0);
+    swipe_name_away(center(section_edit(ABILITIES)), 0);
+    swipe_name_away(center(button(MTG_SYMBOL_COUNTER)), 0);
+
     press_edit(QUANTITY);
     select_suggestion("Merfolk");
     tap_panel(QUANTITY, 40, 35);
@@ -1151,6 +1184,8 @@ static void test_hide_name(void)
     select_suggestion("Flying");
     tracker_record_t original = tracker.active;
     assert(!section_edit(QUANTITY));
+    focus(STATS);
+    swipe_name_away(panel_point(STATS, 25, 50), 1250);
     focus(QUANTITY);
     lv_point_t start = center(section_edit(QUANTITY));
     hold_control(section_edit(QUANTITY));
@@ -1686,20 +1721,40 @@ static void test_section_swipes(void)
     assert_drag_focus(panel_point(STATS, 30, 50), 110, -42, 180, ABILITIES);
     assert_drag_focus(panel_point(STATS, 30, 50), 0, 0, 750, ABILITIES);
     assert_drag_focus(center(section_edit(QUANTITY)), 0, -39, 0, STATS);
+    focus(ABILITIES);
+    // Entering Name with Abilities expanded still advances to Stats.
+    lv_point_t from = center(panel(STATS));
+    assert_drag_focus(from, 0, center(panel(QUANTITY)).y - from.y, 0, STATS);
     assert_stats(0, 0);
-    assert_drag_focus(center(section_edit(ABILITIES)), 0, -80, 0, STATS);
+    assert_drag_focus(center(section_edit(QUANTITY)), 0, -39, 0, STATS);
+    assert_drag_focus(center(section_edit(ABILITIES)), 0, -39, 0, STATS);
 
-    // A swipe that starts inside the active stats section still edits power,
-    // including when its release lands on the collapsed Abilities section.
+    // Passing through Name and releasing one pixel below it is still a
+    // normal power swipe. Only the release position can dismiss Name.
     lv_point_t start = panel_point(STATS, 20, 8);
-    swipe(start.x, start.y, start.x, start.y - 65);
+    lv_area_t name;
+    lv_obj_get_coords(panel(QUANTITY), &name);
+    finger_down(start.x, start.y);
+    finger_move(start.x, name.y2 - 20);
+    finger_move(start.x, name.y2 + 1);
+    finger_up();
     assert(section_expanded(STATS));
     assert_stats(1, 0);
+
+    // Once a stat adjustment has repeated, the gesture belongs to Stats.
+    finger_down(start.x, start.y);
+    finger_move(start.x, start.y - 65);
+    step(650);
+    assert_stats(11, 0);
+    finger_move(start.x, name.y2);
+    finger_up();
+    assert(lv_obj_get_child_count(play_screen) == SECTION_COUNT);
+    assert_stats(11, 0);
 
     // Swipe down twice, starting on the non-adjacent section each time.
     assert_drag_focus(center(section_edit(QUANTITY)), 0, 252, 0, ABILITIES);
     assert_drag_focus(panel_point(STATS, 50, 35), 0, 48, 0, QUANTITY);
-    assert_stats(1, 0);
+    assert_stats(11, 0);
     reset_tracker();
 }
 

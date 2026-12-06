@@ -21,8 +21,8 @@ typedef struct {
 
 typedef enum { TAP, PREVIEW, WAITING_FOR_SWIPE, VERTICAL_SWIPE, HORIZONTAL_SWIPE, IGNORED } contact_phase_t;
 
-// The board has a single pointer. A touch belongs to its original section
-// until release, even if the finger crosses into another section.
+// The board has a single pointer. The original section owns a touch unless
+// the user finishes a swipe inside an explicit destination.
 static struct {
     lv_obj_t *surface;
     lv_indev_t *finger;
@@ -43,6 +43,8 @@ static struct {
 // LVGL can report gestures during a press and a click after its release.
 // Let through only the input the tracker recognized for that contact.
 static play_navigation_cb_t navigation;
+static lv_obj_t *swipe_target;
+static void (*swipe_action)(void);
 static lv_indev_t *unconfirmed_pointer;
 static lv_obj_t *accepted_surface;
 static lv_event_code_t accepted_event;
@@ -212,13 +214,37 @@ static void track_motion(lv_point_t point)
     }
 }
 
-static void release_contact(void)
+void play_gesture_swipe_up_into(lv_obj_t *panel, void (*action)(void))
+{
+    swipe_target = panel;
+    swipe_action = action;
+    lv_obj_null_on_delete(&swipe_target);
+}
+
+static bool over_swipe_target(lv_point_t point)
+{
+    // Once a hold has changed a number it owns the rest of this touch.
+    if (!swipe_target || contact.phase != VERTICAL_SWIPE || contact.sign < 0 || contact.repeated ||
+        lv_obj_get_screen(contact.surface) != lv_obj_get_screen(swipe_target)) return false;
+    lv_area_t bounds;
+    lv_obj_get_coords(swipe_target, &bounds);
+    return contact.start.y > bounds.y2 && point.y >= bounds.y1 && point.y <= bounds.y2 &&
+           point.x >= bounds.x1 && point.x <= bounds.x2;
+}
+
+static void release_contact(bool on_target)
 {
     lv_obj_t *surface = contact.surface;
     lv_indev_t *finger = contact.finger;
     if (lv_indev_get_scroll_obj(finger)) {
         // A vertical list scroll owns this contact even if it later turns sideways.
         cancel_contact();
+        return;
+    }
+    if (on_target) {
+        end_contact();
+        lv_indev_reset(finger, surface);
+        swipe_action();
         return;
     }
     if (contact.phase == HORIZONTAL_SWIPE) {
@@ -307,7 +333,11 @@ static void handle_pointer(lv_event_t *event)
             } else contact.hold(surface, PLAY_HOLD_MOVE, point);
         } else {
             track_motion(point);
-            if (code == LV_EVENT_RELEASED) release_contact();
+            bool on_target = over_swipe_target(point);
+            if (code == LV_EVENT_RELEASED) release_contact(on_target);
+            // Pausing over the destination must not repeat a stat change.
+            // Sliding back out still allows a normal swipe or a fresh hold.
+            else if (on_target) contact.armed_at = lv_tick_get();
             else repeat_if_held();
         }
     }
