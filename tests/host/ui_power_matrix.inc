@@ -741,11 +741,15 @@ static void power_off_group_journey(tracker_group_t *g)
     lv_obj_t *layer = lv_layer_sys();
     const group_pref_t radio = *group_revision(device_group(), PREF_RADIO);
     unsigned original = shutdown_requests;
+    const char *release_hint = "You can release PWR now.\nThis tracker will shut down\nautomatically.";
+    const char *farewell = "Thanks for playing!";
     assert(device_group_off_available());
     hold_for_group();
     group_off_frame("shutdown-choose.ppm");
     shutdown_tap("Shut Down All");
-    assert(label_on(layer, "Release PWR"));
+    assert(label_on(layer, release_hint));
+    assert(group_power_off_status(device_group()).state == GROUP_SHUTDOWN_SENDING);
+    assert(group_power_off_status(g).state == GROUP_SHUTDOWN_RECEIVING);
     group_off_frame("shutdown-all.ppm");
     step(400);
     shutdown_tap("Cancel");
@@ -763,15 +767,43 @@ static void power_off_group_journey(tracker_group_t *g)
     step(200);
     assert(!shutdown_key_active() && shutdown_requests == original);
 
-    // Missing Cancel while releasing PWR cannot authorize the group action.
+    // Missing a button on the chooser while releasing PWR cannot authorize
+    // either a local shutdown or a group shutdown.
     hold_for_group();
-    shutdown_tap("Shut Down All");
     finger_down(100, 100);
     release_power();
     finger_up();
     step(200);
     assert(!shutdown_key_active() && shutdown_requests == original);
     assert(group_power_off_status(g).state == GROUP_SHUTDOWN_IDLE);
+
+    // Delivery can finish even with PWR still held. Its eventual release
+    // must leave time to read the farewell and cancel the local power cut.
+    hold_for_group();
+    shutdown_tap("Shut Down All");
+    for (unsigned i = 0; i < 55 && group_power_off_status(device_group()).state != GROUP_SHUTDOWN_DONE; ++i) {
+        group_power_off_tick(g, lv_tick_get(), false, group_radio_nonce);
+        step(100);
+    }
+    assert(group_power_off_status(g).state == GROUP_SHUTDOWN_DONE);
+    assert(group_power_off_status(device_group()).state == GROUP_SHUTDOWN_DONE);
+    assert(label_on(layer, "1 of 1 confirmed") && find_button(layer, "Cancel"));
+    assert(shutdown_requests == original && !label_on(layer, farewell));
+    group_off_frame("shutdown-held.ppm");
+    release_power();
+    assert(label_on(layer, farewell) && label_on(layer, "All trackers confirmed."));
+    group_off_frame("shutdown-farewell.ppm");
+    step(1450);
+    p = center(find_button(layer, "Cancel"));
+    finger_down(p.x, p.y);
+    power_key_level = true;
+    step(250);
+    release_power(); // Cross the automatic cutoff while Cancel is down.
+    assert(label_on(layer, farewell) && shutdown_requests == original);
+    finger_up();
+    step(2000);
+    assert(!shutdown_key_active() && shutdown_requests == original);
+    group_power_off_cancel(g);
 
     // A missing known member keeps this tracker on until an explicit choice.
     test_radio_disconnect();
@@ -780,6 +812,7 @@ static void power_off_group_journey(tracker_group_t *g)
     release_power();
     step(13000);
     assert(find_button(layer, "Retry") && find_button(layer, "Finish here"));
+    assert(!label_on(layer, farewell) && !label_on(layer, "All trackers confirmed."));
     group_off_frame("shutdown-partial.ppm");
     shutdown_tap("Cancel");
     assert(!shutdown_key_active() && shutdown_requests == original);
@@ -811,14 +844,17 @@ static void power_off_group_journey(tracker_group_t *g)
     }
     assert(label_on(layer, "1 busy") && shutdown_requests == original);
     group_off_frame("shutdown-sending.ppm");
-    bool peer_done = false;
-    for (unsigned i = 0; i < 120 && shutdown_requests == original; ++i) {
+    for (unsigned i = 0; i < 120 && !label_on(layer, farewell); ++i) {
         group_power_off_tick(g, lv_tick_get(), false, group_radio_nonce);
-        peer_done |= group_power_off_status(g).state == GROUP_SHUTDOWN_DONE;
         step(100);
     }
+    assert(group_power_off_status(g).state == GROUP_SHUTDOWN_DONE);
+    assert(label_on(layer, farewell) && label_on(layer, "All trackers confirmed."));
+    step(1600);
+    assert(label_on(layer, farewell) && shutdown_requests == original);
+    step(300);
     ++original;
-    assert(peer_done && shutdown_requests == original);
+    assert(shutdown_requests == original);
     group_power_off_cancel(g);
     step(2000);
     assert(!shutdown_key_active() && group_radio_matches(device_group(), &radio));

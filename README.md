@@ -36,7 +36,7 @@ Close other tabs or apps using the port and try a known data cable directly in a
 
 On battery, press the middle **PWR** button briefly to start. Hold it to shut down. A full-screen bar appears after one second and fills at three seconds. Release early to cancel. Once the bar fills, release to turn off this tracker, or tap **Cancel** and let go to keep playing.
 
-With wireless on in a paired group, tap **Shut Down All** while holding PWR, then release to start [group shutdown](docs/power.md). Finish transfers and updates first. Powering off can discard unsaved play. A continuous ten-second hold forces this board off and bypasses normal checks. Connecting USB can turn it back on.
+With wireless on in a paired group, tap **Shut Down All** while holding PWR. [Group shutdown](docs/power.md) starts immediately. Let go of PWR and watch the progress. This tracker shuts down last. Finish transfers and updates first. Powering off can discard unsaved play. A continuous ten-second hold forces this board off and bypasses normal checks. Connecting USB can turn it back on.
 
 Press the programmable side button **KEY3** briefly to open the current screen’s shortcut menu. Press again to close it. Hold for about a second to open **Settings**.
 

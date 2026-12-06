@@ -47,10 +47,11 @@ static void draw(shutdown_view_t view, bool grouped)
         if (grouped) action("Shut Down All", middle + MTG_SPACE_MD, OFF_ALL);
         action("Cancel", footer, OFF_CANCEL);
         break;
-    case OFF_RELEASE:
-        mtg_page_caption(panel, top, MTG_STATUS_HEIGHT, MTG_SECTION_TITLE, "Release PWR");
-        mtg_page_caption(panel, top + MTG_STATUS_HEIGHT, MTG_STATUS_HEIGHT, MTG_HEADING,
-                         "to shut down the group");
+    case OFF_FAREWELL:
+        mtg_page_caption(panel, top, MTG_STATUS_HEIGHT, MTG_SECTION_TITLE, "Thanks for playing!");
+        detail = mtg_page_caption(panel, top + MTG_STATUS_HEIGHT, MTG_STATUS_HEIGHT, MTG_HEADING, "");
+        mtg_page_caption(panel, top + 2 * MTG_STATUS_HEIGHT, MTG_CAPTION_HEIGHT, MTG_CAPTION,
+                         "Shutting down now");
         action("Cancel", footer, OFF_CANCEL);
         break;
     case OFF_SENDING:
@@ -65,7 +66,7 @@ static void draw(shutdown_view_t view, bool grouped)
         waiting = mtg_page_caption(panel, y, MTG_CAPTION_HEIGHT, MTG_CAPTION, "");
         y += MTG_CAPTION_HEIGHT;
         int bottom = partial ? mtg_action_y(panel, 2) : footer;
-        detail = mtg_page_caption(panel, y, bottom - y - MTG_ROW_GAP, MTG_NOTE, "");
+        detail = mtg_page_caption(panel, y, bottom - y - MTG_ROW_GAP, partial ? MTG_NOTE : MTG_CAPTION, "");
         if (partial) {
             action("Retry", bottom, OFF_RETRY);
             action("Finish here", mtg_action_y(panel, 1), OFF_FINISH);
@@ -100,7 +101,7 @@ static void delivery(unsigned known, unsigned confirmed, unsigned busy, const ch
     set_text(&waiting, busy ? text : "");
     set_text(&detail, message ? message : shown == OFF_PARTIAL ?
              "Finish here powers off this tracker.\nOthers may already be off." :
-             "This tracker powers off last.\nCancel keeps it on. Some other\ntrackers may already be off.");
+             "This tracker shuts down last.\nCancel keeps it on.");
 }
 
 void shutdown_ui_update(shutdown_view_t view, unsigned progress, bool grouped,
@@ -138,6 +139,7 @@ void shutdown_ui_update(shutdown_view_t view, unsigned progress, bool grouped,
     case OFF_HOLD: lv_bar_set_value(bar, progress, LV_ANIM_OFF); break;
     case OFF_SENDING:
     case OFF_PARTIAL: delivery(known, confirmed, busy, message); break;
+    case OFF_FAREWELL: set_text(&detail, message); break;
     case OFF_RECEIVING: set_text(&detail, message ? message : "Waiting for confirmation"); break;
     case OFF_NOTICE: set_text(&detail, message ? message : "Powering off"); break;
     default: break;

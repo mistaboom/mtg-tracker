@@ -10,9 +10,11 @@ The [board schematic](https://files.waveshare.com/wiki/ESP32-S3-Touch-AMOLED-2.1
 
 ## Turning off a group
 
-With wireless on in a paired group, hold **PWR** until the bar fills. Keep holding while you tap **Shut Down All**, then release PWR to begin. You can still tap **Cancel** before releasing. Once delivery starts, leave PWR released.
+With wireless on in a paired group, hold **PWR** until the bar fills. Tap **Shut Down All** and let go of PWR. The tap starts delivery immediately and takes over the press, so releasing PWR keeps the progress screen open. Release promptly to avoid the ten-second emergency cutoff.
 
-The initiating tracker stays on while it contacts the group. Each reachable tracker checks for work that must finish first. A confirmation means the tracker accepted shutdown. The sender cannot measure whether another board actually lost power. It powers itself off last after collecting confirmations. If it knows of no other trackers and finds none during its search, it powers off locally.
+The initiating tracker shows how many others have confirmed and how many are busy. Each reachable tracker checks for work that must finish first. A confirmation means the tracker accepted shutdown. The sender cannot measure whether another board actually lost power.
+
+Once everyone confirms and PWR is released, the initiating tracker shows **Thanks for playing!** for about two seconds, then powers off automatically. You can still tap **Cancel** during the farewell to keep it on. If the tracker knows of no other members and finds none during its search, the farewell says so.
 
 Missing, busy or older trackers can leave delivery incomplete. **Retry** contacts outstanding members again. **Finish here** turns off the initiating tracker. **Cancel** stops further delivery and keeps the initiating tracker on. A tracker that already accepted may still shut down.
 

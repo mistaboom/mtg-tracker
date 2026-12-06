@@ -8,9 +8,8 @@
 enum { FILL_MS = 2000, OFF_MS = SIDE_BUTTON_HOLD_MS + FILL_MS, NOTICE_MS = 1800 };
 static side_button_t key;
 static shutdown_view_t view;
-static bool armed, holding, wait_touch, selected_all, sending, sent;
-static uint64_t selected_group;
-static uint32_t selected_membership, notice_at;
+static bool armed, holding, wait_touch, sending, finish_here, sent;
+static uint32_t phase_at, notice_at;
 static const char *notice;
 
 static void show(shutdown_view_t next, unsigned progress, const char *message)
@@ -24,7 +23,7 @@ void shutdown_key_init(void)
 {
     // Ignore the press that started the board until it has been released.
     key = (side_button_t){.raw_pressed = true, .stable_pressed = true};
-    armed = holding = wait_touch = selected_all = sending = sent = false;
+    armed = holding = wait_touch = sending = finish_here = sent = false;
     notice = NULL;
     view = OFF_HIDE;
 }
@@ -56,22 +55,26 @@ void shutdown_key_action(shutdown_action_t action)
     switch (action) {
     case OFF_CANCEL:
         device_group_off_cancel();
-        sending = holding = wait_touch = selected_all = false;
+        sending = holding = wait_touch = false;
         armed = false;
         notice = NULL;
         break;
     case OFF_ALL:
         if (view != OFF_CHOOSE || !holding) break;
-        wait_touch = false; // A tap spanning PWR release selected a real action.
-        selected_all = true;
-        selected_group = device_group()->saved.id;
-        selected_membership = device_group()->membership;
+        // Consume this press even if starting fails. Its release must
+        // never fall through to a local shutdown.
+        armed = holding = wait_touch = finish_here = false;
+        phase_at = lv_tick_get();
+        notice = device_power_off_blocker();
+        sending = !notice && device_group_off_start(phase_at);
+        if (!sending && !notice) notice = "Group unavailable";
+        notice_at = phase_at;
         break;
     case OFF_RETRY:
         if (view == OFF_PARTIAL) device_group_off_retry(lv_tick_get());
         break;
     case OFF_FINISH:
-        if (view == OFF_PARTIAL) device_group_off_finish();
+        if (view == OFF_PARTIAL) finish_here = device_group_off_finish();
         break;
     }
 }
@@ -83,7 +86,7 @@ static void hold(uint32_t held)
     if (!notice) notice = device_power_off_blocker();
     if (notice) show(OFF_NOTICE, 0, notice);
     else if (held < OFF_MS) show(OFF_HOLD, (held - SIDE_BUTTON_HOLD_MS) * 100 / FILL_MS, NULL);
-    else show(selected_all ? OFF_RELEASE : OFF_CHOOSE, 100, NULL);
+    else show(OFF_CHOOSE, 100, NULL);
 }
 
 static void release(uint32_t held, uint32_t now)
@@ -93,35 +96,43 @@ static void release(uint32_t held, uint32_t now)
         report(notice, now);
     } else if (held < OFF_MS || wait_touch) {
         report(NULL, now);
-    } else if (!selected_all) {
-        power_off(now);
     } else {
-        const char *blocked = device_power_off_blocker();
-        if (blocked) report(blocked, now);
-        else if (selected_group != device_group()->saved.id ||
-                 selected_membership != device_group()->membership || !device_group_off_start(now))
-            report("Group unavailable", now);
-        else sending = true;
+        power_off(now);
     }
 }
 
-static void service_group(group_shutdown_status_t status, uint32_t now, bool busy)
+static void service_group(group_shutdown_status_t status, uint32_t now, bool power_down, bool busy)
 {
-    if (status.state == GROUP_SHUTDOWN_DONE) {
-        // A pressed Cancel must get its release before we commit to shutdown.
-        if (busy) return;
+    bool done = status.state == GROUP_SHUTDOWN_DONE;
+    bool farewell = done && sending && !finish_here;
+    // Keep Cancel under the finger until its release, even if PWR changes.
+    if (done && busy) return;
+    if (status.state == GROUP_SHUTDOWN_SENDING || status.state == GROUP_SHUTDOWN_PARTIAL ||
+        (farewell && power_down)) {
+        view = status.state == GROUP_SHUTDOWN_PARTIAL ? OFF_PARTIAL : OFF_SENDING;
+        bool prompt = view == OFF_SENDING && (power_down || now - phase_at < NOTICE_MS);
+        shutdown_ui_update(view, 0, false, status.known, status.confirmed, status.busy,
+                           prompt ? "You can release PWR now.\nThis tracker will shut down\nautomatically." : NULL);
+    } else if (done) {
+        if (power_down) return;
+        if (farewell) {
+            if (view != OFF_FAREWELL) {
+                phase_at = now;
+                show(OFF_FAREWELL, 0, status.known ? "All trackers confirmed." : "No other trackers found.");
+            }
+            if (now - phase_at < NOTICE_MS) return;
+        }
         sending = false;
         power_off(now);
-    } else if (status.state == GROUP_SHUTDOWN_SENDING || status.state == GROUP_SHUTDOWN_PARTIAL) {
-        view = status.state == GROUP_SHUTDOWN_PARTIAL ? OFF_PARTIAL : OFF_SENDING;
-        shutdown_ui_update(view, 0, false, status.known, status.confirmed, status.busy, NULL);
     } else if (sending) {
         sending = false;
         report("Group shutdown stopped", now);
     } else if (status.incoming && status.confirmed && !device_power_off_blocker()) {
         // Provisional requests and busy replies must leave local work usable.
         show(OFF_RECEIVING, 0, "Preparing to power off");
-    } else if (!notice && view != OFF_HIDE) {
+    } else if (notice) {
+        show(OFF_NOTICE, 0, notice);
+    } else if (view != OFF_HIDE) {
         show(OFF_HIDE, 0, NULL);
     }
 }
@@ -140,7 +151,7 @@ void shutdown_key_service(bool pressed, bool side_down, uint32_t now)
     if (!armed && !key.stable_pressed) armed = true;
     if (edge && pressed && armed && !sending) {
         holding = true;
-        wait_touch = selected_all = false;
+        wait_touch = false;
         notice = NULL;
         show(OFF_HIDE, 0, NULL);
     }
@@ -157,9 +168,11 @@ void shutdown_key_service(bool pressed, bool side_down, uint32_t now)
     }
 
     if (sent) return;
-    bool busy = pressed || key.stable_pressed || holding || touching || side_down;
-    group_shutdown_status_t status = device_group_off_service(now, busy);
+    bool power_down = pressed || key.stable_pressed;
+    bool busy = holding || touching || side_down;
+    // Holding PWR can delay our own power cut, but must not pause delivery.
+    group_shutdown_status_t status = device_group_off_service(now, busy || (power_down && !sending));
     if (holding) return;
     if (notice && now - notice_at >= NOTICE_MS) notice = NULL;
-    service_group(status, now, busy);
+    service_group(status, now, power_down, busy);
 }
