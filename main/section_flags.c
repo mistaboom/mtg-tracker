@@ -86,9 +86,12 @@ static void hold_detail(lv_obj_t *pill, play_hold_phase_t phase, lv_point_t poin
 static void reveal(lv_obj_t *button, lv_point_t point)
 {
     section_flag_close();
+    const section_action_t *action = lv_obj_get_user_data(button);
+    // A tap-only pencil still consumes a hold so release cannot open Rename.
+    if (!action->hide && !action->value && !action->highlight) return;
     lv_obj_update_layout(button);
     flag.button = button;
-    flag.action = lv_obj_get_user_data(button);
+    flag.action = action;
     flag.home = lv_obj_get_x(button);
     flag.size = lv_obj_get_width(button);
     flag.start = point;

@@ -398,11 +398,13 @@ static void expand_section(lv_event_t *event)
 
 static void draw_quantity(const section_view_t *view)
 {
-    if (focused == SECTION_STATS) play_gesture_swipe_up_into(view->panel, tracker_ui_hide_name);
     bool unnamed = state->active.mode == TRACK_UNNAMED;
-    static const section_action_t name = {.tap = choose_name, .hide = tracker_ui_hide_name};
+    if (unnamed && focused == SECTION_STATS) play_gesture_swipe_up_into(view->panel, tracker_ui_hide_name);
+    static const section_action_t blank = {.tap = choose_name, .hide = tracker_ui_hide_name};
+    static const section_action_t rename = {.tap = choose_name};
     bool editable = unnamed || (view->expanded && state->active.mode == TRACK_CREATURE);
-    int right = editable ? section_edit_button(view, &name) : view->width - mtg_action_inset(view->width);
+    int right = editable ? section_edit_button(view, unnamed ? &blank : &rename)
+                         : view->width - mtg_action_inset(view->width);
     int height = view->bottom - view->top;
     int name_height = view->expanded ? LV_MIN(height / 3, MTG_FONT_VALUE->line_height) : height / 2;
     int split = view->top + name_height;

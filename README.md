@@ -8,7 +8,7 @@ Track tokens, counters, power, toughness and abilities on a standalone Waveshare
 
 ## What's new since v15
 
-* **More room on a paper card.** Hide Name to give abilities and stats more space. Power and toughness grow to fit, and collapsed rows keep their text centered. Bring Name back from Quick Token.
+* **More room on a paper card.** Hide an empty Name section with a swipe. Once you choose a name, the swipe and drag shortcuts turn off. Power and toughness grow to fit the available space, and collapsed rows keep their text centered.
 * **See where a bonus comes from.** In an expanded section, hold the pencil to preview the base or the stack to preview counters. The labels slide over the display and disappear without moving the controls. A quick tap still opens the editor.
 * **Larger touch areas.** In full-screen number editors, tap or hold anywhere above or below the midpoint, including the title. Buttons keep their own actions. On the tracker, gestures stay inside their section.
 * **Shut down one tracker or the whole table.** Hold PWR for three seconds. Release to turn off this tracker, tap Cancel to keep playing, or tap Shut Down All and let go. Paired trackers report progress and the sender shuts down last. Update each tracker to use group shutdown. A continuous ten-second hold forces the local tracker off.
@@ -62,11 +62,11 @@ Swipe left from Tracker for Dice. Swipe right for Transfers when grouped. The Tr
 
 ### Track a paper card
 
-When Power / Toughness is expanded, swipe up from Abilities or Power / Toughness and lift your finger inside Name to hide that section. The tracker remembers this choice locally across restarts for the current creature. Its name, quantity, stats, abilities and counters stay intact.
+Hide Name to give Abilities and Power / Toughness more room. The tracker remembers this choice locally across restarts for the current creature. Its name, quantity, stats, abilities and counters stay intact.
 
-You can also tap the Name pencil and choose **None** on the first keyboard page, or expand Name, hold the pencil, then drag it left and release over the ×. Let go early to cancel.
-
-Open **Quick Token → Show Name** to bring the section back. Resetting or choosing a token also brings it back. To rename a creature without losing its stats, expand Name and tap its pencil. A noncreature such as Treasure keeps its quantity screen.
+* **With Name blank**, expand Power / Toughness, swipe up from either lower section and lift inside Name. You can also expand Name, hold the pencil, then drag it left and release over the ×. Let go early to cancel.
+* **With a creature named**, neither gesture hides Name, and holding the pencil shows no ×. Expand Name and tap the pencil to rename the creature. To hide the section deliberately, choose **None** on the first keyboard page. This also works when Name is blank.
+* **To bring Name back**, open **Quick Token → Show Name**. Resetting or choosing a token also brings it back. A noncreature such as Treasure keeps its quantity screen.
 
 ### Inspect and edit abilities and stats
 

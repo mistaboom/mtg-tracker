@@ -12,8 +12,8 @@ typedef struct {
     const struct section_navigation *navigation;
 } section_view_t;
 
-// Descriptors live as long as the buttons. A hold reveals one of a hide
-// track, highlighted sources, or a value. Taps retain the ordinary action.
+// Descriptors live as long as the buttons. A hold can reveal a hide track,
+// highlighted sources or a value. A tap-only action ignores holds.
 typedef struct {
     lv_event_cb_t tap;
     bool counter;

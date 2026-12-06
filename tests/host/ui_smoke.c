@@ -1293,16 +1293,8 @@ static void test_hide_name(void)
     swipe_name_away(center(panel(ABILITIES)), 0);
     swipe_name_away(center(section_edit(ABILITIES)), 0);
     swipe_name_away(center(button(MTG_SYMBOL_COUNTER)), 0);
-
-    press_edit(QUANTITY);
-    select_suggestion("Merfolk");
-    tap_panel(QUANTITY, 40, 35);
-    press_edit(ABILITIES);
-    select_suggestion("Flying");
-    tracker_record_t original = tracker.active;
-    assert(!section_edit(QUANTITY));
-    focus(STATS);
     swipe_name_away(panel_point(STATS, 25, 50), 1250);
+    tracker_record_t original = tracker.active;
     focus(QUANTITY);
     lv_point_t start = center(section_edit(QUANTITY));
     hold_control(section_edit(QUANTITY));
@@ -1322,16 +1314,48 @@ static void test_hide_name(void)
     assert(lv_obj_get_child_count(play_screen) == SECTION_COUNT);
     finger_up();
     step(300);
-    assert(lv_obj_get_child_count(play_screen) == 2 && !label_on(play_screen, "Merfolk"));
+    assert(lv_obj_get_child_count(play_screen) == 2 && !label_on(play_screen, "Name"));
     assert(!memcmp(&original, &tracker.active, sizeof(original)));
     press_side(180);
     press("Show Name");
+    assert(!memcmp(&original, &tracker.active, sizeof(original)));
+
+    // Choosing a name removes both shortcuts. A swipe from stats keeps
+    // its ordinary adjustment even when it ends on the Name row.
+    press_edit(QUANTITY);
+    select_suggestion("Merfolk");
+    tap_panel(QUANTITY, 40, 35);
+    press_edit(ABILITIES);
+    select_suggestion("Flying");
+    original = tracker.active;
+    assert(!section_edit(QUANTITY));
+    focus(STATS);
+    int y = center(panel(QUANTITY)).y;
+    swipe(120, center(panel(ABILITIES)).y, 120, y);
+    assert_label_shown(panel(QUANTITY), "Merfolk", true);
+    assert(!memcmp(&original, &tracker.active, sizeof(original)));
+    lv_point_t stat = panel_point(STATS, 25, 50);
+    swipe(stat.x, stat.y, stat.x, y);
+    assert(tracker.active.power_modifier == original.power_modifier + 1);
+    swipe(stat.x, stat.y, stat.x, stat.y + 45);
+    assert_label_shown(panel(QUANTITY), "Merfolk", true);
+    assert(!memcmp(&original, &tracker.active, sizeof(original)));
+
+    focus(QUANTITY);
+    start = center(section_edit(QUANTITY));
+    hold_control(section_edit(QUANTITY));
+    assert(!label_on(panel(QUANTITY), "×") && !label_on(panel(QUANTITY), "Base"));
+    finger_up();
+    assert(!button("None"));
+    hold_control(section_edit(QUANTITY));
+    finger_move(end.x, end.y);
+    assert(center(section_edit(QUANTITY)).x == start.x);
+    finger_up();
     assert_label_shown(panel(QUANTITY), "Merfolk", true);
     assert(!memcmp(&original, &tracker.active, sizeof(original)));
 
     // Renaming preserves the current stats and markers. The creature picker
     // cannot turn it into a noncreature and discard that information.
-    focus(QUANTITY);
     press_edit(QUANTITY);
     assert(!reach_suggestion("Treasure"));
     press("Cancel");
