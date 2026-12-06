@@ -215,9 +215,10 @@ static void service(lv_timer_t *timer)
     bool modal = transfer_ui_overlay_active() || update_ui_active();
     if (!modal && lv_screen_active() == quick_screen && quick_origin == play_screen)
         tracker_quick_refresh(false);
-    dice_screen_set_covered(modal);
+    bool shutting_down = shutdown_key_active();
+    dice_screen_set_covered(modal || shutting_down);
     bool down = side_key_ready && gpio_get_level(SIDE_KEY_GPIO) == 0;
-    bool playing = !modal && device_pair_status()->state != PAIR_REQUEST &&
+    bool playing = !modal && !shutting_down && device_pair_status()->state != PAIR_REQUEST &&
                    tracker_ui_playing() && page_slide_target() == play_screen;
     // Leave open editors, active gestures and higher-priority decisions alone.
     // Use the same delivery page for an incoming change and a later review.
@@ -231,13 +232,13 @@ static void service(lv_timer_t *timer)
     }
     bool power_down = power_key_ready && gpio_get_level(POWER_KEY_GPIO) != 0;
     bool wake_key = screen_timeout_service(power.timeout_minutes, playing, down || power_down, board_battery_icon());
-    if (power_key_ready) shutdown_key_service(power_down, lv_tick_get());
+    shutdown_key_service(power_down, down || side_button.stable_pressed, lv_tick_get());
     if (!side_key_ready) return;
     side_button_event_t action = side_button_update(&side_button, down, lv_tick_get());
     // A wake or an interrupted press needs a stable release. A single
     // bouncing up sample must not turn the same hold into Settings.
     static bool suppress_key;
-    if (covered || modal || wake_key || suppress_key) {
+    if (covered || modal || shutting_down || shutdown_key_active() || wake_key || suppress_key) {
         suppress_key = down || side_button.stable_pressed ||
                        lv_tick_elaps(side_button.raw_since) < SIDE_BUTTON_DEBOUNCE_MS;
         return;

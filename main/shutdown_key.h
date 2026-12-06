@@ -5,4 +5,5 @@
 
 // Sample the physical PWR button on the UI task after waking the display.
 void shutdown_key_init(void);
-void shutdown_key_service(bool pressed, uint32_t now);
+bool shutdown_key_active(void);
+void shutdown_key_service(bool pressed, bool side_down, uint32_t now);

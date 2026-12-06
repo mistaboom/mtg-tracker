@@ -14,6 +14,36 @@ static unsigned index_of(const group_delivery_t *d, uint64_t source)
     return i;
 }
 
+// Stagger replies from up to seven receivers on the same channel.
+static uint32_t retry_interval(const tracker_group_t *g)
+{
+    return RETRY_MS + (uint32_t)(g->device * 103u % 181u);
+}
+
+// An empty roster permits a local stop only after a real search. Count
+// consecutive queued offers over time, never as peer confirmations.
+static bool searched(bool eligible, uint32_t now, uint8_t *offers, uint32_t *first)
+{
+    if (!eligible) {
+        *offers = 0;
+        return false;
+    }
+    if (!*offers) *first = now;
+    if (*offers < 3) ++*offers;
+    return *offers >= 3 && now - *first >= DISCOVER_MS;
+}
+
+static group_shutdown_status_t counts(const group_delivery_t *d, uint8_t busy)
+{
+    group_shutdown_status_t s = {.known = d->overflow};
+    for (unsigned i = 0; i < GROUP_PEERS; ++i) {
+        s.known += d->known[i] != 0;
+        s.confirmed += (d->confirmed >> i) & 1;
+        s.busy += (busy >> i) & 1;
+    }
+    return s;
+}
+
 // Remember a newly heard member even if the first roster write fails.
 // During sender delivery the slots never move. Carry observations into
 // the next roster or decision write, without counting any uncommitted ACK.
@@ -69,16 +99,13 @@ group_shutdown_status_t group_shutdown_status(const tracker_group_t *g)
         }
         return result;
     }
+    group_delivery_t observed = *d;
+    include_observed(g, &observed);
+    result = counts(&observed, g->shutdown.busy);
     result.incoming = !d->origin;
     result.state = !g->saved.radio_pending ? GROUP_SHUTDOWN_DONE :
                    d->partial ? GROUP_SHUTDOWN_PARTIAL :
                    result.incoming ? GROUP_SHUTDOWN_RECEIVING : GROUP_SHUTDOWN_SENDING;
-    for (unsigned i = 0; i < GROUP_PEERS; ++i) {
-        result.known += d->known[i] || g->shutdown.observed[i];
-        result.confirmed += (d->confirmed >> i) & 1;
-        result.busy += (g->shutdown.busy >> i) & 1;
-    }
-    result.known += d->overflow || g->shutdown.overflow;
     return result;
 }
 
@@ -181,25 +208,16 @@ void group_shutdown_tick(tracker_group_t *g, uint32_t now, bool busy)
         g->shutdown.receipts = 0;
     }
     g->shutdown.all = all;
-    // Different retry periods avoid seven receivers repeatedly colliding.
-    uint32_t interval = RETRY_MS + (uint32_t)(g->device * 103u % 181u);
+    uint32_t interval = retry_interval(g);
     if (!release && (!g->shutdown.sent || now - g->shutdown.last_tx >= interval)) {
         g->shutdown.sent = true;
         g->shutdown.last_tx = now;
         if (s.incoming) {
             if (d->armed) group_shutdown_send(g, busy ? SHUTDOWN_BUSY : SHUTDOWN_SAVED);
         } else {
-            // An empty roster permits a local stop only after a real search.
-            // Count consecutive queued offers over time, never as peer saves.
             bool queued = group_shutdown_send(g, SHUTDOWN_OFFER);
-            if (!queued || s.known || g->storage_error) {
-                g->shutdown.offers = 0;
-            } else {
-                if (!g->shutdown.offers) g->shutdown.first_offer = now;
-                if (g->shutdown.offers < 3) ++g->shutdown.offers;
-                release = elapsed < WINDOW_MS && g->shutdown.offers >= 3 &&
-                          now - g->shutdown.first_offer >= DISCOVER_MS;
-            }
+            release = searched(queued && !s.known && !g->storage_error, now,
+                               &g->shutdown.offers, &g->shutdown.first_offer) && elapsed < WINDOW_MS;
             if (d->confirmed && group_shutdown_send(g, SHUTDOWN_RECEIPT) &&
                 all && g->shutdown.receipts < 3) ++g->shutdown.receipts;
         }
@@ -219,4 +237,230 @@ void group_shutdown_tick(tracker_group_t *g, uint32_t now, bool busy)
     }
     g->shutdown.retry_save = !ok;
     if (!ok) g->shutdown.retry_at = now + 1000;
+}
+
+// Power-off has no saved revision. Reuse radio delivery's authenticated
+// seats, timing and progress, but require a live round trip. An offer alone
+// can only solicit a fresh challenge. Only its origin can grant that exact
+// challenge, and only within this attempt. Never write a shutdown to flash.
+// Leave the receiver its ACK burst and a further second to report a
+// rejected or ineffective shutdown while the sender is still listening.
+enum { GRANT_MS = 2500, ACK_BURST_MS = 1600, POWER_DRAIN_MS = 3000,
+       CUT_DEADLINE_MS = POWER_DRAIN_MS - 1000 };
+
+bool group_power_off_available(const tracker_group_t *g)
+{
+    return g->device && g->saved.id && g->auth_tag && !g->discovering &&
+           group_radio_enabled(g) && !g->saved.radio_pending;
+}
+
+group_shutdown_status_t group_power_off_status(const tracker_group_t *g)
+{
+    const group_power_off_t *d = &g->power_off;
+    group_shutdown_status_t s = counts(&d->seats, d->busy);
+    s.state = d->state;
+    s.incoming = d->origin != 0;
+    return s;
+}
+
+void group_power_off_cancel(tracker_group_t *g)
+{
+    group_power_off_t *d = &g->power_off;
+    if (d->state == GROUP_SHUTDOWN_IDLE) return;
+    // Best effort. A member that already accepted may be off by now.
+    if (!d->origin && d->state != GROUP_SHUTDOWN_DONE) group_power_send(g, POWER_CANCEL);
+    *d = (group_power_off_t){0};
+}
+
+void group_power_off_failed(tracker_group_t *g)
+{
+    const group_power_off_t *d = &g->power_off;
+    if (d->origin && d->state == GROUP_SHUTDOWN_DONE && d->seats.confirmed)
+        group_power_send(g, POWER_BUSY);
+    group_power_off_cancel(g);
+}
+
+bool group_power_off_start(tracker_group_t *g, uint64_t nonce, uint32_t now)
+{
+    if (!group_power_off_available(g) || !nonce) return false;
+    group_power_off_t *d = &g->power_off;
+    // A replayed invitation can solicit a challenge but cannot lock the UI.
+    if (d->state != GROUP_SHUTDOWN_IDLE &&
+        !(d->state == GROUP_SHUTDOWN_RECEIVING && !d->seats.confirmed)) return false;
+    *d = (group_power_off_t){.state = GROUP_SHUTDOWN_SENDING, .request = nonce, .started = now, .serviced = now};
+    memcpy(d->seats.known, g->saved.delivery.known, sizeof(d->seats.known));
+    return true;
+}
+
+bool group_power_off_retry(tracker_group_t *g, uint32_t now)
+{
+    group_power_off_t *d = &g->power_off;
+    if (d->state != GROUP_SHUTDOWN_PARTIAL || !group_power_off_available(g)) return false;
+    // Keep already accepted seats. Obtain a new operation nonce on the next
+    // tick, so no delayed response from the old attempt can authorize this one.
+    *d = (group_power_off_t){.state = GROUP_SHUTDOWN_SENDING, .seats = d->seats, .started = now, .serviced = now};
+    return true;
+}
+
+bool group_power_off_finish(tracker_group_t *g)
+{
+    if (g->power_off.state != GROUP_SHUTDOWN_PARTIAL) return false;
+    g->power_off.state = GROUP_SHUTDOWN_DONE;
+    return true;
+}
+
+static unsigned power_seat(group_power_off_t *d, uint64_t source)
+{
+    unsigned i = index_of(&d->seats, source);
+    if (i == GROUP_PEERS) {
+        i = index_of(&d->seats, 0);
+        if (i == GROUP_PEERS) d->seats.overflow = true;
+        else d->seats.known[i] = source;
+    }
+    return i;
+}
+
+void group_power_receive(tracker_group_t *g, uint64_t source, uint8_t kind,
+                         uint64_t request, uint64_t challenge, bool named)
+{
+    group_power_off_t *d = &g->power_off;
+    if (kind == POWER_OFFER && !named && d->state == GROUP_SHUTDOWN_IDLE) {
+        *d = (group_power_off_t){.state = GROUP_SHUTDOWN_RECEIVING, .origin = source,
+                                  .request = request, .started = g->now,
+                                  .serviced = g->now, .last_offer = g->now};
+        d->seats.known[0] = source;
+        return;
+    }
+    if (!d->request || request != d->request) return;
+    if (d->state == GROUP_SHUTDOWN_RECEIVING && source == d->origin) {
+        if (kind == POWER_OFFER) d->last_offer = g->now;
+        if (kind == POWER_CANCEL && !d->seats.confirmed) group_power_off_cancel(g);
+        else if (kind == POWER_OFFER && named && challenge && challenge == d->challenge[0] && !d->draining) {
+            d->start_drain = true;
+            d->sent = false;
+        }
+        return;
+    }
+    if (d->state != GROUP_SHUTDOWN_SENDING ||
+        (kind != POWER_READY && kind != POWER_BUSY && kind != POWER_ACCEPT)) return;
+    unsigned i = power_seat(d, source);
+    if (i == GROUP_PEERS) return;
+    uint8_t bit = 1u << i;
+    if (kind == POWER_BUSY) {
+        if ((!d->challenge[i] && !(d->seats.confirmed & bit)) ||
+            (challenge && challenge == d->challenge[i])) {
+            d->busy |= bit;
+            d->seats.confirmed &= ~bit;
+        }
+    } else if (kind == POWER_READY && !d->challenge[i] && !(d->seats.confirmed & bit)) {
+        // Pin one challenge per member per attempt. A freshly rebooted
+        // tracker cannot be shut down twice by a still-retrying sender.
+        d->challenge[i] = challenge;
+        d->busy &= ~bit;
+    } else if (kind == POWER_ACCEPT && d->challenge[i] == challenge &&
+               !(d->busy & bit) && !(d->seats.confirmed & bit)) {
+        d->seats.confirmed |= bit;
+        d->busy &= ~bit;
+        d->start_drain = true;
+    }
+}
+
+static bool transmit_due(tracker_group_t *g, uint32_t now)
+{
+    group_power_off_t *d = &g->power_off;
+    if (d->sent && now - d->last_tx < retry_interval(g)) return false;
+    d->sent = true;
+    d->last_tx = now;
+    return true;
+}
+
+static void receive_power_tick(tracker_group_t *g, uint32_t now, bool busy, uint64_t (*nonce)(void))
+{
+    group_power_off_t *d = &g->power_off;
+    // Even a correctly signed grant goes stale quickly. Replayed offers
+    // cannot renew this deadline. A retry must issue a new challenge.
+    if (!d->seats.confirmed && (now - d->started >= WINDOW_MS || now - d->last_offer >= GRANT_MS ||
+        (d->challenge[0] && now - d->challenged_at >= GRANT_MS))) {
+        group_power_off_cancel(g);
+        return;
+    }
+    if ((busy && d->challenge[0]) ||
+        (d->draining && now - d->drain_since >= CUT_DEADLINE_MS)) {
+        // Several short stalls can also consume the time reserved for
+        // reporting a failed cut. Decline instead of acting on a late grant.
+        group_power_send(g, POWER_BUSY);
+        group_power_off_cancel(g);
+        return;
+    }
+    if (d->draining && now - d->drain_since >= ACK_BURST_MS) {
+        // Give at least three opportunities to transmit an ACK before the
+        // supply is cut. The sender waits a longer interval after hearing one.
+        if (d->seats.confirmed) d->state = GROUP_SHUTDOWN_DONE;
+        else group_power_off_cancel(g);
+        return;
+    }
+    if (!transmit_due(g, now)) return;
+    if (!busy && !d->challenge[0] && nonce) {
+        d->challenge[0] = nonce();
+        d->challenged_at = now;
+    }
+    if (!d->challenge[0]) group_power_send(g, POWER_BUSY);
+    else if (!d->draining) group_power_send(g, POWER_READY);
+    else if (group_power_send(g, POWER_ACCEPT)) d->seats.confirmed = 1;
+}
+
+void group_power_off_tick(tracker_group_t *g, uint32_t now, bool busy, uint64_t (*nonce)(void))
+{
+    group_power_off_t *d = &g->power_off;
+    if (!group_power_off_available(g)) {
+        group_power_off_cancel(g);
+        return;
+    }
+    if (d->state != GROUP_SHUTDOWN_RECEIVING && d->state != GROUP_SHUTDOWN_SENDING) return;
+    // Never convert a stalled service loop into a late automatic power cut.
+    // This also bounds the time an unanswered offer can occupy a receiver.
+    if (now - d->serviced >= RECEIPTS_MS) {
+        if (d->origin) {
+            if (d->seats.confirmed) group_power_send(g, POWER_BUSY);
+            group_power_off_cancel(g);
+        } else {
+            d->state = GROUP_SHUTDOWN_PARTIAL;
+            group_power_send(g, POWER_CANCEL);
+        }
+        return;
+    }
+    d->serviced = now;
+    // Receive callbacks can run before this tick refreshes the service
+    // clock. Never count that gap toward the receiver burst or sender drain.
+    if (d->start_drain) {
+        d->start_drain = false;
+        d->draining = true;
+        d->drain_since = now;
+    }
+    if (d->state == GROUP_SHUTDOWN_RECEIVING) {
+        receive_power_tick(g, now, busy, nonce);
+        return;
+    }
+    // Count authenticated members learned from ordinary snapshots during
+    // discovery too, including older firmware that cannot answer an offer.
+    for (unsigned i = 0; i < GROUP_PEERS; ++i)
+        if (g->saved.delivery.known[i]) power_seat(d, g->saved.delivery.known[i]);
+    group_shutdown_status_t s = group_power_off_status(g);
+    uint32_t elapsed = now - d->started;
+    bool drained = !d->draining || now - d->drain_since >= POWER_DRAIN_MS;
+    if (elapsed >= WINDOW_MS) {
+        if (!drained) return;
+        d->state = !busy && s.known && s.confirmed == s.known ? GROUP_SHUTDOWN_DONE : GROUP_SHUTDOWN_PARTIAL;
+        if (d->state == GROUP_SHUTDOWN_PARTIAL) group_power_send(g, POWER_CANCEL);
+        return;
+    }
+    if (busy) return;
+    if (!d->request && nonce) d->request = nonce();
+    if (transmit_due(g, now)) {
+        bool queued = group_power_send(g, POWER_OFFER);
+        if (searched(queued && !s.known && !g->storage_error, now, &d->offers, &d->first_offer))
+            d->state = GROUP_SHUTDOWN_DONE;
+    }
+    if (s.known && s.confirmed == s.known && elapsed >= DISCOVER_MS && drained)
+        d->state = GROUP_SHUTDOWN_DONE;
 }

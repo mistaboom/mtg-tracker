@@ -635,6 +635,15 @@ static void power_delivery(tracker_group_t *g)
     assert(!device_wireless_enabled() && !group_value(g, PREF_RADIO));
     manual_copy("1 of 1 confirmed saving");
     manual_frame("power-complete.ppm");
+    // Membership survives radio shutdown. Hide the group action until
+    // this tracker can contact its peers again.
+    power_key_level = true;
+    step(3100);
+    assert(!find_button(lv_layer_sys(), "Shut Down All"));
+    shutdown_tap("Cancel");
+    power_key_level = false;
+    step(100);
+    assert(!shutdown_key_active() && !device_wireless_enabled());
 }
 
 static void power_incoming(tracker_group_t *g)
@@ -706,6 +715,148 @@ static void power_idle_review(tracker_group_t *g)
     assert(lv_screen_active() == play_screen && !update.checks);
 }
 
+// Drive the real widget tree, debounced PWR input, group transport and a
+// paired peer. A simulated shutdown leaves both models available to inspect.
+static void hold_for_group(void)
+{
+    power_key_level = true;
+    step(3100);
+    assert(find_button(lv_layer_sys(), "Shut Down All"));
+}
+
+static void release_power(void)
+{
+    power_key_level = false;
+    step(100);
+}
+
+static void group_off_frame(const char *name)
+{
+    lv_refr_now(display);
+    screenshot_pixels(name, framebuffer);
+}
+
+static void power_off_group_journey(tracker_group_t *g)
+{
+    lv_obj_t *layer = lv_layer_sys();
+    const group_pref_t radio = *group_revision(device_group(), PREF_RADIO);
+    unsigned original = shutdown_requests;
+    assert(device_group_off_available());
+    hold_for_group();
+    group_off_frame("shutdown-choose.ppm");
+    shutdown_tap("Shut Down All");
+    assert(label_on(layer, "Release PWR"));
+    group_off_frame("shutdown-all.ppm");
+    step(400);
+    shutdown_tap("Cancel");
+    release_power();
+    assert(!shutdown_key_active() && shutdown_requests == original);
+    assert(group_power_off_status(g).state == GROUP_SHUTDOWN_IDLE);
+
+    // Releasing PWR before lifting the finger from Cancel must never cut power.
+    hold_for_group();
+    lv_point_t p = center(find_button(layer, "Cancel"));
+    finger_down(p.x, p.y);
+    release_power();
+    assert(shutdown_requests == original);
+    finger_up();
+    step(200);
+    assert(!shutdown_key_active() && shutdown_requests == original);
+
+    // Missing Cancel while releasing PWR cannot authorize the group action.
+    hold_for_group();
+    shutdown_tap("Shut Down All");
+    finger_down(100, 100);
+    release_power();
+    finger_up();
+    step(200);
+    assert(!shutdown_key_active() && shutdown_requests == original);
+    assert(group_power_off_status(g).state == GROUP_SHUTDOWN_IDLE);
+
+    // A missing known member keeps this tracker on until an explicit choice.
+    test_radio_disconnect();
+    hold_for_group();
+    shutdown_tap("Shut Down All");
+    release_power();
+    step(13000);
+    assert(find_button(layer, "Retry") && find_button(layer, "Finish here"));
+    group_off_frame("shutdown-partial.ppm");
+    shutdown_tap("Cancel");
+    assert(!shutdown_key_active() && shutdown_requests == original);
+
+    hold_for_group();
+    shutdown_tap("Shut Down All");
+    release_power();
+    step(13000);
+    shutdown_tap("Finish here");
+    step(150);
+    ++original;
+    assert(shutdown_requests == original);
+    step(2000);
+
+    // A tap spanning PWR release selects the group. Retry reaches the
+    // missing peer. Its busy report clears before the sender powers down.
+    hold_for_group();
+    p = center(find_button(layer, "Shut Down All"));
+    finger_down(p.x, p.y);
+    release_power();
+    finger_up();
+    step(13000);
+    assert(find_button(layer, "Retry") && shutdown_requests == original);
+    test_radio_connect(g);
+    shutdown_tap("Retry");
+    for (unsigned i = 0; i < 25; ++i) {
+        step(100);
+        group_power_off_tick(g, lv_tick_get(), true, group_radio_nonce);
+    }
+    assert(label_on(layer, "1 busy") && shutdown_requests == original);
+    group_off_frame("shutdown-sending.ppm");
+    bool peer_done = false;
+    for (unsigned i = 0; i < 120 && shutdown_requests == original; ++i) {
+        group_power_off_tick(g, lv_tick_get(), false, group_radio_nonce);
+        peer_done |= group_power_off_status(g).state == GROUP_SHUTDOWN_DONE;
+        step(100);
+    }
+    ++original;
+    assert(peer_done && shutdown_requests == original);
+    group_power_off_cancel(g);
+    step(2000);
+    assert(!shutdown_key_active() && group_radio_matches(device_group(), &radio));
+    assert(device_wireless_enabled() && group_value(g, PREF_RADIO));
+
+    // The same board can receive a fresh remote request. A blocked update
+    // keeps its local controls available until it can safely acknowledge.
+    assert(group_power_off_start(g, group_radio_nonce(), lv_tick_get()));
+    update.view.busy = true;
+    for (unsigned i = 0; i < 20; ++i) {
+        group_power_off_tick(g, lv_tick_get(), false, group_radio_nonce);
+        step(100);
+    }
+    assert(!shutdown_key_active() && shutdown_requests == original);
+    assert(group_power_off_status(g).busy == 1);
+    update.view.busy = false;
+    power_ack = true;
+    for (unsigned i = 0; i < 120 && shutdown_requests == original; ++i) {
+        group_power_off_tick(g, lv_tick_get(), false, group_radio_nonce);
+        step(100);
+    }
+    assert(shutdown_requests == original + 1);
+    assert(group_power_off_status(g).confirmed == 1);
+    // The simulated controller acknowledges but stays on. Its correction
+    // must reach the sender before the sender would turn itself off.
+    for (unsigned i = 0; i < 17; ++i) {
+        group_power_off_tick(g, lv_tick_get(), false, group_radio_nonce);
+        step(100);
+    }
+    assert(group_power_off_status(g).state == GROUP_SHUTDOWN_SENDING);
+    assert(!group_power_off_status(g).confirmed && group_power_off_status(g).busy == 1);
+    power_ack = false;
+    group_power_off_cancel(g);
+    step(2000);
+    assert(!shutdown_key_active() && group_radio_matches(device_group(), &radio));
+    assert(device_wireless_enabled());
+}
+
 static void test_power_matrix(void)
 {
     power_ratings();
@@ -715,6 +866,7 @@ static void test_power_matrix(void)
     power_enable();
     ui_peer_t other = {0};
     power_pair(&other);
+    power_off_group_journey(&other.group);
     power_remote(&other.group);
     power_local(&other.group);
     power_delivery(&other.group);

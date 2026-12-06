@@ -417,6 +417,50 @@ static bool pairing_active(void)
            state == PAIR_WAIT || state == PAIR_COMPARE;
 }
 
+bool device_group_off_available(void)
+{
+    return storage_ok && device_wireless_enabled() && group_power_off_available(&group);
+}
+
+bool device_group_off_start(uint32_t now)
+{
+    return device_group_off_available() && group_power_off_start(&group, group_radio_nonce(), now);
+}
+
+bool device_group_off_retry(uint32_t now)
+{
+    return device_group_off_available() && group_power_off_retry(&group, now);
+}
+
+bool device_group_off_finish(void)
+{
+    return group_power_off_finish(&group);
+}
+
+void device_group_off_cancel(void)
+{
+    group_power_off_cancel(&group);
+}
+
+void device_group_off_failed(void)
+{
+    if (group_power_off_status(&group).state == GROUP_SHUTDOWN_DONE)
+        group_power_off_failed(&group);
+}
+
+group_shutdown_status_t device_group_off_service(uint32_t now, bool busy)
+{
+    if (!device_group_off_available()) {
+        group_power_off_cancel(&group);
+        return (group_shutdown_status_t){0};
+    }
+    group_shutdown_status_t status = group_power_off_status(&group);
+    if (status.state == GROUP_SHUTDOWN_IDLE) return status;
+    busy |= pairing_active() || device_power_off_blocker() != NULL;
+    group_power_off_tick(&group, now, busy, group_radio_nonce);
+    return group_power_off_status(&group);
+}
+
 void device_settings_service(uint32_t now, bool previewing_brightness)
 {
     // A restored reservation owns the UI, so Settings cannot initiate its
@@ -434,6 +478,9 @@ void device_settings_service(uint32_t now, bool previewing_brightness)
         bool busy = transfer_locked(t);
         if (t) for (unsigned i = 0; i < GROUP_PEERS; ++i) busy |= t->offers[i].ready;
         const wifi_profile_t *selected = wifi.saved.disabled ? NULL : wifi_selected(&wifi);
+        // Incoming requests and replies are timestamped during the drain,
+        // before group_tick runs its periodic work.
+        group.now = now;
         radio_ok = group_radio_service(&group, now, selected, busy || (wifi.link.host && pairing_active()));
         group_tick(&group, now);
         if (storage_ok) device_transfers_tick(now);

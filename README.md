@@ -34,9 +34,9 @@ Close other tabs or apps using the port and try a known data cable directly in a
 
 ## Play with or without Wi-Fi
 
-On battery, press the middle **PWR** button briefly to start. To shut down, hold **PWR**. A bar appears after one second. Release early to cancel, or release when the bar fills at two seconds to turn off the tracker. Finish any transfers or updates first. A full shutdown can discard unsaved play.
+On battery, press the middle **PWR** button briefly to start. Hold it to shut down. A full-screen bar appears after one second and fills at three seconds. Release early to cancel. Once the bar fills, release to turn off this tracker, or tap **Cancel** and let go to keep playing.
 
-If the tracker freezes, the board can still force power off with a longer hold (six seconds on the tested board). This bypasses the normal checks. Connecting USB can turn the board back on.
+With wireless on in a paired group, tap **Shut Down All** while holding PWR, then release to start [group shutdown](docs/power.md). Finish transfers and updates first. Powering off can discard unsaved play. A continuous ten-second hold forces this board off and bypasses normal checks. Connecting USB can turn it back on.
 
 Press the programmable side button **KEY3** briefly to open the current screen’s shortcut menu. Press again to close it. Hold for about a second to open **Settings**.
 

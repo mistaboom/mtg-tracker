@@ -76,6 +76,17 @@ typedef struct {
     bool incoming;
 } group_shutdown_status_t;
 
+// A power-off request is deliberately absent from group_saved_t. Each
+// receiver chooses a fresh challenge that only a still-live sender can echo.
+typedef struct {
+    group_shutdown_state_t state;
+    group_delivery_t seats;
+    uint64_t request, origin, challenge[GROUP_PEERS];
+    uint32_t started, last_tx, first_offer, drain_since, challenged_at, last_offer, serviced;
+    uint8_t busy, offers;
+    bool sent, draining, start_drain;
+} group_power_off_t;
+
 typedef struct {
     uint64_t id, joining, clock; // At most one of member group ID or pending group ID.
     char name[GROUP_NAME_MAX + 1];
@@ -110,6 +121,7 @@ typedef struct {
         uint8_t busy, receipts, offers;
         bool active, sent, all, retry_save, overflow;
     } shutdown;
+    group_power_off_t power_off;
 
     // Optional private service. Its storage wrapper can atomically commit
     // membership and local secrets without exposing either to the wire codec.
@@ -157,6 +169,21 @@ bool group_shutdown_retry(tracker_group_t *g);
 // An active sender can end delivery early. Receivers need a receipt or a partial decision.
 bool group_shutdown_finish(tracker_group_t *g);
 bool group_shutdown_later(tracker_group_t *g);
+// Single-use shutdown for paired members. Tick after receiving traffic and
+// checking local interlocks. A DONE result authorizes one local power-off
+// while still safe. Consume it with cancel, including after a failed cut.
+// On incoming requests confirmed becomes one only after the live challenge
+// was answered. Sender counts acknowledge acceptance, never physical power.
+bool group_power_off_available(const tracker_group_t *g);
+bool group_power_off_start(tracker_group_t *g, uint64_t nonce, uint32_t now);
+group_shutdown_status_t group_power_off_status(const tracker_group_t *g);
+void group_power_off_tick(tracker_group_t *g, uint32_t now, bool busy, uint64_t (*nonce)(void));
+bool group_power_off_retry(tracker_group_t *g, uint32_t now);
+bool group_power_off_finish(tracker_group_t *g);
+void group_power_off_cancel(tracker_group_t *g);
+// Withdraw acceptance if the controller rejects the cut, then forget it.
+void group_power_off_failed(tracker_group_t *g);
+
 void group_tick(tracker_group_t *g, uint32_t ms);
 void group_receive(tracker_group_t *g, uint64_t source, const uint8_t *bytes, size_t len);
 

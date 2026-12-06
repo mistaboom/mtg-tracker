@@ -49,6 +49,14 @@ bool device_settings_save(uint16_t id, uint8_t value);
 bool device_settings_reset_preferences(void);
 // NULL when a deliberate shutdown can proceed, including a deferred update.
 const char *device_power_off_blocker(void);
+// One-time group power commands never change the saved radio preference.
+bool device_group_off_available(void);
+bool device_group_off_start(uint32_t now);
+bool device_group_off_retry(uint32_t now);
+bool device_group_off_finish(void);
+void device_group_off_cancel(void);
+void device_group_off_failed(void);
+group_shutdown_status_t device_group_off_service(uint32_t now, bool busy);
 // Returns an error message on failure. Successful factory reset restarts.
 const char *device_factory_reset(void);
 bool device_settings_save_brightness(uint8_t percent);

@@ -331,6 +331,8 @@ bool group_commit(tracker_group_t *g, const group_saved_t *next)
                                               : g->saved.prefs[i].value != next->prefs[i].value;
     }
     if (g->saved.id != next->id) ++g->membership;
+    if (g->saved.id != next->id || !radio_enabled(next) || next->radio_pending)
+        memset(&g->power_off, 0, sizeof(g->power_off));
     unsigned radio = slot(PREF_RADIO);
     if (g->saved.id != next->id || compare(&g->saved.prefs[radio], &next->prefs[radio]) ||
         (g->saved.delivery.partial && !next->delivery.partial))
@@ -713,6 +715,60 @@ bool group_shutdown_send(tracker_group_t *g, uint8_t kind)
     return send_settings(g, frame, n);
 }
 
+_Static_assert(HEADER + 8 + 16 * GROUP_PEERS + GROUP_TAG_SIZE <= GROUP_FRAME_MAX,
+               "Authenticated power-off grants must fit");
+
+bool group_power_send(tracker_group_t *g, uint8_t kind)
+{
+    const group_power_off_t *d = &g->power_off;
+    if (!group_power_off_available(g) || !d->request) return false;
+    uint8_t frame[GROUP_FRAME_MAX];
+    header(frame, kind, g->saved.id);
+    write64(frame + HEADER, d->request);
+    size_t n = HEADER + 8;
+    if (kind == POWER_OFFER) {
+        for (unsigned i = 0; i < GROUP_PEERS; ++i) {
+            bool accepted = d->seats.confirmed & (1u << i);
+            if (!accepted && !d->challenge[i]) continue;
+            write64(frame + n, d->seats.known[i]);
+            // Zero excludes a confirmed member even if it has since rebooted.
+            write64(frame + n + 8, accepted ? 0 : d->challenge[i]);
+            n += 16;
+        }
+    } else if (kind != POWER_CANCEL) {
+        write64(frame + n, d->origin);
+        write64(frame + n + 8, d->challenge[0]);
+        n += 16;
+    }
+    return send_settings(g, frame, n);
+}
+
+static void receive_power(tracker_group_t *g, uint64_t source, uint8_t kind,
+                          const uint8_t *p, size_t len)
+{
+    if (len < 8 || !read64(p)) return;
+    uint64_t request = read64(p), challenge = 0;
+    bool named = false;
+    p += 8;
+    len -= 8;
+    if (kind == POWER_OFFER) {
+        if (len % 16 || len > 16 * GROUP_PEERS) return;
+        for (size_t i = 0; i < len; i += 16) {
+            if (read64(p + i) != g->device) continue;
+            if (named) return;
+            named = true;
+            challenge = read64(p + i + 8);
+        }
+    } else if (kind == POWER_CANCEL) {
+        if (len) return;
+    } else {
+        if (len != 16 || read64(p) != g->device) return;
+        challenge = read64(p + 8);
+        if (!challenge && kind != POWER_BUSY) return;
+    }
+    group_power_receive(g, source, kind, request, challenge, named);
+}
+
 static void receive_shutdown(tracker_group_t *g, uint64_t source, uint8_t kind,
                              const uint8_t *p, size_t len)
 {
@@ -774,6 +830,11 @@ void group_receive(tracker_group_t *g, uint64_t source, const uint8_t *frame, si
          (g->io.authenticated_extra && group_frame_topic(frame, len, g->io.authenticated_extra)))) {
         if (id != g->saved.id || !g->auth_tag || !authenticated(g, source, frame, &len) ||
             len < HEADER + 2) return;
+    }
+    if (kind >= POWER_OFFER && kind <= POWER_CANCEL) {
+        if (id == g->saved.id && group_power_off_available(g) && authenticated(g, source, frame, &len))
+            receive_power(g, source, kind, frame + HEADER, len - HEADER);
+        return;
     }
     if (kind >= SHUTDOWN_OFFER && kind <= SHUTDOWN_RECEIPT &&
         (!g->auth_tag || g->discovering || id != g->saved.id)) return;

@@ -2,7 +2,8 @@
 
 #include <stdint.h>
 
-// Capture once after BSP I2C initialization. The 20-byte boot record uses ff
+// Once after BSP I2C initialization, capture diagnostics and set the
+// emergency shutdown hold to ten seconds. The 20-byte boot record uses ff
 // for unavailable readings. Byte 0 holds the validity bits below.
 //   bit 0   byte 1      AXP2101 ID (03)
 //   bit 1   bytes 2-3   status (00-01)

@@ -49,6 +49,7 @@ esp_err_t i2c_master_transmit(i2c_master_dev_handle_t device, const uint8_t *dat
     assert(attached && device == pmic && pmic[3] == 0x4a);
     assert(size == 2 && timeout_ms > 0 && timeout_ms <= 10);
     if (data[0] == 4) assert(pmic[4] == 0 && data[1] == 0xa7);
+    else if (data[0] == 0x27) assert(data[1] == (pmic[0x27] | 0x0c));
     else assert(data[0] == 0x10 && data[1] == (pmic[0x10] | 1));
     ++writes;
     if (!drop_write) pmic[data[0]] = data[1];
@@ -60,9 +61,44 @@ static void capture(const uint8_t expected[20], unsigned expected_writes)
     uint8_t record[22] = {0};
     reads = writes = 0;
     board_power_log(record + 1);
-    assert(!attached && writes == expected_writes && reads <= 8);
+    assert(!attached && writes == expected_writes && reads <= 11);
     assert(record[0] == 0 && record[21] == 0);
     assert(memcmp(record + 1, expected, 20) == 0);
+}
+
+static void test_emergency_hold(const uint8_t expected[20])
+{
+    // Try every IRQ, shutdown and startup threshold, including the tested
+    // board's factory 14 -> 1c. A second boot must need no further write.
+    for (unsigned timing = 0; timing < 64; ++timing) {
+        pmic[0x27] = timing;
+        capture(expected, (timing & 0x0c) != 0x0c);
+        assert(pmic[0x27] == (timing | 0x0c) && pmic[0x22] == 6);
+        capture(expected, 0);
+    }
+    pmic[0x27] = 0x14;
+    pmic[0x22] = 7; // Restart.
+    capture(expected, 0);
+    pmic[0x22] = 4; // Disabled.
+    capture(expected, 0);
+    pmic[0x22] = 6;
+    // With a marker already present, mode, timing and readback are the
+    // seventh through ninth reads. Failures must leave diagnostics intact.
+    for (fail_read = 7; fail_read <= 9; ++fail_read) {
+        pmic[0x27] = 0x14;
+        capture(expected, fail_read == 9);
+        assert(pmic[0x27] == (fail_read == 9 ? 0x1c : 0x14));
+    }
+    fail_read = 0;
+    pmic[0x27] = 0x14;
+    drop_write = true;
+    capture(expected, 1);
+    assert(reads == 10 && pmic[0x27] == 0x14);
+    drop_write = false;
+    fail_write = true;
+    capture(expected, 1);
+    assert(reads == 10 && pmic[0x27] == 0x1c);
+    fail_write = false;
 }
 
 static void test_power_off(void)
@@ -100,6 +136,8 @@ int main(void)
     pmic[1] = 0x02;
     pmic[0x20] = 4;
     pmic[0x21] = 8;
+    pmic[0x22] = 6;
+    pmic[0x27] = 0x1c;
     pmic[0x48] = 0x80;
     pmic[0x49] = 0xff;
     pmic[0x4a] = 0x20;
@@ -114,6 +152,7 @@ int main(void)
     memcpy(expected, fresh, 20);
     expected[10] = 0xa7;
     capture(expected, 0);
+    test_emergency_hold(expected);
     pmic[4] = 0x63;
     expected[0] = 0xbf;
     expected[10] = expected[11] = 0x63;
@@ -127,7 +166,7 @@ int main(void)
     };
     for (unsigned i = 0; i < sizeof(faults) / sizeof(faults[0]); ++i) {
         pmic[4] = 0;
-        fail_read = i + 1;
+        fail_read = i == 7 ? 10 : i + 1; // Two timing checks precede the RTC.
         memcpy(expected, fresh, 20);
         expected[0] = faults[i].flags;
         memset(expected + faults[i].offset, 0xff, faults[i].count);

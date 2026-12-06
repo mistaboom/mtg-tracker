@@ -473,8 +473,272 @@ static void finish_while_sending(void)
     exact_radio(0, off);
 }
 
+// Repeat the paired simulation with one-shot power commands. "Done" models
+// the board cutting its own supply. The initiating board must be last.
+static uint64_t power_nonce(void)
+{
+    static uint64_t next = UINT64_C(0xe621938701932147);
+    return next++;
+}
+
+static void power_rounds(unsigned ms, unsigned *drop)
+{
+    while (ms) {
+        unsigned dt = ms > 50 ? 50 : ms;
+        ms -= dt;
+        for (unsigned i = 0; i < 8; ++i) {
+            sim_node_t *n = &nodes[i];
+            if (!n->on) continue;
+            group_tick(&n->group, n->ms += dt);
+            group_power_off_tick(&n->group, n->ms, occupied & (1u << i), power_nonce);
+            if (i && group_power_off_status(&n->group).state == GROUP_SHUTDOWN_DONE)
+                sim_off(n);
+        }
+        while (air.pending) {
+            sim_frame_t f = sim_take(&air, 0);
+            if (f.bytes[3] == POWER_ACCEPT && drop && *drop) {
+                --*drop;
+                continue;
+            }
+            sim_deliver(&air, &f);
+        }
+        if (group_power_off_status(&nodes[0].group).state == GROUP_SHUTDOWN_DONE)
+            for (unsigned i = 1; i < 8; ++i) assert(!nodes[i].on);
+    }
+}
+
+static void power_delivery(void)
+{
+    reset_delivery();
+    tracker_group_t *a = &nodes[0].group;
+    assert(!group_power_off_start(a, 0, 0));
+    assert(group_power_off_start(a, power_nonce(), 0));
+    occupied = 1u << 1;
+    unsigned drop = 6;
+    power_rounds(4500, &drop);
+    group_shutdown_status_t s = group_power_off_status(a);
+    assert(!drop && s.known == 7 && s.confirmed == 6 && s.busy == 1);
+    assert(s.state == GROUP_SHUTDOWN_SENDING && nodes[1].on);
+    occupied = 0;
+    power_rounds(5000, NULL);
+    s = group_power_off_status(a);
+    assert(s.state == GROUP_SHUTDOWN_DONE && s.confirmed == 7 && !s.busy);
+    for (unsigned i = 0; i < 8; ++i) {
+        assert(!memcmp(nodes[i].flash, paired[i].bytes, paired[i].len));
+        sim_boot(&nodes[i]);
+        assert(group_radio_enabled(&nodes[i].group));
+        assert(group_power_off_status(&nodes[i].group).state == GROUP_SHUTDOWN_IDLE);
+    }
+
+    // One missing member. The others need not return to answer the retry.
+    assert(group_power_off_start(a, power_nonce(), 0));
+    sim_connect(&air, 0, 1, false);
+    power_rounds(13000, NULL);
+    s = group_power_off_status(a);
+    assert(s.state == GROUP_SHUTDOWN_PARTIAL && s.confirmed == 6 && nodes[1].on);
+    sim_connect(&air, 0, 1, true);
+    assert(group_power_off_retry(a, nodes[0].ms));
+    power_rounds(7500, NULL);
+    assert(group_power_off_status(a).state == GROUP_SHUTDOWN_DONE);
+
+    reset_delivery();
+    assert(group_power_off_start(a, power_nonce(), 0));
+    nodes[0].fail_send = true;
+    power_rounds(13000, NULL);
+    assert(group_power_off_status(a).state == GROUP_SHUTDOWN_PARTIAL);
+    assert(group_power_off_finish(a));
+    assert(group_power_off_status(a).state == GROUP_SHUTDOWN_DONE);
+}
+
+static sim_frame_t power_frame(unsigned i, uint32_t now, bool busy, unsigned kind)
+{
+    tracker_group_t *g = &nodes[i].group;
+    g->now = now;
+    group_power_off_tick(g, now, busy, power_nonce);
+    assert(air.pending == 1);
+    sim_frame_t f = sim_take(&air, 0);
+    assert(f.bytes[3] == kind);
+    return f;
+}
+
+static void power_replay(void)
+{
+    reset_delivery();
+    tracker_group_t *a = &nodes[0].group, *b = &nodes[1].group;
+    assert(group_power_off_start(a, power_nonce(), 0));
+    sim_frame_t ask = power_frame(0, 0, false, POWER_OFFER);
+    // Invalid tag, missing tag, changed sender, wrong group and no paired key.
+    sim_frame_t bad = ask;
+    bad.bytes[GROUP_WIRE_HEADER] ^= 1;
+    sim_deliver(&air, &bad);
+    group_receive(b, ask.source, ask.bytes, ask.len - GROUP_TAG_SIZE);
+    group_receive(b, nodes[2].id, ask.bytes, ask.len);
+    bad = ask;
+    bad.bytes[4] ^= 1;
+    sim_deliver(&air, &bad);
+    assert(group_power_off_status(b).state == GROUP_SHUTDOWN_IDLE);
+    b->auth_tag = NULL;
+    assert(!group_power_off_available(b));
+    sim_deliver(&air, &ask);
+    assert(group_power_off_status(b).state == GROUP_SHUTDOWN_IDLE);
+    sim_boot(&nodes[1]);
+
+    sim_deliver(&air, &ask);
+    sim_frame_t ready = power_frame(1, 50, false, POWER_READY);
+    sim_deliver(&air, &ready);
+    sim_frame_t grant = power_frame(0, 700, false, POWER_OFFER);
+    sim_deliver(&air, &grant);
+    sim_frame_t accepted = power_frame(1, 750, false, POWER_ACCEPT);
+    sim_deliver(&air, &accepted);
+    sim_deliver(&air, &accepted);
+    assert(group_power_off_status(a).confirmed == 1);
+    // Work began during the final burst. No delayed cut after it clears.
+    sim_frame_t busy = power_frame(1, 800, true, POWER_BUSY);
+    sim_deliver(&air, &busy);
+    assert(!group_power_off_status(a).confirmed);
+    group_power_off_tick(b, 5000, false, power_nonce);
+    assert(group_power_off_status(b).state == GROUP_SHUTDOWN_IDLE);
+
+    // Replaying the entire captured conversation after a boot only produces
+    // a new challenge. Neither the old grant nor the old ACK can answer it.
+    sim_boot(&nodes[1]);
+    sim_deliver(&air, &grant);
+    assert(group_power_off_status(b).state == GROUP_SHUTDOWN_IDLE);
+    sim_deliver(&air, &ask);
+    sim_frame_t fresh = power_frame(1, 100, false, POWER_READY);
+    assert(memcmp(fresh.bytes, ready.bytes, ready.len));
+    sim_deliver(&air, &grant);
+    sim_deliver(&air, &accepted);
+    assert(!group_power_off_status(a).confirmed); // A stale ACK cannot undo Busy.
+    power_frame(1, 800, false, POWER_READY);
+    group_power_off_tick(b, 14000, false, power_nonce);
+    sim_deliver(&air, &grant);
+    assert(group_power_off_status(b).state == GROUP_SHUTDOWN_IDLE);
+
+    // Cancel while waiting for a grant. A late grant cannot revive it.
+    sim_deliver(&air, &ask);
+    group_power_off_cancel(a);
+    sim_flush(&air);
+    sim_deliver(&air, &grant);
+    assert(group_power_off_status(a).state == GROUP_SHUTDOWN_IDLE);
+    assert(group_power_off_status(b).state == GROUP_SHUTDOWN_IDLE);
+    sim_deliver(&air, &ask);
+    assert(group_forget(b));
+    assert(group_power_off_status(b).state == GROUP_SHUTDOWN_IDLE);
+}
+
+static void power_drain_timing(bool late)
+{
+    reset_delivery();
+    tracker_group_t *a = &nodes[0].group, *b = &nodes[1].group;
+    // One active recipient. Exercise delivery after discovery, with the
+    // receive callback still seeing the preceding service time on both ends.
+    memset(a->saved.delivery.known, 0, sizeof(a->saved.delivery.known));
+    a->saved.delivery.known[0] = b->device;
+    assert(group_power_off_start(a, power_nonce(), 0));
+    power_frame(0, 0, false, POWER_OFFER);
+    power_frame(0, 1200, false, POWER_OFFER);
+    sim_frame_t ask = power_frame(0, 2400, false, POWER_OFFER);
+    b->now = 2400;
+    sim_deliver(&air, &ask);
+    sim_frame_t ready = power_frame(1, 2450, false, POWER_READY);
+    sim_deliver(&air, &ready);
+    sim_frame_t grant = power_frame(0, 3200, false, POWER_OFFER);
+    sim_deliver(&air, &grant); // Receiver still sees 2450.
+    sim_frame_t accepted = power_frame(1, 3950, false, POWER_ACCEPT);
+    sim_deliver(&air, &accepted); // Sender still sees 3200.
+    power_frame(0, 4700, false, POWER_OFFER);
+    power_frame(1, 4700, false, POWER_ACCEPT);
+    assert(group_power_off_status(b).state == GROUP_SHUTDOWN_RECEIVING);
+    power_frame(0, 5400, false, POWER_OFFER);
+    assert(group_power_off_status(a).state == GROUP_SHUTDOWN_SENDING);
+    if (late) {
+        // Neither gap stalls the service loop for two seconds, but the
+        // receiver has run out of time to report a failed power cut.
+        group_power_off_tick(b, 5950, false, power_nonce);
+        assert(group_power_off_status(b).state == GROUP_SHUTDOWN_IDLE);
+        sim_flush(&air);
+        assert(group_power_off_status(a).busy == 1);
+        return;
+    }
+    group_power_off_tick(b, 5600, false, power_nonce);
+    assert(group_power_off_status(b).state == GROUP_SHUTDOWN_DONE);
+    power_frame(0, 6700, false, POWER_OFFER);
+    assert(group_power_off_status(a).state == GROUP_SHUTDOWN_SENDING);
+    group_power_off_tick(a, 7700, false, power_nonce);
+    assert(group_power_off_status(a).state == GROUP_SHUTDOWN_DONE);
+}
+
+static void power_cut_failed(void)
+{
+    reset_delivery();
+    tracker_group_t *a = &nodes[0].group, *b = &nodes[1].group;
+    assert(group_power_off_start(a, power_nonce(), 0));
+    sim_frame_t ask = power_frame(0, 0, false, POWER_OFFER);
+    sim_deliver(&air, &ask);
+    sim_frame_t ready = power_frame(1, 50, false, POWER_READY);
+    sim_deliver(&air, &ready);
+    sim_frame_t grant = power_frame(0, 700, false, POWER_OFFER);
+    sim_deliver(&air, &grant);
+    sim_frame_t accepted = power_frame(1, 750, false, POWER_ACCEPT);
+    sim_deliver(&air, &accepted);
+    power_frame(0, 1400, false, POWER_OFFER);
+    assert(group_power_off_status(a).confirmed == 1);
+    group_power_off_tick(b, 2400, false, power_nonce);
+    assert(group_power_off_status(b).state == GROUP_SHUTDOWN_DONE);
+    group_power_off_failed(b);
+    assert(group_power_off_status(b).state == GROUP_SHUTDOWN_IDLE);
+    assert(air.pending == 1);
+    sim_flush(&air);
+    sim_deliver(&air, &accepted);
+    group_shutdown_status_t s = group_power_off_status(a);
+    assert(!s.confirmed && s.busy == 1);
+}
+
+static void power_expiry(void)
+{
+    reset_delivery();
+    tracker_group_t *a = &nodes[0].group, *b = &nodes[1].group;
+    assert(group_power_off_start(a, power_nonce(), 0));
+    sim_frame_t ask = power_frame(0, 0, false, POWER_OFFER);
+    sim_deliver(&air, &ask);
+    group_power_off_cancel(a);
+    assert(sim_take(&air, 0).bytes[3] == POWER_CANCEL); // Lost on every link.
+    assert(group_power_off_start(a, power_nonce(), 0));
+    power_rounds(9000, NULL);
+    assert(group_power_off_status(a).state == GROUP_SHUTDOWN_DONE);
+
+    // A task stall after acceptance cannot trigger a shutdown on resume.
+    reset_delivery();
+    assert(group_power_off_start(a, power_nonce(), 0));
+    power_rounds(900, NULL);
+    assert(group_power_off_status(b).confirmed);
+    group_power_off_tick(b, 60000, false, power_nonce);
+    assert(group_power_off_status(b).state == GROUP_SHUTDOWN_IDLE);
+    group_power_off_tick(a, 60000, false, power_nonce);
+    assert(group_power_off_status(a).state == GROUP_SHUTDOWN_PARTIAL);
+
+    // A new empty table still searches before finishing locally. Wrap the
+    // monotonic service clock while searching.
+    reset_delivery();
+    for (unsigned i = 1; i < 8; ++i) sim_off(&nodes[i]);
+    assert(group_forget(a) && group_create(a, table, "Table"));
+    nodes[0].ms = UINT32_MAX - 1500;
+    assert(group_power_off_start(a, power_nonce(), nodes[0].ms));
+    power_rounds(3000, NULL);
+    assert(group_power_off_status(a).state == GROUP_SHUTDOWN_SENDING);
+    power_rounds(1000, NULL);
+    assert(group_power_off_status(a).state == GROUP_SHUTDOWN_DONE);
+}
+
 static void shutdown_cases(void)
 {
+    power_drain_timing(false);
+    power_drain_timing(true);
+    power_cut_failed();
+    power_expiry();
+    power_delivery();
+    power_replay();
     empty_shutdown();
     discovered_shutdown();
     known_shutdown();

@@ -4,9 +4,19 @@
 
 Press the middle **PWR** button briefly to start on battery. A press of about half a second works on the tested board. When the screen has simply timed out, touch it or press a button to wake it.
 
-Hold **PWR** to turn off the tracker. The progress bar appears after one second. Release before it fills to cancel. At two seconds, release when prompted. If the tracker asks you to finish a transfer or update, release the button and try again after finishing. An update deferred to the next power-on can proceed on startup. Unsaved play and editor drafts can be lost on shutdown.
+Hold **PWR** to turn off the tracker. The full-screen progress bar appears after one second. Release before it fills to cancel. At three seconds, release to shut down this tracker or tap **Cancel** and let go to keep playing. If asked to finish a transfer or update, release the button and try again after finishing. An update deferred to the next power-on can proceed on startup. Unsaved play and editor drafts can be lost on any tracker that powers off.
 
-The [board schematic](https://files.waveshare.com/wiki/ESP32-S3-Touch-AMOLED-2.16/ESP32-S3-Touch-AMOLED-2.16-Schematic.pdf) shows the middle key feeding the power controller and GPIO16 through an inverter. The tracker waits for release before requesting shutdown. It leaves the [controller’s hardware timing](https://files.waveshare.com/wiki/common/X-power-AXP2101_SWcharge_V1.0.pdf) unchanged. On the tested board a six-second hold forces power off even if the app freezes. This bypasses transfer and update checks. Connecting USB can start the board again.
+The [board schematic](https://files.waveshare.com/wiki/ESP32-S3-Touch-AMOLED-2.16/ESP32-S3-Touch-AMOLED-2.16-Schematic.pdf) shows the middle key feeding the power controller and GPIO16 through an inverter. At startup the tracker sets the [controller’s emergency hold](https://files.waveshare.com/wiki/common/X-power-AXP2101_SWcharge_V1.0.pdf) to ten seconds and preserves the power-on timing. A continuous emergency hold forces this board off even if the app freezes. It bypasses transfer and update checks. Connecting USB can start the board again.
+
+## Turning off a group
+
+With wireless on in a paired group, hold **PWR** until the bar fills. Keep holding while you tap **Shut Down All**, then release PWR to begin. You can still tap **Cancel** before releasing. Once delivery starts, leave PWR released.
+
+The initiating tracker stays on while it contacts the group. Each reachable tracker checks for work that must finish first. A confirmation means the tracker accepted shutdown. The sender cannot measure whether another board actually lost power. It powers itself off last after collecting confirmations. If it knows of no other trackers and finds none during its search, it powers off locally.
+
+Missing, busy or older trackers can leave delivery incomplete. **Retry** contacts outstanding members again. **Finish here** turns off the initiating tracker. **Cancel** stops further delivery and keeps the initiating tracker on. A tracker that already accepted may still shut down.
+
+Each request is temporary and requires a fresh exchange with the sender. It leaves group membership and wireless preferences intact. A tracker that was out of range will not shut down later because it missed a request. Each powered-off tracker needs to be started individually.
 
 ## Power settings
 

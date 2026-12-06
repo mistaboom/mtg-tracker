@@ -10,6 +10,7 @@
 #include <strings.h>
 #include "../../main/main.c"
 #include "device_power.h"
+#include "group_radio.h"
 #include "board_motion.h"
 #include "board_battery.h"
 #include "dice_roll.h"
@@ -519,6 +520,14 @@ static void press_side(unsigned ms)
     step(100);
 }
 
+static void shutdown_tap(const char *text)
+{
+    lv_obj_t *target = find_button(lv_layer_sys(), text);
+    assert(target);
+    lv_point_t point = center(target);
+    tap(point.x, point.y);
+}
+
 static void test_shutdown_key(void)
 {
     lv_obj_t *layer = lv_layer_sys();
@@ -527,7 +536,7 @@ static void test_shutdown_key(void)
     // A boot press must clear before any new hold can count.
     shutdown_key_init();
     power_key_level = true;
-    step(2400);
+    step(3400);
     assert(!label_on(layer, release));
     power_key_level = false;
     step(100);
@@ -536,20 +545,31 @@ static void test_shutdown_key(void)
     power_key_level = true;
     step(900);
     assert(!label_on(layer, hold));
-    step(620);
+    step(1120);
     lv_obj_t *label = label_on(layer, hold);
     assert(label);
     lv_obj_t *bar = lv_obj_get_child_by_type(lv_obj_get_parent(label), 0, &lv_bar_class);
     assert(bar && lv_bar_get_value(bar) >= 47 && lv_bar_get_value(bar) <= 53);
     screenshot("shutdown-hold.ppm");
-    step(450);
+    step(950);
     power_key_level = false;
-    step(100); // Debounce crosses two seconds, but release was early.
+    step(100); // Debounce crosses three seconds, but release was early.
     assert(!shutdown_requests && !label_on(layer, hold) && !label_on(layer, release));
+
+    // Standalone shutdown has no group action. Cancel consumes the
+    // physical release even if the user holds PWR longer afterwards.
+    power_key_level = true;
+    step(3100);
+    assert(!find_button(layer, "Shut Down All"));
+    shutdown_tap("Cancel");
+    step(700);
+    power_key_level = false;
+    step(100);
+    assert(!shutdown_key_active() && !shutdown_requests);
 
     power_ack = true;
     power_key_level = true;
-    step(2100);
+    step(3100);
     assert(label_on(layer, release) && !shutdown_requests);
     screenshot("shutdown-release.ppm");
     power_key_level = false;
@@ -567,7 +587,7 @@ static void test_shutdown_key(void)
 
     update.view.busy = true;
     power_key_level = true;
-    step(2100);
+    step(3100);
     assert(label_on(layer, "Finish updates and try again"));
     update.view.busy = false;
     power_key_level = false;
@@ -575,7 +595,7 @@ static void test_shutdown_key(void)
     assert(shutdown_requests == 1); // Clearing the blocker cannot rearm this press.
 
     power_key_level = true;
-    step(2100);
+    step(3100);
     assert(label_on(layer, release));
     device_transfers()->uncertain = true; // A handoff becomes unsafe just before release.
     power_key_level = false;
@@ -588,7 +608,7 @@ static void test_shutdown_key(void)
     update.view.state = UPDATE_DEFERRED;
     power_ack = false;
     power_key_level = true;
-    step(2100);
+    step(3100);
     power_key_level = false;
     step(100);
     assert(shutdown_requests == 2 && label_on(layer, "Power off failed"));
