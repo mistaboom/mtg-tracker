@@ -1,5 +1,15 @@
 # Power and wireless
 
+## Turning the tracker on and off
+
+Press the middle **PWR** button briefly to start on battery. A press of about half a second works on the tested board. When the screen has simply timed out, touch it or press a button to wake it.
+
+Hold **PWR** to turn off the tracker. The progress bar appears after one second. Release before it fills to cancel. At two seconds, release when prompted. If the tracker asks you to finish a transfer or update, release the button and try again after finishing. An update deferred to the next power-on can proceed on startup. Unsaved play and editor drafts can be lost on shutdown.
+
+The [board schematic](https://files.waveshare.com/wiki/ESP32-S3-Touch-AMOLED-2.16/ESP32-S3-Touch-AMOLED-2.16-Schematic.pdf) shows the middle key feeding the power controller and GPIO16 through an inverter. The tracker waits for release before requesting shutdown. It leaves the [controller’s hardware timing](https://files.waveshare.com/wiki/common/X-power-AXP2101_SWcharge_V1.0.pdf) unchanged. On the tested board a six-second hold forces power off even if the app freezes. This bypasses transfer and update checks. Connecting USB can start the board again.
+
+## Power settings
+
 Hold **KEY3** for about a second, swipe up in **Settings** and open **Power**. Tap anywhere on a row, including its bolts.
 
 **A brighter row means you selected the power-saving choice.** For Wireless radio and Motion dice, **Off** is the bright choice. The Motion dice hint “Tap to roll dice only.” describes what Off does. When the row reads On, shake and tilt still work.

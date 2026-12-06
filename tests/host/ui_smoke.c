@@ -125,6 +125,15 @@ battery_icon_t board_battery_icon(void) { return simulated_battery; }
 
 bool host_entropy_active;
 static int key_level = 1;
+static bool power_key_level, power_ack;
+static unsigned shutdown_requests;
+
+bool board_power_off(void)
+{
+    assert(!power_key_level);
+    ++shutdown_requests;
+    return power_ack;
+}
 static lv_display_t *display;
 static lv_obj_t *last_flushed_screen;
 static uint16_t framebuffer[480 * 480];
@@ -228,11 +237,20 @@ static void supply_throw(unsigned sides, unsigned outcome, uint32_t motion)
 
 esp_err_t gpio_config(const gpio_config_t *config)
 {
+    if (config->pin_bit_mask == (1ULL << GPIO_NUM_16)) {
+        assert(config->mode == GPIO_MODE_INPUT && config->pull_up_en == GPIO_PULLUP_DISABLE);
+        return ESP_OK;
+    }
     assert(config->pin_bit_mask == (1ULL << GPIO_NUM_18));
     assert(config->pull_up_en == GPIO_PULLUP_ENABLE);
     return ESP_OK;
 }
-int gpio_get_level(int pin) { assert(pin == GPIO_NUM_18); return key_level; }
+int gpio_get_level(int pin)
+{
+    if (pin == GPIO_NUM_16) return power_key_level;
+    assert(pin == GPIO_NUM_18);
+    return key_level;
+}
 static void flush(lv_display_t *disp, const lv_area_t *area, uint8_t *pixels)
 {
     ++flush_count;
@@ -499,6 +517,85 @@ static void press_side(unsigned ms)
     step(ms);
     key_level = 1;
     step(100);
+}
+
+static void test_shutdown_key(void)
+{
+    lv_obj_t *layer = lv_layer_sys();
+    const char *hold = "Hold to power off", *release = "Release to power off";
+    tracker_record_t original = tracker.active;
+    // A boot press must clear before any new hold can count.
+    shutdown_key_init();
+    power_key_level = true;
+    step(2400);
+    assert(!label_on(layer, release));
+    power_key_level = false;
+    step(100);
+    assert(!shutdown_requests);
+
+    power_key_level = true;
+    step(900);
+    assert(!label_on(layer, hold));
+    step(620);
+    lv_obj_t *label = label_on(layer, hold);
+    assert(label);
+    lv_obj_t *bar = lv_obj_get_child_by_type(lv_obj_get_parent(label), 0, &lv_bar_class);
+    assert(bar && lv_bar_get_value(bar) >= 47 && lv_bar_get_value(bar) <= 53);
+    screenshot("shutdown-hold.ppm");
+    step(450);
+    power_key_level = false;
+    step(100); // Debounce crosses two seconds, but release was early.
+    assert(!shutdown_requests && !label_on(layer, hold) && !label_on(layer, release));
+
+    power_ack = true;
+    power_key_level = true;
+    step(2100);
+    assert(label_on(layer, release) && !shutdown_requests);
+    screenshot("shutdown-release.ppm");
+    power_key_level = false;
+    step(20);
+    power_key_level = true;
+    step(80);
+    assert(!shutdown_requests);
+    power_key_level = false;
+    step(100);
+    assert(shutdown_requests == 1 && label_on(layer, "Powering off"));
+    step(1050); // Simulated board stays on even after acknowledging.
+    assert(label_on(layer, "Power off failed"));
+    step(1900);
+    assert(!label_on(layer, "Power off failed") && shutdown_requests == 1);
+
+    update.view.busy = true;
+    power_key_level = true;
+    step(2100);
+    assert(label_on(layer, "Finish updates and try again"));
+    update.view.busy = false;
+    power_key_level = false;
+    step(100);
+    assert(shutdown_requests == 1); // Clearing the blocker cannot rearm this press.
+
+    power_key_level = true;
+    step(2100);
+    assert(label_on(layer, release));
+    device_transfers()->uncertain = true; // A handoff becomes unsafe just before release.
+    power_key_level = false;
+    step(100);
+    assert(shutdown_requests == 1 && label_on(layer, "Finish transfers and try again"));
+    device_transfers()->uncertain = false;
+
+    // Deferred updates may proceed on the next power-on. A failed write
+    // must be visible and must never silently retry the command.
+    update.view.state = UPDATE_DEFERRED;
+    power_ack = false;
+    power_key_level = true;
+    step(2100);
+    power_key_level = false;
+    step(100);
+    assert(shutdown_requests == 2 && label_on(layer, "Power off failed"));
+    update.view.state = UPDATE_IDLE;
+    step(1900);
+    assert(shutdown_requests == 2 && !label_on(layer, "Power off failed"));
+    assert(lv_screen_active() == play_screen && !memcmp(&original, &tracker.active, sizeof(original)));
 }
 
 static void exercise_key_without_touch(void)
@@ -4322,6 +4419,7 @@ int main(int argc, char **argv)
     assert(last_flushed_screen == play_screen && lv_screen_active() == play_screen);
     step(100);
     test_page_preview_cache();
+    test_shutdown_key();
     test_settings();
     test_keyboard_layout();
     test_catalog_keyboard();

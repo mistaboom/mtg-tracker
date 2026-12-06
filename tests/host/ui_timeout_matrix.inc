@@ -50,6 +50,14 @@ static void check_idle_play(void)
     idle_for(120200);
     assert(black_frame()); // Includes the battery overlay.
     screenshot_pixels("power-timeout.ppm", framebuffer);
+    power_key_level = true;
+    step(1400);
+    assert(!black_frame() && label_on(lv_layer_sys(), "Hold to power off"));
+    power_key_level = false;
+    step(100);
+    assert(!shutdown_requests && !label_on(lv_layer_sys(), "Hold to power off"));
+    idle_for(120200);
+    assert(black_frame());
     finger_down(point.x, point.y);
     assert(!black_frame());
     step(1300);

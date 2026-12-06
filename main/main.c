@@ -14,6 +14,7 @@
 #include "bsp/display.h"
 #include "esp_lv_adapter.h"
 #include "screen_timeout.h"
+#include "shutdown_key.h"
 #include "board_battery.h"
 #include "board_display.h"
 #include "board_touch.h"
@@ -35,11 +36,13 @@
 
 // KEY3 is the programmable side key, not the power/boot key.
 #define SIDE_KEY_GPIO GPIO_NUM_18
+// T1 inverts the middle PWR key onto SYS_OUT. The board supplies the pull-up.
+#define POWER_KEY_GPIO GPIO_NUM_16
 
 static const char *TAG = "tracker";
 static tracker_state_t tracker;
 static side_button_t side_button;
-static bool side_key_ready;
+static bool side_key_ready, power_key_ready;
 static lv_obj_t *play_screen;
 static lv_obj_t *dice_screen;
 static lv_obj_t *settings_screen;
@@ -226,7 +229,9 @@ static void service(lv_timer_t *timer)
         lv_screen_load(settings_screen);
         playing = false;
     }
-    bool wake_key = screen_timeout_service(power.timeout_minutes, playing, down, board_battery_icon());
+    bool power_down = power_key_ready && gpio_get_level(POWER_KEY_GPIO) != 0;
+    bool wake_key = screen_timeout_service(power.timeout_minutes, playing, down || power_down, board_battery_icon());
+    if (power_key_ready) shutdown_key_service(power_down, lv_tick_get());
     if (!side_key_ready) return;
     side_button_event_t action = side_button_update(&side_button, down, lv_tick_get());
     // A wake or an interrupted press needs a stable release. A single
@@ -284,6 +289,19 @@ void app_main(void)
     esp_err_t err = gpio_config(&side_config);
     side_key_ready = err == ESP_OK;
     if (!side_key_ready) ESP_LOGE(TAG, "KEY3 unavailable: %s", esp_err_to_name(err));
+
+    gpio_config_t power_config = {
+        .pin_bit_mask = 1ULL << POWER_KEY_GPIO,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    err = gpio_config(&power_config);
+    power_key_ready = err == ESP_OK;
+    if (power_key_ready) ESP_LOGI(TAG, "PWR input ready, pressed=%d", gpio_get_level(POWER_KEY_GPIO));
+    else ESP_LOGW(TAG, "PWR input unavailable: %s", esp_err_to_name(err));
+    shutdown_key_init();
 
     lv_display_t *display = board_display_start();
     ESP_ERROR_CHECK(display ? ESP_OK : ESP_FAIL);

@@ -64,5 +64,7 @@ typedef struct {
     uint32_t raw_since, pressed_since;
 } side_button_t;
 
+// True only on a debounced edge. raw_since records the edge time.
+bool side_button_sample(side_button_t *button, bool pressed, uint32_t now);
 typedef enum { SIDE_BUTTON_NONE, SIDE_BUTTON_PRESS, SIDE_BUTTON_HOLD } side_button_event_t;
 side_button_event_t side_button_update(side_button_t *button, bool pressed, uint32_t now);

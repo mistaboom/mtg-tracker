@@ -330,17 +330,29 @@ bool device_settings_reset_preferences(void)
     return device_settings_save_edits(defaults, PREF_COUNT, false);
 }
 
-const char *device_factory_reset(void)
+static const char *restart_blocker(bool erase_settings)
 {
-    // Preserve boot selection, signed images, update policy and diagnostics.
-    // Settings, group keys, Wi-Fi, play, receipts and history all share ns.
     if (!device_transfers_can_leave() || transfer_needs_radio(device_transfers(), lv_tick_get()))
         return "Finish transfers and try again";
     update_snapshot_t v = device_update_snapshot();
     if (device_update_block_input() || v.busy || v.verifying || v.draining ||
         v.state == UPDATE_STARTING || v.state == UPDATE_CHECKING || v.state == UPDATE_DOWNLOADING ||
-        v.state == UPDATE_READY || v.state == UPDATE_DEFERRED)
+        v.state == UPDATE_READY || (erase_settings && v.state == UPDATE_DEFERRED))
         return "Finish updates and try again";
+    return NULL;
+}
+
+const char *device_power_off_blocker(void)
+{
+    return restart_blocker(false);
+}
+
+const char *device_factory_reset(void)
+{
+    // Preserve boot selection, signed images, update policy and diagnostics.
+    // Settings, group keys, Wi-Fi, play, receipts and history all share ns.
+    const char *blocked = restart_blocker(true);
+    if (blocked) return blocked;
     nvs_handle_t h;
     if (nvs_open(ns, NVS_READWRITE, &h) != ESP_OK) return "Cannot open storage";
     esp_err_t err = nvs_erase_all(h);

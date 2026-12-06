@@ -34,6 +34,10 @@ Close other tabs or apps using the port and try a known data cable directly in a
 
 ## Play with or without Wi-Fi
 
+On battery, press the middle **PWR** button briefly to start. To shut down, hold **PWR**. A bar appears after one second. Release early to cancel, or release when the bar fills at two seconds to turn off the tracker. Finish any transfers or updates first. A full shutdown can discard unsaved play.
+
+If the tracker freezes, the board can still force power off with a longer hold (six seconds on the tested board). This bypasses the normal checks. Connecting USB can turn the board back on.
+
 Press the programmable side button **KEY3** briefly to open the current screen’s shortcut menu. Press again to close it. Hold for about a second to open **Settings**.
 
 | Screen | Menu | Actions |

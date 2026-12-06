@@ -47,6 +47,8 @@ bool device_draft_save(device_settings_draft_t *draft, bool local_radio_off);
 bool device_settings_save_edits(const group_edit_t *edits, size_t count, bool local_radio_off);
 bool device_settings_save(uint16_t id, uint8_t value);
 bool device_settings_reset_preferences(void);
+// NULL when a deliberate shutdown can proceed, including a deferred update.
+const char *device_power_off_blocker(void);
 // Returns an error message on failure. Successful factory reset restarts.
 const char *device_factory_reset(void);
 bool device_settings_save_brightness(uint8_t percent);

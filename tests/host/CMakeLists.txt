@@ -20,7 +20,7 @@ target_link_libraries(mtg_font_test PRIVATE mtg_fonts lvgl m)
 set(TRANSFER ${MAIN}/counter_inventory.c ${MAIN}/counter_transfer.c ${MAIN}/transfer_codec.c
     ${MAIN}/keyboard.c ${MAIN}/tracker_state.c)
 add_executable(mtg_ui_smoke ui_smoke.c settings_backend.c ${MAIN}/battery.c ${MAIN}/battery_ui.c ${TRANSFER} ${MAIN}/device_transfers.c ${MAIN}/transfer_ui.c ${MAIN}/quick_history.c ${MAIN}/tracker_quick.c
-    ${MAIN}/power_page.c ${MAIN}/device_power.c ${MAIN}/screen_timeout.c
+    ${MAIN}/power_page.c ${MAIN}/device_power.c ${MAIN}/screen_timeout.c ${MAIN}/shutdown_key.c ${MAIN}/shutdown_ui.c
     ${MAIN}/update_ui.c ${MAIN}/update_page.c
     ${MAIN}/preference.c ${MAIN}/tracker_group.c ${MAIN}/group_shutdown.c ${MAIN}/dice_entropy.c
     ${MAIN}/device_settings.c ${MAIN}/settings_ui.c ${MAIN}/theme_catalog.c

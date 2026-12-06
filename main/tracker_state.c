@@ -220,24 +220,29 @@ void tracker_remove_marker(tracker_record_t *record, unsigned index)
     record->markers[record->used] = (tracker_marker_t){0};
 }
 
-side_button_event_t side_button_update(side_button_t *button, bool pressed, uint32_t now)
+bool side_button_sample(side_button_t *button, bool pressed, uint32_t now)
 {
     if (pressed != button->raw_pressed) {
         button->raw_pressed = pressed;
         button->raw_since = now;
     }
-    if (pressed != button->stable_pressed &&
-        (uint32_t)(now - button->raw_since) >= SIDE_BUTTON_DEBOUNCE_MS) {
-        button->stable_pressed = pressed;
-        if (!pressed) {
-            if (button->fired) return SIDE_BUTTON_NONE;
-            // Classify using the release edge even if the polling task missed
-            // the exact hold deadline between its last sample and release.
-            return (uint32_t)(button->raw_since - button->pressed_since) >= SIDE_BUTTON_HOLD_MS
-                   ? SIDE_BUTTON_HOLD : SIDE_BUTTON_PRESS;
-        }
+    if (pressed == button->stable_pressed ||
+        (uint32_t)(now - button->raw_since) < SIDE_BUTTON_DEBOUNCE_MS) return false;
+    button->stable_pressed = pressed;
+    if (pressed) {
         button->pressed_since = button->raw_since;
         button->fired = false;
+    }
+    return true;
+}
+
+side_button_event_t side_button_update(side_button_t *button, bool pressed, uint32_t now)
+{
+    if (side_button_sample(button, pressed, now) && !pressed) {
+        if (button->fired) return SIDE_BUTTON_NONE;
+        // Use the release edge even if the polling task missed the deadline.
+        return (uint32_t)(button->raw_since - button->pressed_since) >= SIDE_BUTTON_HOLD_MS
+               ? SIDE_BUTTON_HOLD : SIDE_BUTTON_PRESS;
     }
     if (pressed && button->stable_pressed && !button->fired &&
         (uint32_t)(now - button->pressed_since) >= SIDE_BUTTON_HOLD_MS) {

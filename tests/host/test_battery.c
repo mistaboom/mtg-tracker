@@ -99,6 +99,22 @@ i2c_master_bus_handle_t bsp_i2c_get_handle(void)
     return polls[index_now].fault == NO_BUS ? NULL : pmic;
 }
 
+// Only the explicit shutdown path writes to the PMIC. The battery monitor
+// must retain its read-only handle across polling cycles.
+esp_err_t i2c_master_transmit(i2c_master_dev_handle_t device, const uint8_t *data, size_t size, int timeout)
+{
+    (void)device; (void)data; (void)size; (void)timeout;
+    assert(false);
+    return ESP_FAIL;
+}
+
+esp_err_t i2c_master_bus_rm_device(i2c_master_dev_handle_t device)
+{
+    (void)device;
+    assert(false);
+    return ESP_FAIL;
+}
+
 esp_err_t i2c_master_bus_add_device(i2c_master_bus_handle_t bus, const i2c_device_config_t *config,
                                    i2c_master_dev_handle_t *device)
 {

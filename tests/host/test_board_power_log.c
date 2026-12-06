@@ -1,4 +1,5 @@
 #include "board_power_log.h"
+#include "board_power_bus.h"
 #include "bsp/esp-bsp.h"
 #include <assert.h>
 #include <string.h>
@@ -45,10 +46,12 @@ esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t device, const uint
 
 esp_err_t i2c_master_transmit(i2c_master_dev_handle_t device, const uint8_t *data, size_t size, int timeout_ms)
 {
-    assert(attached && device == pmic && pmic[3] == 0x4a && pmic[4] == 0);
-    assert(size == 2 && data[0] == 4 && data[1] == 0xa7 && timeout_ms > 0 && timeout_ms <= 10);
+    assert(attached && device == pmic && pmic[3] == 0x4a);
+    assert(size == 2 && timeout_ms > 0 && timeout_ms <= 10);
+    if (data[0] == 4) assert(pmic[4] == 0 && data[1] == 0xa7);
+    else assert(data[0] == 0x10 && data[1] == (pmic[0x10] | 1));
     ++writes;
-    if (!drop_write) pmic[4] = data[1];
+    if (!drop_write) pmic[data[0]] = data[1];
     return fail_write ? ESP_ERR_TIMEOUT : ESP_OK;
 }
 
@@ -62,8 +65,36 @@ static void capture(const uint8_t expected[20], unsigned expected_writes)
     assert(memcmp(record + 1, expected, 20) == 0);
 }
 
+static void test_power_off(void)
+{
+    reads = writes = 0;
+    missing_bus = true;
+    assert(!board_power_off());
+    missing_bus = false;
+    fail_attach = 0x34;
+    assert(!board_power_off());
+    fail_attach = 0;
+    pmic[3] = 0x42;
+    assert(!board_power_off() && !attached);
+    pmic[3] = 0x4a;
+    pmic[0x10] = 0x32; // Do not replay a pending restart.
+    assert(!board_power_off() && !attached);
+    pmic[0x10] = 0x3c;
+    for (fail_read = 1; fail_read <= 2; ++fail_read) {
+        reads = 0;
+        assert(!board_power_off() && !attached);
+    }
+    assert(!writes);
+    fail_read = 0;
+    fail_write = drop_write = true;
+    assert(!board_power_off() && !attached && writes == 1 && pmic[0x10] == 0x3c);
+    fail_write = drop_write = false;
+    assert(board_power_off() && !attached && writes == 2 && pmic[0x10] == 0x3d);
+}
+
 int main(void)
 {
+    test_power_off();
     pmic[3] = 0x4a;
     pmic[0] = 0x31;
     pmic[1] = 0x02;

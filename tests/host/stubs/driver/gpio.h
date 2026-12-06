@@ -1,7 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include "esp_err.h"
-enum { GPIO_NUM_18 = 18, GPIO_NUM_40 = 40, GPIO_MODE_INPUT = 0, GPIO_PULLUP_ENABLE = 1,
+enum { GPIO_NUM_16 = 16, GPIO_PULLUP_DISABLE = 0, GPIO_NUM_18 = 18, GPIO_NUM_40 = 40, GPIO_MODE_INPUT = 0, GPIO_PULLUP_ENABLE = 1,
        GPIO_PULLDOWN_DISABLE = 0, GPIO_INTR_DISABLE = 0 };
 typedef struct {
     uint64_t pin_bit_mask;
