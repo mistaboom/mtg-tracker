@@ -793,7 +793,14 @@ static void test_transfers_matrix(void)
     assert_footer_button("Close");
     test_settings_write_error = ESP_OK;
     press("Close");
+    // This game is durable after a transfer. Its hidden Name should return
+    // with the restored object, and showing it must preserve the balance.
+    press_edit(QUANTITY);
+    press("None");
     reboot();
+    assert(lv_obj_get_child_count(play_screen) == 2);
+    press_side(180);
+    press("Show Name");
     assert(tracker.active.quantity == 1 && counter_available(&tracker.active, "Flying") == 1);
     swipe_to_transfers();
     press("Last transfer");

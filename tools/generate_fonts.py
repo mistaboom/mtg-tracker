@@ -14,7 +14,7 @@ OUT = ROOT / "main/fonts"
 TEXT_CHARS = list(range(32, 127)) + [ord("×")]
 VALUE_CHARS = [ord(c) for c in "+-/0123456789×"]
 FONTS = [(size, TEXT_CHARS) for size in (16, 24, 32, 40, 48, 64, 80)]
-FONTS += [(size, VALUE_CHARS) for size in (88, 136)]
+FONTS += [(size, VALUE_CHARS) for size in (88, 136, 192)]
 
 
 def render_glyph(font, char, stroke=0):

@@ -44,15 +44,23 @@ Press the programmable side button **KEY3** briefly to open the current screen�
 
 Swipe left from Tracker for Dice. Swipe right for Transfers when grouped. The Transfers page stays available when a group temporarily turns wireless off.
 
-### Reuse a token
+### Track a paper card
 
-The **Base** pencil sets the printed stats and abilities that Quick Token remembers. The stack of counters marks changes made during play. Tap anywhere on a **Base** or **Counter** button, including its label, value or icon. Only counters are eligible for transfer.
+Tap the Name pencil and choose **None** on the first keyboard page to hide Name and Quantity. You can also expand Name, hold the pencil, then drag it left and release over the ×. Let go early to cancel. Hiding the section gives Abilities and Power / Toughness more room and preserves the current game.
 
-* In **Abilities**, tap **Base** to add a printed ability. Tap **Counter** or open space in the expanded section to add a counter. The collapsed summary lists Flying once even if it comes from both sources. It keeps counts for effects like Prowess ×2 and Shield ×3. For Ward, enter the mana amount or choose **No number**. Ward 3 and Ward 4 stay separate. Expand the section to see every quantity and the stack symbol beside counters. If a name can be either, tap its entry and choose **Make ability** or **Make counter**, then save.
-* In **Power / Toughness**, the large numbers show the total. The side buttons show the base and counter contributions separately, even for a 0/0 base. Tap either button to edit that pair with **Save** and **Cancel**.
+Open **Quick Token → Show Name** to bring the section back. Resetting or choosing a token also brings it back. On a named creature, expand Name and tap its pencil to rename it. A noncreature such as Treasure keeps its quantity screen.
+
+### Inspect and edit abilities and stats
+
+Expand a section to see both buttons. The pencil edits **Base** and the stack edits **Counter**. Only counters are eligible for transfer. Tap to edit, or hold for a quarter of a second to preview. A preview finishes opening even if you lift your finger, then stays visible for about a second after release. You can tap the open label to edit. Collapsed sections keep their usual shortcuts.
+
+* In **Abilities**, hold either button to highlight the matching entries. Tap **Base** to add a printed ability. Tap **Counter** or open space in the expanded section to add a counter. The collapsed summary lists Flying once even if it comes from both sources. It keeps counts for effects like Prowess ×2 and Shield ×3. For Ward, enter the mana amount or choose **No number**. Ward 3 and Ward 4 stay separate. Expand the section to see every quantity and the stack symbol beside counters. If a name can be either, tap its entry and choose **Make ability** or **Make counter**, then save.
+* In **Power / Toughness**, the large numbers show the total. Hold either button to see its contribution, even for a 0/0 base. Tap either button to edit that pair with **Save** and **Cancel**.
 * For immediate changes, tap the upper or lower half of the main stats area to raise or lower both stats together. Swipe vertically on the power or toughness side to change just that stat. Hold a tap or pause at the end of a swipe to repeat in tens.
 
-For example, set a Merfolk's base stats to 1/1 and add Hexproof with the pencil. Even after five +1/+1 counters, its shortcut creates one 1/1 Merfolk with Hexproof. Treasure, Food and Experience also start at one. Choosing a shortcut on a populated tracker asks before replacing it.
+### Reuse a token
+
+Quick Token remembers printed stats and abilities. For example, set a Merfolk's base stats to 1/1 and add Hexproof with the pencil. Even after five +1/+1 counters, its shortcut creates one 1/1 Merfolk with Hexproof. Treasure, Food and Experience also start at one. Choosing a shortcut on a populated tracker asks before replacing it.
 
 Named configurations appear as you edit them, including on nearby paired trackers. Copies are independent. Resetting or replacing a named tracker saves its base configuration. The scrolling menu shows active configurations first when they have no matching saved entry. It keeps the ten most recently used distinct saved entries across restarts. Ability order, quantities of tokens and attached counters do not create extra versions. Saved entries travel with the tracker and synchronize with its current group. Clear history before joining a different table if you want to start fresh.
 

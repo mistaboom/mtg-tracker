@@ -160,7 +160,7 @@ static void test_theme_matrix(void)
     ui.ability = mtg_action(page, "Flying", 0, 0, 160, 60, MTG_ACTION_ABILITY, NULL, 0);
     ui.row = mtg_value_row(page, "Theme", "Current", 0, 0, 160, 60, false, NULL, 0);
     ui.selected = mtg_value_row(page, "Theme", "Selected", 0, 0, 160, 60, true, NULL, 0);
-    ui.edit = mtg_edit_button_create(page);
+    ui.edit = mtg_section_button(page, false);
     check_theme_controls(&ui, "identical white inks");
 
     test_theme_seed = NULL;

@@ -32,6 +32,12 @@ void play_gesture_attach_stats(lv_obj_t *surface, int split_x, play_gesture_cb_t
 // horizontal drags, and receives its own surface for per-editor state.
 typedef void (*play_count_editor_cb_t)(lv_obj_t *surface, int delta);
 bool play_gesture_attach_count_editor(lv_obj_t *surface, play_count_editor_cb_t cb);
+// A stationary hold takes ownership from tap and page navigation. Install
+// before registering tap/swipe actions. Points are in screen coordinates.
+typedef enum { PLAY_HOLD_START, PLAY_HOLD_MOVE, PLAY_HOLD_END, PLAY_HOLD_CANCEL } play_hold_phase_t;
+typedef void (*play_hold_cb_t)(lv_obj_t *surface, play_hold_phase_t phase, lv_point_t point);
+void play_gesture_attach_hold(lv_obj_t *surface, play_hold_cb_t cb);
+
 // Subscribe to a completed touch on a passive surface. Multiple inputs can
 // share the same surface. Each contact delivers at most one of them.
 void play_gesture_on(lv_obj_t *surface, play_input_t input, lv_event_cb_t cb, intptr_t data);

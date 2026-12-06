@@ -24,7 +24,7 @@ add_executable(mtg_ui_smoke ui_smoke.c settings_backend.c ${MAIN}/battery.c ${MA
     ${MAIN}/update_ui.c ${MAIN}/update_page.c
     ${MAIN}/preference.c ${MAIN}/tracker_group.c ${MAIN}/group_shutdown.c ${MAIN}/dice_entropy.c
     ${MAIN}/device_settings.c ${MAIN}/settings_ui.c ${MAIN}/theme_catalog.c
-    ${MAIN}/keyboard_ui.c ${MAIN}/tracker_ui.c ${MAIN}/section_stack.c ${MAIN}/play_gesture.c ${MAIN}/page_slide.c ${MAIN}/play_markers.c
+    ${MAIN}/keyboard_ui.c ${MAIN}/tracker_ui.c ${MAIN}/section_stack.c ${MAIN}/section_flags.c ${MAIN}/play_gesture.c ${MAIN}/page_slide.c ${MAIN}/play_markers.c
     ${MAIN}/ui_theme.c ${MAIN}/ui_palette.c ${MAIN}/number_picker.c
     ${MAIN}/dice_screen.c ${MAIN}/dice_catalog.c ${MAIN}/dice_roll.c ${MAIN}/dice_render.c ${MAIN}/dice_motion.c)
 target_include_directories(mtg_ui_smoke PRIVATE stubs ${MAIN})

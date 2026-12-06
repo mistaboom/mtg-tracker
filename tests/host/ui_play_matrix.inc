@@ -305,7 +305,8 @@ static void matrix_apply_catalog(void)
                         assert(tracker.active.mode == (action == VOC_CREATURE ? TRACK_CREATURE : TRACK_NONCREATURE));
                         assert(!strcmp(tracker.active.name, entry->name) && !tracker.active.used);
                         assert(lv_obj_get_child_count(play_screen) == (action == VOC_CREATURE ? 3 : 1));
-                        assert(label_on(panel(QUANTITY), entry->name) && !section_edit(QUANTITY));
+                        assert(label_on(panel(QUANTITY), entry->name));
+                        assert(!!section_edit(QUANTITY) == (action == VOC_CREATURE));
                     } else {
                         uint8_t kind = action == VOC_COUNTER ? MARK_COUNTER :
                             (entry->actions & VOC_ABILITY_NUMBER) && !alternate ? MARK_NUMBERED_ABILITY : MARK_ABILITY;
@@ -466,7 +467,7 @@ static void matrix_play_focus(void)
                 }
                 focus(source);
                 lv_obj_t *edit = section_edit(target);
-                assert((edit != NULL) == (mode == 0 || target != QUANTITY));
+                assert((edit != NULL) == (target != QUANTITY || mode == 0 || (mode == 1 && source == QUANTITY)));
                 if (!edit) continue;
                 matrix_hit(edit);
                 const char *leave = target == STATS ? "Back" : "Cancel";

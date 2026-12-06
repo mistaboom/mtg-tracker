@@ -68,6 +68,15 @@ static void back(lv_event_t *event)
     draw(event);
 }
 
+static void show_name(lv_event_t *event)
+{
+    if (tracker_ui_show_name()) close_menu(event);
+    else {
+        page = ERROR;
+        draw(NULL);
+    }
+}
+
 static void choose(lv_event_t *event)
 {
     unsigned i = (uintptr_t)lv_event_get_user_data(event);
@@ -111,10 +120,17 @@ static void draw(lv_event_t *event)
         return;
     }
     mtg_page_heading(screen, "Quick Token");
+    bool hidden = tracker_ui_name_hidden();
+    int bottom = mtg_action_y(screen, hidden ? 1 : 0);
+    if (hidden)
+        mtg_row_action(screen, "Show Name", bottom, MTG_SLOT_FULL, MTG_ACTION_PLAIN, show_name, 0);
     if (!count) {
-        mtg_dialog_message(screen, "Reset a named tracker\nto use it again here.");
+        const char *empty = "Reset a named tracker\nto use it again here.";
+        if (hidden)
+            mtg_page_caption(screen, MTG_LIST_TOP, bottom - MTG_SPACE_SM - MTG_LIST_TOP, MTG_SECTION_TITLE, empty);
+        else mtg_dialog_message(screen, empty);
     } else {
-        list = mtg_menu_list(screen, MTG_LIST_TOP, mtg_action_y(screen, 0) - MTG_SPACE_SM);
+        list = mtg_menu_list(screen, MTG_LIST_TOP, bottom - MTG_SPACE_SM);
         for (unsigned i = 0; i < count; ++i) {
             if (!quick_restore(&selected, &choices[i])) continue;
             title(name, sizeof(name));

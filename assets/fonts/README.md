@@ -22,7 +22,7 @@ python3 tools/generate_fonts.py
 python3 tools/generate_fonts.py --check
 ```
 
-Use `--check` alone to verify a clean checkout without writing files. The generator reads [the family list](../../tools/font_sources.py), produces the lookup table and shared CMake source list, and preserves the original default symbols. It rasterizes each glyph at four bits per pixel and normalizes digit heights and advances within each face. Text sizes contain printable ASCII and ×. The 88 and 136 px faces contain digits, +, -, / and ×. The host test `mtg_font_test` checks every supported glyph and the fallback rules.
+Use `--check` alone to verify a clean checkout without writing files. The generator reads [the family list](../../tools/font_sources.py), produces the lookup table and shared CMake source list, and preserves the original default symbols. It rasterizes each glyph at four bits per pixel and normalizes digit heights and advances within each face. Text sizes contain printable ASCII and ×. The 88, 136 and 192 px faces contain digits, +, -, / and ×. The host test `mtg_font_test` checks every supported glyph and the fallback rules.
 
 The counter stack uses the private character U+E000. The generator draws it at each text size in Tracker Classic. The other three families use that same bitmap through LVGL font fallback, so the symbol stays consistent with the counter button.
 

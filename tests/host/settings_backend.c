@@ -41,10 +41,11 @@ typedef struct {
     uint8_t data[TRANSFER_STORE_MAX], pending[TRANSFER_STORE_MAX];
     size_t len, pending_len;
 } fake_blob_t;
-static fake_blob_t blobs[3];
+static fake_blob_t blobs[4];
 
 static fake_blob_t *find_blob(const char *key)
 {
+    if (!strcmp(key, "hidden_object")) return &blobs[3];
     if (!strcmp(key, "recents_v1")) return &blobs[2];
     if (!strcmp(key, "transfer_v1")) return &blobs[1];
     assert(!strcmp(key, "group_v1"));

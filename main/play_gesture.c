@@ -4,6 +4,7 @@
 enum {
     SWIPE_PX = 28,
     TAP_SLOP_PX = 12,
+    PREVIEW_MS = 250,
     HOLD_MS = 600,
     REPEAT_MS = 500,
     HOLD_STEP = 10,
@@ -15,9 +16,10 @@ typedef struct {
     int split_x;
     play_gesture_cb_t dispatch;
     play_count_editor_cb_t editor;
+    play_hold_cb_t hold;
 } gesture_binding_t;
 
-typedef enum { TAP, WAITING_FOR_SWIPE, VERTICAL_SWIPE, HORIZONTAL_SWIPE, IGNORED } contact_phase_t;
+typedef enum { TAP, PREVIEW, WAITING_FOR_SWIPE, VERTICAL_SWIPE, HORIZONTAL_SWIPE, IGNORED } contact_phase_t;
 
 // The board has a single pointer. A touch belongs to its original section
 // until release, even if the finger crosses into another section.
@@ -27,6 +29,7 @@ static struct {
     lv_point_t start;
     lv_point_t midpoint;
     const gesture_binding_t *binding;
+    play_hold_cb_t hold;
     contact_phase_t phase;
     play_gesture_action_t action;
     int sign;
@@ -60,12 +63,15 @@ static void end_contact(void)
     contact.surface = NULL;
     contact.finger = NULL;
     contact.binding = NULL;
+    contact.hold = NULL;
 }
 
 static void cancel_contact(void)
 {
     lv_obj_t *screen = contact.finger && contact.phase == HORIZONTAL_SWIPE
                        ? lv_obj_get_screen(contact.surface) : NULL;
+    if (contact.hold && contact.phase == PREVIEW)
+        contact.hold(contact.surface, PLAY_HOLD_CANCEL, contact.start);
     accepted_surface = NULL;
     end_contact();
     if (screen && navigation) navigation(screen, PLAY_NAV_CANCEL, 0, 0);
@@ -130,14 +136,15 @@ static void begin_contact(lv_obj_t *surface, const gesture_binding_t *binding,
 {
     accepted_surface = NULL;
     contact.surface = surface;
-    contact.binding = binding;
+    contact.hold = binding ? binding->hold : NULL;
+    contact.binding = contact.hold ? NULL : binding;
     contact.finger = finger;
     contact.start = point;
     contact.last_x = point.x;
     contact.sampled_at = contact.moved_at = lv_tick_get();
     contact.velocity = 0;
     contact.repeated = false;
-    if (!binding) {
+    if (!contact.binding) {
         contact.phase = TAP;
         contact.armed_at = lv_tick_get();
         return;
@@ -169,7 +176,7 @@ static void track_motion(lv_point_t point)
     }
     // Passive controls tolerate a little drift. Numeric panels also cancel a
     // pending hold on smaller motion.
-    int motion_threshold = contact.binding ? TAP_SLOP_PX + 1 : SWIPE_PX;
+    int motion_threshold = (contact.binding || contact.hold) ? TAP_SLOP_PX + 1 : SWIPE_PX;
     if (contact.phase == TAP && (distance_x >= motion_threshold || distance_y >= motion_threshold)) {
         contact.phase = contact.repeated ? IGNORED : WAITING_FOR_SWIPE;
     }
@@ -281,6 +288,23 @@ static void handle_pointer(lv_event_t *event)
     } else if (finger == contact.finger && surface == contact.surface) {
         if (code == LV_EVENT_PRESS_LOST) {
             cancel_contact();
+        } else if (contact.hold && (contact.phase == PREVIEW ||
+                   (contact.phase == TAP && lv_tick_elaps(contact.armed_at) >= PREVIEW_MS))) {
+            // Check on release too, in case it is the first scan past the
+            // threshold. Never turn a lingering press into an editor click.
+            if (!play_gesture_sample_confirmed(finger)) {
+                if (code == LV_EVENT_RELEASED) cancel_contact();
+                return;
+            }
+            if (contact.phase == TAP) {
+                contact.phase = PREVIEW;
+                contact.hold(surface, PLAY_HOLD_START, contact.start);
+            }
+            if (code == LV_EVENT_RELEASED) {
+                play_hold_cb_t hold = contact.hold;
+                end_contact();
+                hold(surface, PLAY_HOLD_END, point);
+            } else contact.hold(surface, PLAY_HOLD_MOVE, point);
         } else {
             track_motion(point);
             if (code == LV_EVENT_RELEASED) release_contact();
@@ -305,6 +329,11 @@ static bool attach(lv_obj_t *surface, gesture_binding_t config)
     if (lv_obj_add_event_cb(surface, handle_pointer, LV_EVENT_ALL, binding)) return true;
     lv_free(binding);
     return false;
+}
+
+void play_gesture_attach_hold(lv_obj_t *surface, play_hold_cb_t cb)
+{
+    attach(surface, (gesture_binding_t){.hold = cb});
 }
 
 void play_gesture_attach(lv_obj_t *surface, play_gesture_mode_t mode, play_gesture_cb_t cb)

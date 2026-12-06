@@ -103,6 +103,9 @@ static void test_graphics_matrix(void)
     } journeys[] = {
         {"quantity", test_quantity},
         {"section edit controls", test_section_edit_controls},
+        {"stat flags", test_stat_flags},
+        {"ability flags", test_ability_flags},
+        {"hide name", test_hide_name},
         {"base editor", test_base_stats_editor},
         {"stat counter editor", test_stat_counter_editor},
         {"numbered abilities", test_numbered_abilities},

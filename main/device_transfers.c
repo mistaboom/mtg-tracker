@@ -12,6 +12,10 @@ static const char *const ns = "mtg_settings", *const key = "transfer_v1";
 static transfer_t *engine;
 static tracker_state_t *play;
 static bool loaded;
+// Attach this local display choice to the current game object. Reset and
+// replacement already create fresh IDs, and old game records stay readable.
+static const char *const hidden_key = "hidden_object";
+static uint64_t hidden_object;
 static uint64_t logged_offer;
 static uint32_t last_report;
 static bool logged_complete;
@@ -74,6 +78,15 @@ void device_transfers_bind(tracker_group_t *group, tracker_state_t *model)
              transfer_init(engine, group, model, group_radio_nonce(), write_game, engine, data, len);
     free(data);
     if (!loaded) ESP_LOGW("transfers", "Cannot load game record. Keeping storage intact.");
+
+    hidden_object = 0;
+    nvs_handle_t h;
+    if (loaded && engine->durable && nvs_open(ns, NVS_READONLY, &h) == ESP_OK) {
+        size_t n = sizeof(hidden_object);
+        if (nvs_get_blob(h, hidden_key, &hidden_object, &n) != ESP_OK || n != sizeof(hidden_object))
+            hidden_object = 0;
+        nvs_close(h);
+    }
 }
 
 transfer_t *device_transfers(void)
@@ -84,6 +97,25 @@ transfer_t *device_transfers(void)
 bool device_transfers_can_leave(void)
 {
     return loaded && !engine->uncertain && !transfer_locked(engine);
+}
+
+bool device_tracker_name_hidden(void)
+{
+    return loaded && hidden_object == engine->saved.object && tracker_has_creature_sections(&play->active);
+}
+
+bool device_tracker_set_name_hidden(bool hidden)
+{
+    if (!loaded || (hidden && !tracker_has_creature_sections(&play->active))) return false;
+    uint64_t object = hidden ? engine->saved.object : 0;
+    nvs_handle_t h;
+    if (nvs_open(ns, NVS_READWRITE, &h) != ESP_OK) return false;
+    esp_err_t err = nvs_set_blob(h, hidden_key, &object, sizeof(object));
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    if (err != ESP_OK) return false;
+    hidden_object = object;
+    return true;
 }
 
 bool device_tracker_save(bool new_object)

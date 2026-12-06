@@ -116,7 +116,8 @@ static const text_style_t text_styles[] = {
     [MTG_SECTION_TITLE]   = TITLE_STYLE,
     [MTG_STAT_DETAIL]     = {INK_TEXT, MTG_TEXT_BODY, MTG_TEXT_BODY},
     [MTG_SECTION_NAME]    = {INK_TITLE, MTG_TEXT_BODY, MTG_TEXT_DISPLAY},
-    [MTG_SECTION_NUMBER]  = {INK_ACCENT, MTG_TEXT_EMPHASIS, 0},
+    [MTG_SECTION_NUMBER]  = {INK_ACCENT, MTG_TEXT_EMPHASIS, 136},
+    [MTG_PAPER_STATS]     = {INK_ACCENT, MTG_TEXT_EMPHASIS, 192},
     [MTG_SECTION_SUMMARY] = {INK_TITLE, MTG_TEXT_TITLE, MTG_TEXT_TITLE},
     [MTG_HEADING]         = HEADING_STYLE,
     [MTG_TRAY_TITLE]      = HEADING_STYLE,
@@ -575,38 +576,90 @@ static void section_icon(lv_obj_t *circle, bool counter)
     lv_obj_center(icon);
 }
 
-lv_obj_t *mtg_edit_button_create(lv_obj_t *parent)
+lv_obj_t *mtg_section_button(lv_obj_t *parent, bool counter)
 {
     lv_obj_t *button = mtg_button_create(parent, MTG_EDIT_SIZE, MTG_EDIT_SIZE, false);
-    section_icon(button, false);
+    section_icon(button, counter);
     return button;
 }
 
-lv_obj_t *mtg_edit_pill(lv_obj_t *parent, int x, int y, bool counter, mtg_label_box_t *value)
+static lv_obj_t *flag_surface(lv_obj_t *button, int extension)
 {
-    int size = MTG_EDIT_SIZE;
-    int icon_x = MTG_EDIT_PILL_WIDTH - size;
-    lv_obj_t *button = mtg_button_create(parent, MTG_EDIT_PILL_WIDTH, size, false);
-    lv_obj_set_pos(button, x, y);
+    lv_obj_t *panel = lv_obj_get_parent(button);
+    int size = lv_obj_get_width(button);
+    lv_obj_t *flag = lv_obj_create(panel);
+    if (!flag) return NULL;
+    lv_obj_remove_style_all(flag);
+    lv_obj_set_clickable(flag, false);
+    lv_obj_set_scrollable(flag, false);
+    lv_obj_set_size(flag, size + extension, size);
+    lv_obj_set_pos(flag, lv_obj_get_x(button) - extension, lv_obj_get_y(button));
+    lv_obj_set_style_radius(flag, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_clip_corner(flag, true, 0);
+    lv_obj_set_style_bg_opa(flag, LV_OPA_COVER, 0);
+    bind_color(flag, FILL_SURFACE, 0);
+    lv_obj_move_to_index(button, -1);
+    return flag;
+}
 
-    // A transparent ring lets the whole pill share one pressed state and one tap target.
-    lv_obj_t *circle = lv_obj_create(button);
-    lv_obj_remove_style_all(circle);
-    lv_obj_set_clickable(circle, false);
-    lv_obj_set_scrollable(circle, false);
-    lv_obj_set_size(circle, size, size);
-    lv_obj_set_pos(circle, icon_x, 0);
-    section_icon(circle, counter);
+static int flag_width(const char *text, unsigned px)
+{
+    // Use the same family and reference face as the shared fitted labels.
+    int width = 0;
+    const uint8_t faces[] = {current_font, MTG_FONT_DEFAULT};
+    for (unsigned i = 0; i < 2; ++i) {
+        lv_point_t measured;
+        lv_text_get_size(&measured, text, mtg_font_face(faces[i], px), 0, 0,
+                         LV_COORD_MAX, LV_TEXT_FLAG_EXPAND);
+        width = LV_MAX(width, measured.x);
+    }
+    return width;
+}
 
-    // Allow for the curved left edge while keeping 78 px for signed stat pairs.
-    int left = MTG_SPACE_XS + MTG_ACTION_PADDING / 2;
-    int width = icon_x - left - MTG_ACTION_PADDING;
-    int split = value ? size - MTG_FONT_BODY->line_height : size;
-    int top = value ? MTG_SPACE_XS / 2 : 0;
-    mtg_role_box(button, counter ? "Counter" : "Base", left, top, width, split - top, MTG_NOTE, false);
-    if (value)
-        *value = mtg_label_box(button, left, split, width, size - split, MTG_STAT_DETAIL, true);
-    return button;
+lv_obj_t *mtg_detail_flag(lv_obj_t *button, bool counter, const char *value)
+{
+    const char *caption = counter ? "Counter" : "Base";
+    int size = lv_obj_get_width(button);
+    int left = MTG_SPACE_SM, right = MTG_SPACE_XS;
+    int width = flag_width(caption, MTG_TEXT_SMALL);
+    int top = 0, split = size;
+    if (value) {
+        int caption_h = mtg_font_face(current_font, MTG_TEXT_SMALL)->line_height;
+        int value_h = LV_MIN(size - caption_h, MTG_FONT_BODY->line_height);
+        top = (size - caption_h - value_h) / 2;
+        split = top + caption_h;
+        width = LV_MAX(width, flag_width(value, value_h < MTG_FONT_BODY->line_height
+                                               ? MTG_TEXT_SMALL : MTG_TEXT_BODY));
+    }
+    width = LV_MIN(width + 2, lv_obj_get_x(button) - MTG_SECTION_EDGE - left - right);
+    lv_obj_t *flag = flag_surface(button, left + width + right);
+    if (!flag) return NULL;
+    mtg_role_box(flag, caption, left, top, width, split - top, MTG_NOTE, false);
+    if (value) mtg_role_box(flag, value, left, split, width, size - split - top, MTG_STAT_DETAIL, true);
+    return flag;
+}
+
+lv_obj_t *mtg_hide_track(lv_obj_t *button, int travel, lv_obj_t **target)
+{
+    lv_obj_t *track = flag_surface(button, travel);
+    if (!track) return NULL;
+    int size = lv_obj_get_width(button);
+    lv_obj_t *ghost = lv_obj_create(track);
+    lv_obj_remove_style_all(ghost);
+    lv_obj_set_clickable(ghost, false);
+    lv_obj_set_scrollable(ghost, false);
+    lv_obj_set_size(ghost, size, size);
+    lv_obj_set_style_radius(ghost, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_border_width(ghost, MTG_HAIRLINE_WIDTH, 0);
+    bind_color(ghost, BORDER_TITLE, 0);
+    lv_obj_t *cross = mtg_label_create(ghost, "×", mtg_font_face(current_font, MTG_TEXT_TITLE));
+    bind_color(cross, INK_TITLE, 0);
+    lv_obj_center(cross);
+    lv_obj_t *arrow = mtg_label_create(track, LV_SYMBOL_LEFT, LV_FONT_DEFAULT);
+    bind_color(arrow, INK_MUTED, 0);
+    lv_obj_center(arrow);
+    *target = ghost;
+    return track;
 }
 
 // Horizontal and vertical clearance from a label's center to the display edges.
@@ -650,7 +703,7 @@ static int line_width(const label_clearance_t *room, int line_height, int width)
 static unsigned fit_size(uint8_t id, const char *text, int32_t width, int32_t height, unsigned max_px,
                          const label_clearance_t *room)
 {
-    static const uint8_t sizes[] = {136, 88, 80, 64, 48, 40, 32, 24, 16};
+    static const uint8_t sizes[] = {192, 136, 88, 80, 64, 48, 40, 32, 24, 16};
     const char *number = text;
     if (strncmp(number, "×", sizeof("×") - 1) == 0) number += sizeof("×") - 1;
     bool numeric = number[strspn(number, "+-/0123456789")] == '\0';

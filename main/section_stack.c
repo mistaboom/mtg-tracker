@@ -15,33 +15,31 @@ static void bind_section_swipes(lv_obj_t *surface, const struct section_navigati
         play_gesture_on(surface, PLAY_INPUT_SWIPE_UP, navigation->expand, (intptr_t)navigation->next);
 }
 
-int section_edit_button(const section_view_t *view, lv_event_cb_t on_edit)
+static void control(const section_view_t *view, const section_action_t *action, int y)
 {
-    lv_obj_update_layout(view->panel);
-    int x = view->width - MTG_EDIT_INSET - MTG_EDIT_SIZE;
-    int y = (lv_obj_get_content_height(view->panel) - MTG_EDIT_SIZE) / 2;
-    lv_obj_t *button = mtg_edit_button_create(view->panel);
-    lv_obj_set_pos(button, x, y);
-    play_gesture_on(button, PLAY_INPUT_TAP, on_edit, (intptr_t)view->index);
+    lv_obj_t *button = mtg_section_button(view->panel, action->counter);
+    lv_obj_set_pos(button, view->width - MTG_EDIT_INSET - MTG_EDIT_SIZE, y);
+    if (view->expanded) section_flag_attach(button, action);
+    play_gesture_on(button, PLAY_INPUT_TAP, action->tap, (intptr_t)view->index);
     bind_section_swipes(button, view->navigation);
-    return x - MTG_EDIT_GAP;
 }
 
-int section_base_controls(const section_view_t *view, lv_event_cb_t base, lv_event_cb_t counter,
-                          mtg_label_box_t *values)
+int section_edit_button(const section_view_t *view, const section_action_t *action)
 {
-    if (!view->expanded) return section_edit_button(view, base);
-
     lv_obj_update_layout(view->panel);
-    int x = view->width - MTG_EDIT_INSET - MTG_EDIT_PILL_WIDTH;
+    control(view, action, (lv_obj_get_content_height(view->panel) - MTG_EDIT_SIZE) / 2);
+    return view->width - MTG_EDIT_INSET - MTG_EDIT_SIZE - MTG_EDIT_GAP;
+}
+
+int section_base_controls(const section_view_t *view, const section_action_t actions[2])
+{
+    if (!view->expanded) return section_edit_button(view, &actions[0]);
+    lv_obj_update_layout(view->panel);
     int step = MTG_EDIT_SIZE + MTG_SPACE_MD;
     int y = (lv_obj_get_content_height(view->panel) - MTG_EDIT_SIZE - step) / 2;
-    for (unsigned i = 0; i < 2; ++i) {
-        lv_obj_t *button = mtg_edit_pill(view->panel, x, y, i != 0, values ? &values[i] : NULL);
-        play_gesture_on(button, PLAY_INPUT_TAP, i ? counter : base, (intptr_t)view->index);
-        y += step;
-    }
-    return x - MTG_EDIT_PILL_GAP;
+    control(view, &actions[0], y);
+    control(view, &actions[1], y + step);
+    return view->width - MTG_EDIT_INSET - MTG_EDIT_SIZE - MTG_EDIT_GAP;
 }
 
 void section_stack_draw(lv_obj_t *parent, const section_item_t *items, size_t count,
@@ -61,6 +59,8 @@ void section_stack_draw(lv_obj_t *parent, const section_item_t *items, size_t co
     int width = lv_obj_get_content_width(parent);
     int height = lv_obj_get_content_height(parent);
     int compact = visible == 1 ? 0 : (height - MTG_SECTION_EXTRA_HEIGHT) / (2 * (int)(visible - 1));
+    // With Name hidden, share its space between the remaining two panels.
+    if (visible == 2) compact = height * 3 / 10;
     int expanded = height - compact * (int)(visible - 1);
     int y = 0;
     for (size_t i = 0; i < count; ++i) {

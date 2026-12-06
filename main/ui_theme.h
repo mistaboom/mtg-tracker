@@ -57,9 +57,6 @@ enum {
     MTG_SECTION_EDGE = MTG_SPACE_MD,
     MTG_SECTION_PADDING = MTG_SPACE_XS,
     MTG_EDIT_SIZE = MTG_MIN_TOUCH,
-    // Leave 296 px for a double-digit pair at 88 px on the 480 px panel.
-    MTG_EDIT_PILL_WIDTH = 148,
-    MTG_EDIT_PILL_GAP = MTG_SPACE_XS,
     MTG_EDIT_INSET = MTG_SPACE_SM,
     MTG_EDIT_GAP = MTG_SPACE_SM,
 
@@ -91,7 +88,10 @@ void mtg_theme_select(mtg_theme_id_t id);
 void mtg_theme_preview(mtg_theme_id_t id);
 mtg_theme_id_t mtg_theme_current(void);
 mtg_palette_t mtg_palette(void);
-lv_obj_t *mtg_edit_button_create(lv_obj_t *parent);
+lv_obj_t *mtg_section_button(lv_obj_t *parent, bool counter);
+// Temporary overlays share the section button's ink, fill and type scale.
+lv_obj_t *mtg_detail_flag(lv_obj_t *button, bool counter, const char *value);
+lv_obj_t *mtg_hide_track(lv_obj_t *button, int travel, lv_obj_t **target);
 // Skip painting behind a rectangle whose custom drawing or children cover every pixel.
 void mtg_mark_opaque_rect(lv_obj_t *obj);
 void mtg_style_section(lv_obj_t *panel, bool expanded, bool divider);
@@ -142,9 +142,6 @@ typedef struct {
     unsigned max_px;
 } mtg_label_box_t;
 
-// The entire pill handles input. The right-hand icon stays aligned with a collapsed pencil.
-lv_obj_t *mtg_edit_pill(lv_obj_t *parent, int x, int y, bool counter, mtg_label_box_t *value);
-
 void mtg_label_box_set_text(const mtg_label_box_t *box, const char *text);
 void mtg_label_box_refit(const mtg_label_box_t *box);
 void mtg_refit_actions(lv_obj_t *page);
@@ -152,7 +149,7 @@ void mtg_refit_actions(lv_obj_t *page);
 typedef enum {
     MTG_SECTION_TITLE, MTG_SECTION_NAME, MTG_SECTION_NUMBER, MTG_SECTION_SUMMARY,
     MTG_HEADING, MTG_CAPTION, MTG_NOTE, MTG_HINT, MTG_VALUE, MTG_ROW_DETAIL,
-    MTG_FEATURE_NUMBER, MTG_TRAY_TITLE, MTG_STAT_DETAIL
+    MTG_FEATURE_NUMBER, MTG_TRAY_TITLE, MTG_STAT_DETAIL, MTG_PAPER_STATS
 } mtg_text_role_t;
 
 // Every box gets its ink, alignment and type scale from a role. Use an

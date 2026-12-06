@@ -368,14 +368,17 @@ static void check_font_sizing(uint8_t id)
     focus(STATS);
     assert(lv_obj_get_style_text_font(label_on(panel(STATS), "3/3"), 0) == mtg_font_face(id, 136));
 
-    // Exercise the exact width boundary in every family. Both the total and
-    // its counter breakdown must be readable without horizontal scrolling.
+    // The total must keep at least the original 88 px across all families.
+    // A longer counter flag must also fit without horizontal scrolling.
     assert(tracker_shift_stats(&tracker.active, 19, 19));
     tracker_ui_refresh();
     assert_stats(22, 22);
     lv_obj_t *total = stat_total();
-    assert(lv_obj_get_style_text_font(total, 0) == mtg_font_face(id, 88));
-    lv_obj_t *labels[] = {total, label_on(panel(STATS), "Counter"), label_on(panel(STATS), "+21/+21")};
+    assert(lv_obj_get_style_text_font(total, 0)->line_height >= mtg_font_face(id, 88)->line_height);
+    assert(tracker_shift_stats(&tracker.active, 79, 79));
+    tracker_ui_refresh();
+    hold_control(button(MTG_SYMBOL_COUNTER));
+    lv_obj_t *labels[] = {stat_total(), label_on(panel(STATS), "Counter"), label_on(panel(STATS), "+100/+100")};
     for (unsigned i = 0; i < sizeof(labels) / sizeof(labels[0]); ++i) {
         lv_obj_t *label = labels[i];
         assert(label && lv_obj_is_visible(label));
@@ -384,6 +387,15 @@ static void check_font_sizing(uint8_t id)
                          0, 0, LV_COORD_MAX, LV_TEXT_FLAG_EXPAND);
         assert(size.x <= lv_obj_get_width(label) && size.y <= lv_obj_get_height(label));
     }
+    finger_up();
+    reset_tracker();
+
+    // Hiding Name unlocks the larger single-digit pair in every family.
+    press_edit(QUANTITY);
+    press("None");
+    lv_obj_t *pair = label_on(play_screen, "0/0");
+    assert(pair && lv_obj_get_style_text_font(pair, 0) == mtg_font_face(id, 192));
+    assert_inside_display(pair);
     reset_tracker();
 }
 
@@ -444,7 +456,7 @@ static void assert_current_family(lv_obj_t *label)
 {
     assert(label && lv_obj_is_visible(label));
     const lv_font_t *font = lv_obj_get_style_text_font(label, 0);
-    const unsigned sizes[] = {16, 24, 32, 40, 48, 64, 80, 88, 136};
+    const unsigned sizes[] = {16, 24, 32, 40, 48, 64, 80, 88, 136, 192};
     for (unsigned i = 0; i < sizeof(sizes) / sizeof(*sizes); ++i)
         if (font == mtg_font_face(mtg_font_current(), sizes[i])) return;
     assert(false);
@@ -494,7 +506,10 @@ static void settings_matrix_font_returns(void)
     assert_footer_button("Save");
     press("Cancel");
     assert_stats(1, 1);
+    hold_control(button(MTG_SYMBOL_COUNTER));
     assert_current_family(label_on(panel(STATS), "Counter"));
+    finger_up();
+    step(1250);
 
     press_side(180);
     change_font_over_current_page(MTG_FONT_CRIMSON_PRO);

@@ -8,6 +8,8 @@
 transfer_t *device_transfers(void);
 void device_transfers_load(tracker_state_t *model);
 bool device_tracker_save(bool new_object);
+bool device_tracker_name_hidden(void);
+bool device_tracker_set_name_hidden(bool hidden);
 
 typedef struct {
     uint8_t brightness;

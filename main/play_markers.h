@@ -15,6 +15,8 @@ enum {
 typedef enum { PLAY_MARKERS_EXACT, PLAY_MARKERS_COLLAPSED } play_marker_view_t;
 void play_marker_summary(const tracker_record_t *record, play_marker_view_t view,
                          char *summary, size_t size);
+// Preview base (0) or counter (1) rows. Pass -1 to restore the theme.
+void play_marker_highlight(const tracker_record_t *record, lv_obj_t *list, int source);
 // Append rows to an mtg_action_list. A NULL action makes the row read-only.
 // Fit once after all rows are added. The caller chooses whether a scrolling
 // list participates in page gestures.

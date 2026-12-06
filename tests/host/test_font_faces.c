@@ -53,18 +53,18 @@ static void check_metrics(unsigned id, unsigned px)
         assert(size.x == stack.adv_w);
     }
 
-    if (px == 136) {
+    if (px == 136 || px == 192) {
         // A common power/toughness pair fits beside the expanded controls.
         lv_point_t size;
         lv_text_get_size(&size, "3/3", face, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_EXPAND);
-        assert(size.x > 0 && size.x <= 304);
+        assert(size.x > 0 && size.x <= (px == 192 ? 380 : 304));
     }
 }
 
 int main(void)
 {
     static const char *names[] = {"Metamorphous", "Crimson Pro", "Monaspace Krypton", "Monospace"};
-    static const unsigned sizes[] = {16, 24, 32, 40, 48, 64, 80, 88, 136};
+    static const unsigned sizes[] = {16, 24, 32, 40, 48, 64, 80, 88, 136, 192};
     assert(MTG_FONT_COUNT == sizeof(names) / sizeof(names[0]));
     assert(!mtg_font_valid(MTG_FONT_COUNT) && !mtg_font_valid(UINT8_MAX));
     assert(!strcmp(mtg_font_name(UINT8_MAX), names[MTG_FONT_DEFAULT]));

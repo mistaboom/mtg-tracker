@@ -625,55 +625,42 @@ static void assert_labels_clear(lv_obj_t *parent, lv_obj_t *edit, const lv_area_
     }
 }
 
+static void hold_control(lv_obj_t *button)
+{
+    lv_point_t point = center(button);
+    finger_down(point.x, point.y);
+    step(500);
+}
+
 static void assert_edit_layout(unsigned index)
 {
     lv_obj_t *section = panel(index);
-    bool labeled = index != QUANTITY && lv_obj_get_height(section) * 2 >= MTG_SCREEN_SIZE;
     const char *symbols[] = {LV_SYMBOL_EDIT, MTG_SYMBOL_COUNTER};
-    const char *captions[] = {"Base", "Counter"};
     lv_obj_t *edit = section_edit(index);
-    assert(edit && !!find_button(section, MTG_SYMBOL_COUNTER) == labeled);
-    lv_point_t button_center = center(edit);
+    bool paired = index != QUANTITY && lv_obj_get_height(section) * 2 >= MTG_SCREEN_SIZE;
+    assert(edit && !!find_button(section, MTG_SYMBOL_COUNTER) == paired);
     lv_point_t section_center = center(section);
-    assert(button_center.x > section_center.x);
-    if (!labeled) assert(abs(button_center.y - section_center.y) <= 1);
-    for (unsigned i = 0; i < (labeled ? 2u : 1u); ++i) {
+    int offset = paired ? (MTG_EDIT_SIZE + MTG_SPACE_MD) / 2 : 0;
+    for (unsigned i = 0; i < (paired ? 2u : 1u); ++i) {
         lv_obj_t *control = find_button(section, symbols[i]);
-        assert(lv_obj_get_height(control) == MTG_MIN_TOUCH);
-        assert(lv_obj_get_style_radius(control, 0) >= MTG_MIN_TOUCH / 2);
-        assert_inside_display(control);
+        int size = lv_obj_get_height(control);
+        assert(size == lv_obj_get_width(control));
+        assert(size == MTG_EDIT_SIZE);
+        assert(lv_obj_get_style_radius(control, 0) >= size / 2);
         lv_area_t area, parent_bounds;
         lv_obj_get_coords(control, &area);
         lv_obj_get_coords(section, &parent_bounds);
         assert(area.y1 >= parent_bounds.y1 && area.y2 <= parent_bounds.y2);
+        assert(MTG_SCREEN_SIZE - 1 - area.x2 == MTG_EDIT_INSET);
         assert_labels_clear(section, control, &area);
         lv_obj_t *icon = label_on(control, symbols[i]);
-        lv_color_t color = lv_obj_get_style_text_color(icon, 0);
-        assert(lv_color_eq(color, mtg_palette().title));
-        assert(MTG_SCREEN_SIZE - 1 - area.x2 == MTG_EDIT_INSET);
-        // The badge stays in the collapsed pencil's column. All parts of a
-        // labeled control must hit the same button, including blank padding.
+        assert(lv_color_eq(lv_obj_get_style_text_color(icon, 0), mtg_palette().title));
         lv_point_t badge = center(icon);
-        int icon_x = MTG_SCREEN_SIZE - MTG_EDIT_INSET - MTG_EDIT_SIZE / 2;
-        assert(abs(badge.x - icon_x) <= 1 && abs(badge.y - center(control).y) <= 1);
-        if (!labeled) {
-            assert(lv_obj_get_width(control) == MTG_MIN_TOUCH);
-            assert(lv_color_eq(lv_obj_get_style_border_color(control, 0), color));
-            continue;
-        }
-        assert(lv_obj_get_width(control) == MTG_EDIT_PILL_WIDTH);
-        int offset = (MTG_EDIT_SIZE + MTG_SPACE_MD) / 2;
-        assert(abs(center(control).y - section_center.y - (i ? offset : -offset)) <= 1);
-        lv_obj_t *caption = label_on(control, captions[i]);
-        assert(caption && lv_obj_is_visible(caption));
-        assert(lv_obj_get_style_text_font(caption, 0) == mtg_font_face(mtg_font_current(), MTG_TEXT_SMALL));
-        assert(lv_color_eq(lv_obj_get_style_text_color(caption, 0), color));
-        assert_inside_display(caption);
-        lv_point_t text = center(caption), padding = {area.x1 + MTG_SPACE_XS, badge.y};
-        assert(text.x < badge.x);
+        assert(abs(badge.x - center(control).x) <= 1 && abs(badge.y - center(control).y) <= 1);
         assert(lv_indev_search_obj(play_screen, &badge) == control);
-        assert(lv_indev_search_obj(play_screen, &text) == control);
-        assert(lv_indev_search_obj(play_screen, &padding) == control);
+        assert_inside_display(control);
+        assert(abs(center(control).y - section_center.y - (i ? offset : -offset)) <= 1);
+        assert(lv_color_eq(lv_obj_get_style_border_color(control, 0), mtg_palette().title));
     }
     const char *titles[] = {"Name", "Abilities", "Power / Toughness"};
     lv_obj_t *title = label_on(section, titles[index]);
@@ -714,39 +701,18 @@ static void assert_stats(int64_t power, int64_t toughness)
     assert(!strcmp(lv_label_get_text(total), show_pair ? text : "Power / Toughness"));
     assert(lv_obj_get_style_text_align(total, 0) == LV_TEXT_ALIGN_CENTER);
     assert_label_shown(stats, "Power / Toughness", !show_pair);
+    assert_label_shown(stats, "Base", false);
+    assert_label_shown(stats, "Counter", false);
     if (expanded) {
-        char base[32], counters[32];
-        snprintf(base, sizeof(base), "%" PRId32 "/%" PRId32, r->base_power, r->base_toughness);
-        snprintf(counters, sizeof(counters), "%+" PRId32 "/%+" PRId32, r->power_modifier, r->toughness_modifier);
-        const char *values[] = {base, counters};
-        const char *icons[] = {LV_SYMBOL_EDIT, MTG_SYMBOL_COUNTER};
-        lv_area_t bounds;
-        lv_obj_get_coords(total, &bounds);
-        for (unsigned i = 0; i < 2; ++i) {
-            lv_obj_t *control = find_button(stats, icons[i]);
-            assert(control);
-            lv_obj_t *value = label_on(control, values[i]);
-            assert(value && lv_obj_is_visible(value));
-            assert(lv_obj_get_style_text_align(value, 0) == LV_TEXT_ALIGN_CENTER);
-            assert(lv_color_eq(lv_obj_get_style_text_color(value, 0), mtg_palette().text));
-            lv_point_t caption = center(label_on(control, i ? "Counter" : "Base"));
-            lv_point_t point = center(value);
-            assert(abs(point.x - caption.x) <= 1 && point.y > caption.y);
-            assert(lv_indev_search_obj(play_screen, &point) == control);
-            lv_area_t side;
-            lv_obj_get_coords(control, &side);
-            assert(bounds.x2 < side.x1);
-            assert_inside_display(value);
-        }
-        // Center the pair in the space to the left of the two buttons.
+        // Only the round controls reserve space while the flags are hidden.
         int available = lv_obj_get_x(section_edit(STATS));
         assert(abs(center(total).x - available / 2) <= MTG_SPACE_XS / 2);
         int content_midpoint = center(stats).y + (MTG_SPACE_XS - MTG_SPACE_MD) / 2;
         assert(abs(center(total).y - content_midpoint) <= 1);
         assert(lv_color_eq(lv_obj_get_style_text_color(total, 0), mtg_palette().accent));
     } else {
-        assert(abs(center(total).x - MTG_SCREEN_SIZE / 2) <= 1);
         assert(!find_button(stats, MTG_SYMBOL_COUNTER));
+        assert(abs(center(total).x - MTG_SCREEN_SIZE / 2) <= 1);
     }
     if (!show_pair) {
         int offset = center(label_on(stats, "Power / Toughness")).y - center(stats).y;
@@ -760,17 +726,14 @@ static void assert_section_contents(void)
     bool named = record->mode != TRACK_UNNAMED;
     lv_obj_t *top = panel(QUANTITY);
     assert_label_shown(top, "Name", !named);
-    if (named) {
-        assert_label_shown(top, record->name, true);
-        assert(!section_edit(QUANTITY));
-    } else {
-        assert_edit_layout(QUANTITY);
-    }
+    if (named) assert_label_shown(top, record->name, true);
+    bool expanded = section_expanded(QUANTITY);
+    if (!named || (expanded && record->mode == TRACK_CREATURE)) assert_edit_layout(QUANTITY);
+    else assert(!section_edit(QUANTITY));
 
     const char *name = named ? record->name : "Name";
     assert_centered(top, name);
     assert(lv_color_eq(lv_obj_get_style_text_color(label_on(top, name), 0), mtg_palette().title));
-    bool expanded = lv_obj_get_height(top) * 2 >= MTG_SCREEN_SIZE;
     char count[16];
     snprintf(count, sizeof(count), expanded ? "%" PRId32 : "×%" PRId32, record->quantity);
     bool show_count = expanded || record->quantity > 1 || (record->quantity == 1 && record->mode != TRACK_CREATURE);
@@ -796,7 +759,7 @@ static void assert_section_contents(void)
             if (section_expanded(ABILITIES)) {
                 lv_obj_t *title = label_on(panel(ABILITIES), "Abilities");
                 int left = mtg_action_inset(MTG_SCREEN_SIZE);
-                int right = lv_obj_get_x(section_edit(ABILITIES)) - MTG_EDIT_PILL_GAP;
+                int right = lv_obj_get_x(section_edit(ABILITIES)) - MTG_EDIT_GAP;
                 assert(abs(center(title).x - (left + right) / 2) <= 1);
                 assert(lv_obj_get_style_text_align(title, 0) == LV_TEXT_ALIGN_CENTER);
             } else assert_centered(panel(ABILITIES), "Abilities");
@@ -984,6 +947,13 @@ static void test_section_edit_controls(void)
     tap_panel(QUANTITY, 38, 40);
     assert(quantity_font(1));
 
+    // Collapsed pencils keep their original behavior. Holding never reveals a flag.
+    hold_control(section_edit(ABILITIES));
+    step(250);
+    assert_label_shown(panel(ABILITIES), "Base", false);
+    finger_up();
+    assert(section_expanded(QUANTITY) && !button("Cancel"));
+
     // Each collapsed pencil opens its own picker on the first tap.
     press_edit(ABILITIES);
     assert(label_on(play_screen, "Add ability") && button("Cancel"));
@@ -1059,6 +1029,176 @@ static void test_section_edit_controls(void)
     assert_label_shown(panel(ABILITIES), "Legendary landwalk", true);
     assert_section_contents();
     screenshot("sections-long-ability.ppm");
+    reset_tracker();
+}
+
+// Exercise the previews with real pointer timing, including release while
+// the flag is still opening. Existing content must not move under a flag.
+static void test_stat_flags(void)
+{
+    assert_fresh();
+    assert(tracker_set_base_stats(&tracker.active, 2, 2));
+    assert(tracker_shift_stats(&tracker.active, 100, 100));
+    tracker_ui_refresh();
+    focus(STATS);
+    lv_obj_t *total = stat_total();
+    lv_area_t before, during;
+    lv_obj_get_coords(total, &before);
+    lv_point_t icon = center(button(MTG_SYMBOL_COUNTER));
+    finger_down(icon.x, icon.y);
+    step(120);
+    assert_label_shown(panel(STATS), "Counter", false);
+    step(140);
+    lv_obj_t *caption = label_on(panel(STATS), "Counter");
+    assert(caption);
+    lv_obj_t *flag = lv_obj_get_parent(caption);
+    int opening_width = lv_obj_get_width(flag);
+    finger_up();
+    step(1000);
+    assert_label_shown(panel(STATS), "Counter", true);
+    assert(lv_obj_get_width(flag) > opening_width);
+    assert_label_shown(panel(STATS), "+100/+100", true);
+    lv_obj_get_coords(total, &during);
+    assert(!memcmp(&before, &during, sizeof(before)));
+    assert(center(button(MTG_SYMBOL_COUNTER)).x == icon.x);
+    screenshot("stat-counter-flag.ppm");
+    step(420);
+    assert_stats(102, 102);
+    assert_label_shown(panel(STATS), "+100/+100", false);
+
+    hold_control(section_edit(STATS));
+    step(1300);
+    assert_label_shown(panel(STATS), "Base", true);
+    assert_label_shown(panel(STATS), "2/2", true);
+    assert(section_expanded(STATS));
+    finger_up();
+    step(900);
+    assert_label_shown(panel(STATS), "Base", true);
+    step(400);
+    assert_stats(102, 102);
+    // A fresh tap on the extension edits the displayed contribution. It
+    // must never adjust the total underneath or apply the original hold.
+    hold_control(button(MTG_SYMBOL_COUNTER));
+    finger_up();
+    lv_point_t value = center(label_on(panel(STATS), "+100/+100"));
+    tap(value.x, value.y);
+    assert(label_on(play_screen, "Stat counters") && label_on(play_screen, "+100/+100"));
+    press("Back");
+    assert_stats(102, 102);
+
+    // Interrupting a preview must not leave a timer pointing at old widgets.
+    hold_control(button(MTG_SYMBOL_COUNTER));
+    press_side(1150);
+    finger_up();
+    press("Done");
+    step(1300);
+    assert_stats(102, 102);
+    reset_tracker();
+}
+
+static void test_ability_flags(void)
+{
+    assert_fresh();
+    assert(tracker_add_marker(&tracker.active, "Oil", MARK_COUNTER));
+    assert(tracker_add_marker(&tracker.active, "Flying", MARK_ABILITY));
+    assert(tracker_add_marker(&tracker.active, "Haste", MARK_ABILITY));
+    assert(tracker_add_marker(&tracker.active, "Flying", MARK_COUNTER));
+    tracker_ui_refresh();
+    assert_label_shown(panel(ABILITIES), "Oil, Flying, Haste", true);
+    focus(ABILITIES);
+    lv_obj_t *base = label_on(panel(ABILITIES), "Flying");
+    lv_obj_t *counter = label_on(panel(ABILITIES), PLAY_COUNTER_PREFIX "Flying");
+    assert(base && counter);
+    for (unsigned counters = 0; counters <= 1; ++counters) {
+        hold_control(counters ? button(MTG_SYMBOL_COUNTER) : section_edit(ABILITIES));
+        assert_label_shown(panel(ABILITIES), counters ? "Counter" : "Base", true);
+        screenshot(counters ? "ability-counter-flag.ppm" : "ability-base-flag.ppm");
+        assert(lv_color_eq(lv_obj_get_style_text_color(counters ? counter : base, 0), mtg_palette().action_ink));
+        assert(!lv_color_eq(lv_obj_get_style_text_color(counters ? base : counter, 0), mtg_palette().action_ink));
+        finger_up();
+        step(1250);
+        assert(lv_color_eq(lv_obj_get_style_text_color(base, 0), mtg_palette().title));
+        assert(lv_color_eq(lv_obj_get_style_text_color(counter, 0), mtg_palette().title));
+    }
+    reset_tracker();
+}
+
+static void test_hide_name(void)
+{
+    assert_fresh();
+    press_edit(QUANTITY);
+    assert_footer_button("None");
+    press("G");
+    assert(button("Erase") && !button("None"));
+    press("Erase");
+    step(LV_INDEV_DEF_DOUBLE_CLICK_TIME + 50);
+    press("None");
+    assert(lv_obj_get_child_count(play_screen) == 2 && !label_on(play_screen, "Name"));
+    lv_obj_t *stats = lv_obj_get_child(play_screen, 1);
+    assert(lv_obj_get_height(stats) > MTG_SCREEN_SIZE / 2 && label_on(stats, "0/0"));
+    tap(140, center(stats).y - 40);
+    assert(tracker.active.power_modifier == 1 && tracker.active.toughness_modifier == 1);
+    screenshot("name-hidden.ppm");
+    press_side(180);
+    press("Show Name");
+    assert(lv_obj_get_child_count(play_screen) == SECTION_COUNT);
+    assert_stats(1, 1);
+
+    press_edit(QUANTITY);
+    select_suggestion("Merfolk");
+    tap_panel(QUANTITY, 40, 35);
+    press_edit(ABILITIES);
+    select_suggestion("Flying");
+    tracker_record_t original = tracker.active;
+    assert(!section_edit(QUANTITY));
+    focus(QUANTITY);
+    lv_point_t start = center(section_edit(QUANTITY));
+    hold_control(section_edit(QUANTITY));
+    lv_obj_t *target = label_on(panel(QUANTITY), "×");
+    assert(target && lv_obj_is_visible(target));
+    lv_point_t end = center(target);
+    assert(end.x < start.x && abs(end.y - start.y) <= 1);
+    screenshot("name-close-flag.ppm");
+    finger_move((start.x + end.x) / 2, start.y);
+    assert(center(label_on(panel(QUANTITY), LV_SYMBOL_EDIT)).x < start.x);
+    finger_up();
+    step(300);
+    assert(!button("None") && lv_obj_get_child_count(play_screen) == SECTION_COUNT);
+    assert(center(section_edit(QUANTITY)).x == start.x);
+    hold_control(section_edit(QUANTITY));
+    finger_move(end.x, end.y);
+    assert(lv_obj_get_child_count(play_screen) == SECTION_COUNT);
+    finger_up();
+    step(300);
+    assert(lv_obj_get_child_count(play_screen) == 2 && !label_on(play_screen, "Merfolk"));
+    assert(!memcmp(&original, &tracker.active, sizeof(original)));
+    press_side(180);
+    press("Show Name");
+    assert_label_shown(panel(QUANTITY), "Merfolk", true);
+    assert(!memcmp(&original, &tracker.active, sizeof(original)));
+
+    // Renaming preserves the current stats and markers. The creature picker
+    // cannot turn it into a noncreature and discard that information.
+    focus(QUANTITY);
+    press_edit(QUANTITY);
+    assert(!reach_suggestion("Treasure"));
+    press("Cancel");
+    press_edit(QUANTITY);
+    select_suggestion("Rabbit");
+    assert(!strcmp(tracker.active.name, "Rabbit"));
+    press_edit(QUANTITY);
+    select_suggestion("Merfolk");
+    assert(!memcmp(&original, &tracker.active, sizeof(original)));
+
+    // A named creature can also use None. Restoring a preset reveals its name.
+    press_edit(QUANTITY);
+    press("None");
+    press_side(180);
+    press("0/0 Merfolk");
+    press("Replace");
+    assert_label_shown(panel(QUANTITY), "Merfolk", true);
+    press_edit(QUANTITY);
+    press("None");
     reset_tracker();
 }
 
@@ -1293,7 +1433,10 @@ static void test_base_stats_editor(void)
     tap_panel(STATS, 40, 72);
     drag_panel(STATS, 20, 38, 65, 0);
     assert_stats(0, 0);
+    hold_control(button(MTG_SYMBOL_COUNTER));
     assert_label_shown(panel(STATS), "-1/+0", true);
+    finger_up();
+    step(1250);
     focus(ABILITIES);
     assert_stats(0, 0);
     assert_label_shown(panel(STATS), "0/0", true);
@@ -1302,7 +1445,10 @@ static void test_base_stats_editor(void)
     swipe(340, 300, 340, 140);
     press("Save");
     assert_stats(-1, 1);
+    hold_control(section_edit(STATS));
     assert_label_shown(panel(STATS), "0/1", true);
+    finger_up();
+    step(1250);
     press_edit(STATS);
     swipe(340, 140, 340, 300);
     press("Save");
@@ -1334,9 +1480,7 @@ static void test_stat_counter_editor(void)
     swipe(x, middle.y + 36, x, middle.y - 36);
     assert_stats(1, 2);
 
-    // The caption, number and badge share one button.
-    lv_point_t caption = center(label_on(panel(STATS), "Counter"));
-    tap(caption.x, caption.y);
+    press(MTG_SYMBOL_COUNTER);
     assert(label_on(play_screen, "Stat counters") && label_on(play_screen, "+1/+2"));
     assert_editor_actions(false, false);
     tap(240, 290);
@@ -1362,23 +1506,20 @@ static void test_stat_counter_editor(void)
     assert(!tracker.active.base_power && !tracker.active.base_toughness);
     assert_stats(-10, -8);
 
-    lv_point_t value = center(label_on(button(MTG_SYMBOL_COUNTER), "-10/-8"));
-    tap(value.x, value.y);
-    assert(label_on(play_screen, "Stat counters"));
+    hold_control(button(MTG_SYMBOL_COUNTER));
+    assert_label_shown(panel(STATS), "-10/-8", true);
+    finger_up();
+    step(1250);
+    assert_label_shown(panel(STATS), "Counter", false);
+    press(MTG_SYMBOL_COUNTER);
     assert_editor_actions(false, false);
     press("Back");
-    focus(ABILITIES);
-    caption = center(label_on(panel(ABILITIES), "Base"));
-    tap(caption.x, caption.y);
+    // A collapsed pencil still opens the editor. Expand to add counters.
+    press_edit(ABILITIES);
     assert(label_on(play_screen, "Add ability"));
     press("Cancel");
-    lv_area_t pill;
-    lv_obj_get_coords(button("Base"), &pill);
-    tap(pill.x1 + MTG_SPACE_XS, (pill.y1 + pill.y2) / 2);
-    assert(label_on(play_screen, "Add ability")); // Empty panel space adds a counter instead.
-    press("Cancel");
-    icon = center(label_on(panel(ABILITIES), MTG_SYMBOL_COUNTER));
-    tap(icon.x, icon.y);
+    focus(ABILITIES);
+    press(MTG_SYMBOL_COUNTER);
     assert(label_on(play_screen, "Add counter"));
     press("Cancel");
     reset_tracker();
@@ -1701,7 +1842,7 @@ static void test_paper_and_creature(void)
     press_edit(QUANTITY);
     select_suggestion("Rabbit");
     assert(!strcmp(tracker.active.name, "Rabbit") && tracker.active.mode == TRACK_CREATURE);
-    assert(!section_edit(QUANTITY) && !button("Rabbit") && tracker.active.quantity == 1);
+    assert(section_edit(QUANTITY) && !button("Rabbit") && tracker.active.quantity == 1);
     assert_section_contents();
     assert(lv_obj_get_child_count(play_screen) == SECTION_COUNT);
     assert_stats(-9, 10);
@@ -3393,7 +3534,7 @@ static void test_catalog_name_and_wide_values(void)
     press_edit(QUANTITY);
     assert(!button("Custom"));
     select_suggestion("Merfolk");
-    assert(!strcmp(tracker.active.name, "Merfolk") && !section_edit(QUANTITY));
+    assert(!strcmp(tracker.active.name, "Merfolk") && section_edit(QUANTITY));
     assert_section_contents();
     assert_stats(0, 0);
     // Seed numeric boundaries to avoid billions of pointer interactions.
@@ -3631,7 +3772,7 @@ static void assert_keyboard_footer(void)
     while (pixel < MTG_SCREEN_SIZE * MTG_PAGE_TITLE_BOTTOM && framebuffer[pixel] == framebuffer[0]) ++pixel;
     int top = (int)(pixel / MTG_SCREEN_SIZE);
     assert(top >= MTG_TITLE_TOP && top < MTG_PAGE_TITLE_BOTTOM);
-    const char *labels[] = {"Cancel", "Erase"};
+    const char *labels[] = {"Cancel", !strcmp(picker_heading(), "Choose name") ? "None" : "Erase"};
     for (unsigned i = 0; i < sizeof(labels) / sizeof(*labels); ++i) {
         lv_obj_t *key = button(labels[i]);
         assert(key);
@@ -4135,6 +4276,9 @@ int main(int argc, char **argv)
     test_section_swipes();
     test_hidden_section_navigation();
     test_section_edit_controls();
+    test_stat_flags();
+    test_ability_flags();
+    test_hide_name();
     test_collapsed_abilities();
     test_full_ability_summary();
     test_base_stats_editor();

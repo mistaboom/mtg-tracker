@@ -25,8 +25,7 @@ static struct {
     int32_t power, toughness, saved_power, saved_toughness;
     number_editor_t editor;
 } stats_editor;
-enum { STAT_BASE, STAT_COUNTERS };
-static mtg_label_box_t stat_values[2], stat_total;
+static mtg_label_box_t stat_total;
 
 static void play(void);
 
@@ -41,11 +40,8 @@ static void dismiss_save_error(lv_event_t *event)
     play();
 }
 
-// Device storage restores the previous model on failure. Discard editors
-// referencing the attempted change, and tell the player to retry it.
-static bool persist(bool new_object)
+static void save_error(void)
 {
-    if (device_tracker_save(new_object)) return true;
     play_gesture_cancel();
     lv_obj_clean(screen);
     transfer_t *t = device_transfers();
@@ -53,7 +49,34 @@ static bool persist(bool new_object)
                                              : "Could not save this change";
     view_kind = ERROR_VIEW;
     error_message = mtg_notice(screen, message, dismiss_save_error);
+}
+
+// Device storage restores the previous model on failure. Discard editors
+// referencing the attempted change, and tell the player to retry it.
+static bool persist(bool new_object)
+{
+    if (device_tracker_save(new_object)) return true;
+    save_error();
     return false;
+}
+
+bool tracker_ui_name_hidden(void)
+{
+    return device_tracker_name_hidden();
+}
+
+void tracker_ui_hide_name(void)
+{
+    if (device_tracker_set_name_hidden(true)) play();
+    else save_error();
+}
+
+bool tracker_ui_show_name(void)
+{
+    if (!device_tracker_set_name_hidden(false)) return false;
+    // Quick Token can cover a draft. Let that editor finish before redrawing.
+    if (view_kind == PLAY_VIEW) tracker_ui_refresh();
+    return true;
 }
 
 static void finish_edit(void)
@@ -94,15 +117,20 @@ static bool has_stats(const tracker_record_t *r)
     return r->base_power || r->base_toughness || r->power_modifier || r->toughness_modifier;
 }
 
+static void format_pair(char *text, size_t size, int64_t power, int64_t toughness, bool counters)
+{
+    snprintf(text, size, counters ? "%+" PRId64 "/%+" PRId64 : "%" PRId64 "/%" PRId64,
+             power, toughness);
+}
+
 static void show_pair(const mtg_label_box_t *box, int64_t power, int64_t toughness, bool counters)
 {
     char text[32];
-    snprintf(text, sizeof(text), counters ? "%+" PRId64 "/%+" PRId64 : "%" PRId64 "/%" PRId64,
-             power, toughness);
+    format_pair(text, sizeof(text), power, toughness, counters);
     mtg_label_box_set_text(box, text);
 }
 
-static void refresh_stats(bool draw_base)
+static void refresh_stats(void)
 {
     const tracker_record_t *r = &state->active;
     if (focused != SECTION_STATS && !has_stats(r)) {
@@ -110,9 +138,13 @@ static void refresh_stats(bool draw_base)
         return;
     }
     show_pair(&stat_total, tracker_total_power(r), tracker_total_toughness(r), false);
-    if (focused != SECTION_STATS) return;
-    if (draw_base) show_pair(&stat_values[STAT_BASE], r->base_power, r->base_toughness, false);
-    show_pair(&stat_values[STAT_COUNTERS], r->power_modifier, r->toughness_modifier, true);
+}
+
+static void preview_stats(bool counter, char *text, size_t size)
+{
+    const tracker_record_t *r = &state->active;
+    format_pair(text, size, counter ? r->power_modifier : r->base_power,
+                counter ? r->toughness_modifier : r->base_toughness, counter);
 }
 
 static void refresh_stats_editor(void)
@@ -156,7 +188,8 @@ static void adjust(play_gesture_action_t action, int delta)
             if (tracker_shift_pair(&stats_editor.power, &stats_editor.toughness, power, toughness))
                 refresh_stats_editor();
         } else if (tracker_shift_stats(&state->active, power, toughness) && persist(false)) {
-            refresh_stats(false);
+            section_flag_close();
+            refresh_stats();
         }
     }
 }
@@ -193,6 +226,14 @@ static const char *apply_entry(const vocabulary_t *entry, unsigned action)
     }
     switch (action) {
     case VOC_CREATURE:
+        if (state->active.mode == TRACK_CREATURE) {
+            // A rename preserves this creature's quantities, markers and stats.
+            // The transfer service changes the object ID if the name changes.
+            snprintf(state->active.name, sizeof(state->active.name), "%s", name);
+            finish_edit();
+            return NULL;
+        }
+        // fall through
     case VOC_QUANTITY:
         if (!tracker_confirm_name(&state->active, name,
                                   action == VOC_CREATURE ? TRACK_CREATURE : TRACK_NONCREATURE))
@@ -218,13 +259,21 @@ static void search(const char *title, keyboard_pool_t pool, tracker_section_t se
     focused = section;
     play_gesture_cancel();
     view_kind = SEARCH_VIEW;
-    keyboard_open(screen, title, pool, apply_entry, play);
+    keyboard_open_with_none(screen, title, pool, apply_entry, play,
+                            section == SECTION_QUANTITY ? tracker_ui_hide_name : NULL);
+}
+
+static unsigned creature_name(const vocabulary_t *entry)
+{
+    return entry->actions & VOC_CREATURE;
 }
 
 static void choose_name(lv_event_t *event)
 {
     (void)event;
-    search("Choose name", keyboard_names(), SECTION_QUANTITY);
+    keyboard_pool_t pool = keyboard_names();
+    if (state->active.mode == TRACK_CREATURE) pool.actions_for = creature_name;
+    search("Choose name", pool, SECTION_QUANTITY);
 }
 
 static void add_ability(lv_event_t *event)
@@ -350,7 +399,9 @@ static void expand_section(lv_event_t *event)
 static void draw_quantity(const section_view_t *view)
 {
     bool unnamed = state->active.mode == TRACK_UNNAMED;
-    int right = unnamed ? section_edit_button(view, choose_name) : view->width - mtg_action_inset(view->width);
+    static const section_action_t name = {.tap = choose_name, .hide = tracker_ui_hide_name};
+    bool editable = unnamed || (view->expanded && state->active.mode == TRACK_CREATURE);
+    int right = editable ? section_edit_button(view, &name) : view->width - mtg_action_inset(view->width);
     int height = view->bottom - view->top;
     int name_height = view->expanded ? LV_MIN(height / 3, MTG_FONT_VALUE->line_height) : height / 2;
     int split = view->top + name_height;
@@ -360,10 +411,19 @@ static void draw_quantity(const section_view_t *view)
     if (view->expanded) play_gesture_attach(view->panel, PLAY_GESTURE_COUNT, adjust);
 }
 
+static void preview_abilities(int source)
+{
+    play_marker_highlight(&state->active, marker_list, source);
+}
+
 static void draw_abilities(const section_view_t *view)
 {
     const tracker_record_t *record = &state->active;
-    int right = section_base_controls(view, add_ability, add_counter, NULL);
+    static const section_action_t actions[] = {
+        {.tap = add_ability, .highlight = preview_abilities},
+        {.tap = add_counter, .highlight = preview_abilities, .counter = true}
+    };
+    int right = section_base_controls(view, actions);
     if (view->expanded) {
         int inset = mtg_action_inset(view->width);
         int width = right - inset, height = view->bottom - view->top;
@@ -386,19 +446,23 @@ static void draw_abilities(const section_view_t *view)
 
 static void draw_stats(const section_view_t *view)
 {
-    int right = section_base_controls(view, edit_base_stats, edit_stat_counters, stat_values);
+    static const section_action_t actions[] = {
+        {.tap = edit_base_stats, .value = preview_stats},
+        {.tap = edit_stat_counters, .value = preview_stats, .counter = true}
+    };
+    int right = section_base_controls(view, actions);
     if (view->expanded) {
-        // Leave enough room for the largest single-digit pair beside the full pills.
+        // Only the two circular buttons reserve space for the lifetime of this panel.
         int left = MTG_SECTION_EDGE / 2;
         stat_total = mtg_label_box(view->panel, left, view->top, right - left, view->bottom - view->top,
-                                   MTG_SECTION_NUMBER, true);
+                                   tracker_ui_name_hidden() ? MTG_PAPER_STATS : MTG_SECTION_NUMBER, true);
         // Split vertical swipes at the displayed pair. The whole panel still accepts taps and holds.
         play_gesture_attach_stats(view->panel, left + (right - left) / 2, adjust);
     } else {
         stat_total = text_box(view, right, view->top, view->bottom,
                               has_stats(&state->active) ? MTG_SECTION_NUMBER : MTG_SECTION_TITLE);
     }
-    refresh_stats(true);
+    refresh_stats();
 }
 
 static void play(void)
@@ -415,8 +479,10 @@ void tracker_ui_refresh(void)
     page_slide_invalidate_page(screen);
     view_kind = PLAY_VIEW;
     bool creature_sections = tracker_has_creature_sections(&state->active);
+    bool hidden = tracker_ui_name_hidden();
+    if (hidden && focused == SECTION_QUANTITY) focused = SECTION_STATS;
     const section_item_t sections[SECTION_COUNT] = {
-        [SECTION_QUANTITY] = {true, draw_quantity},
+        [SECTION_QUANTITY] = {!hidden, draw_quantity},
         [SECTION_ABILITIES] = {creature_sections, draw_abilities},
         [SECTION_STATS] = {creature_sections, draw_stats}
     };
@@ -472,11 +538,18 @@ void tracker_ui_replace(const tracker_record_t *next)
     if (persist(true)) play();
 }
 
+static void leave_tracker(lv_event_t *event)
+{
+    (void)event;
+    section_flag_close();
+}
+
 lv_obj_t *tracker_ui_create(tracker_state_t *model)
 {
     state = model;
     focused = SECTION_QUANTITY;
     screen = mtg_screen_create();
+    lv_obj_add_event_cb(screen, leave_tracker, LV_EVENT_SCREEN_UNLOAD_START, NULL);
     play();
     return screen;
 }

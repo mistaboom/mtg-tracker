@@ -10,6 +10,7 @@ static const vocabulary_t *review_entry;
 static unsigned review_actions;
 static entry_action_t apply_entry;
 static void (*cancel_search)(void);
+static void (*choose_none)(void);
 static matches_t matches;
 static lv_obj_t *suggestions[MATCH_PAGE], *edit_key;
 static mtg_label_box_t error_message;
@@ -19,6 +20,10 @@ static void cancel(lv_event_t *e) { (void)e; cancel_search(); }
 static void back(lv_event_t *e)
 {
     (void)e;
+    if (choose_none && !review_entry && !search.preview && !*search.typed && !search.offset) {
+        choose_none();
+        return;
+    }
     if (review_entry) review_entry = NULL;
     else keyboard_back(&search);
     keyboard_draw();
@@ -88,11 +93,10 @@ static void draw_suggestions(bool create_more)
     }
 }
 
-// Without a prefix, the same action only resets suggestion pagination.
 static void update_empty_search(void)
 {
-    mtg_action_set_text(edit_key, search.offset ? "First page" : "Erase");
-    lv_obj_set_state(edit_key, LV_STATE_DISABLED, !search.offset);
+    mtg_action_set_text(edit_key, search.offset ? "First page" : choose_none ? "None" : "Erase");
+    lv_obj_set_state(edit_key, LV_STATE_DISABLED, !search.offset && !choose_none);
 }
 
 static void next_page(lv_event_t *e)
@@ -215,8 +219,13 @@ static void draw(void)
     if (cancel_search)
         mtg_footer_action(screen, "Cancel", MTG_SLOT_LEFT, MTG_ACTION_PLAIN, cancel, 0);
     edit_key = mtg_footer_action(screen, undo, cancel_search ? MTG_SLOT_RIGHT : MTG_SLOT_FULL,
-                                 MTG_ACTION_PLAIN, back, 0);
-    if (!review_entry && !search.preview && !*name) update_empty_search();
+                                 MTG_ACTION_PLAIN, NULL, 0);
+    if (!review_entry && !search.preview && !*name) {
+        update_empty_search();
+        // Repeated Erase taps must not activate None when the prefix runs out.
+        if (choose_none) mtg_separate_taps(edit_key);
+    }
+    lv_obj_add_event_cb(edit_key, back, LV_EVENT_CLICKED, NULL);
     lv_obj_update_layout(screen);
 }
 
@@ -237,7 +246,14 @@ void keyboard_refit(void)
 void keyboard_open(lv_obj_t *parent, const char *title, keyboard_pool_t pool,
                    entry_action_t apply, void (*cancel_cb)(void))
 {
+    keyboard_open_with_none(parent, title, pool, apply, cancel_cb, NULL);
+}
+
+void keyboard_open_with_none(lv_obj_t *parent, const char *title, keyboard_pool_t pool,
+                             entry_action_t apply, void (*cancel_cb)(void), void (*none)(void))
+{
     screen = parent;
+    choose_none = none;
     search_title = title;
     search = (keyboard_t){.pool = pool};
     review_entry = NULL;

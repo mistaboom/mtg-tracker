@@ -9,6 +9,9 @@ enum { MTG_KEY_TOP = MTG_KEY_CONTENT_TOP + MATCH_PAGE * (MTG_ACTION_HEIGHT + MTG
 typedef const char *(*entry_action_t)(const vocabulary_t *entry, unsigned action);
 void keyboard_open(lv_obj_t *parent, const char *title, keyboard_pool_t pool,
                    entry_action_t apply, void (*cancel)(void));
+// On the first page of an empty search, offer None in the unused Erase slot.
+void keyboard_open_with_none(lv_obj_t *parent, const char *title, keyboard_pool_t pool,
+                             entry_action_t apply, void (*cancel)(void), void (*none)(void));
 void keyboard_draw(void);
 void keyboard_refit(void);
 // For selections that finish in another control. Closing restores the current search.

@@ -76,6 +76,25 @@ void play_marker_summary(const tracker_record_t *record, play_marker_view_t view
     }
 }
 
+void play_marker_highlight(const tracker_record_t *record, lv_obj_t *list, int source)
+{
+    if (!list) return;
+    mtg_palette_t palette = mtg_palette();
+    lv_color_t dim = lv_color_mix(palette.title, palette.focused, LV_OPA_50);
+    unsigned rows = LV_MIN(record->used, lv_obj_get_child_count(list));
+    for (unsigned i = 0; i < rows; ++i) {
+        lv_obj_t *row = lv_obj_get_child(list, i);
+        if (source < 0) {
+            lv_obj_remove_local_style_prop(row, LV_STYLE_TEXT_COLOR, 0);
+            lv_obj_remove_local_style_prop(row, LV_STYLE_BORDER_COLOR, 0);
+        } else {
+            bool match = source == (record->markers[i].kind == MARK_COUNTER);
+            lv_obj_set_style_text_color(row, match ? palette.action_ink : dim, 0);
+            lv_obj_set_style_border_color(row, match ? palette.accent : dim, 0);
+        }
+    }
+}
+
 lv_obj_t *play_marker_row(lv_obj_t *list, unsigned index, int width, const char *text,
                           mtg_action_style_t style, lv_event_cb_t action, unsigned value)
 {
