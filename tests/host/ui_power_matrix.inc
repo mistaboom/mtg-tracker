@@ -364,6 +364,40 @@ static void power_shortcuts(void)
     reboot();
 }
 
+static void check_local_off_frame(lv_event_t *event)
+{
+    unsigned *frames = lv_event_get_user_data(event);
+    ++*frames;
+    assert(button("Wireless radio  Off") && button("Save"));
+}
+
+static void power_quick_off(void)
+{
+    for (int drain = 0; drain < 2; ++drain) {
+        test_settings_backend_reset();
+        reboot();
+        press_side(1150);
+        power_menu();
+        press("Wireless radio  On");
+        // A real updater may take a service tick to acknowledge the stop.
+        // Check every rendered frame so a transient dialog cannot pass.
+        unsigned frames = 0;
+        lv_display_add_event_cb(display, check_local_off_frame, LV_EVENT_RENDER_START, &frames);
+        update.view.busy = drain;
+        press("Save");
+        assert(!device_settings_get().radio);
+        if (drain) assert(device_wireless_enabled());
+        update.view.busy = false;
+        step(500);
+        lv_display_remove_event_cb_with_user_data(display, check_local_off_frame, &frames);
+        assert(frames && !device_wireless_enabled());
+        assert(device_power_status().phase == POWER_COMPLETE);
+        assert(lv_obj_has_state(button("Save"), LV_STATE_DISABLED));
+    }
+    test_settings_backend_reset();
+    reboot();
+}
+
 static void power_enable(void)
 {
     assert(device_settings_save(PREF_RADIO, 0));
@@ -899,6 +933,7 @@ static void test_power_matrix(void)
     power_theme_history();
     power_brightness_history();
     power_shortcuts();
+    power_quick_off();
     power_enable();
     ui_peer_t other = {0};
     power_pair(&other);

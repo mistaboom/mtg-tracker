@@ -5,7 +5,8 @@
 #include "ui_theme.h"
 #include <stdio.h>
 
-typedef enum { EDIT, ASK, DELIVERY, EDIT_ERROR, RADIO_ERROR } view_t;
+typedef enum { EDIT, ASK, LOCAL_STOP, DELIVERY, EDIT_ERROR, RADIO_ERROR } view_t;
+enum { LOCAL_STOP_NOTICE_MS = 200 };
 
 static struct {
     lv_obj_t *screen;
@@ -13,7 +14,7 @@ static struct {
     device_settings_draft_t draft;
     device_power_status_t shown;
     group_pref_t revision;
-    uint32_t membership;
+    uint32_t membership, stop_started;
     view_t view;
     const char *notice;
     bool painted, direct, enabling;
@@ -50,10 +51,25 @@ void power_page_enter(void (*redraw)(void), void (*back)(void), void (*settings)
     page.settings = settings;
 }
 
+// A local stop normally takes a few service ticks, including the updater's
+// acknowledgement. Delay only the automatic status page. A tap on the row
+// can still open it immediately, and group decisions and errors never wait.
+static view_t current_view(device_power_status_t v)
+{
+    bool local = !v.incoming && !v.sender;
+    if (local && v.phase == POWER_COMPLETE && (page.view == DELIVERY || page.view == LOCAL_STOP))
+        return EDIT;
+    if (page.view != LOCAL_STOP) return page.view;
+    bool settling = v.phase == POWER_STOPPING || (v.phase == POWER_WAITING && v.wait == POWER_UPDATE);
+    if (local && settling && lv_tick_elaps(page.stop_started) < LOCAL_STOP_NOTICE_MS) return LOCAL_STOP;
+    return DELIVERY;
+}
+
 bool power_page_changed(void)
 {
     device_power_status_t v = device_power_status(), old = page.shown;
-    return v.phase != old.phase || v.wait != old.wait || v.incoming != old.incoming ||
+    return current_view(v) != page.view || v.phase != old.phase || v.wait != old.wait ||
+           v.incoming != old.incoming ||
            v.known != old.known || v.confirmed != old.confirmed ||
            v.busy != old.busy || v.sender != old.sender || v.deferred != old.deferred;
 }
@@ -144,7 +160,7 @@ static void save(lv_event_t *event)
     if (page.enabling) return;
     // A peer may have committed the same selections while Save was held.
     // Leave the editor open and let refresh show the new clean state.
-    if (page.view == EDIT && !device_draft_dirty(&page.draft)) return;
+    if ((page.view == EDIT || page.view == LOCAL_STOP) && !device_draft_dirty(&page.draft)) return;
     // A failed boot read shows standalone defaults. Recover membership
     // before deciding whether the radio edit needs the sharing question.
     if (page.draft.count && !device_settings_ready_to_write()) {
@@ -169,8 +185,10 @@ static void save(lv_event_t *event)
         show(EDIT_ERROR, g->saved.joining ? "Waiting for group settings" : "Could not save. Try again.");
         return;
     }
-    if (shutting_down) show(DELIVERY, NULL);
-    else if (!was && want) {
+    if (shutting_down) {
+        page.stop_started = lv_tick_get();
+        show(local || !g->saved.id ? LOCAL_STOP : DELIVERY, NULL);
+    } else if (!was && want) {
         page.enabling = true;
         show(EDIT, NULL);
     } else if (!want && g->saved.radio_pending && !g->saved.delivery.deferred)
@@ -259,7 +277,7 @@ static lv_obj_t *editor(void)
 {
     const group_saved_t *saved = &device_group()->saved;
     bool review = pending() && !value(PREF_RADIO);
-    bool radio = review ? device_wireless_enabled() : value(PREF_RADIO);
+    bool radio = review && page.view != LOCAL_STOP ? device_wireless_enabled() : value(PREF_RADIO);
     bool motion = value(PREF_MOTION);
     uint8_t level = value(PREF_BRIGHTNESS), timeout = value(PREF_TIMEOUT);
     bool eco = level <= DEVICE_ECO_MAX;
@@ -267,6 +285,7 @@ static lv_obj_t *editor(void)
     // Keep both actions fixed even if larger rows or gaps require scrolling.
     lv_obj_t *list = mtg_menu_list(page.screen, MTG_PAGE_TITLE_BOTTOM, mtg_action_y(page.screen, 0) - MTG_ROW_GAP);
     const char *hint = page.enabling ? "Starting wireless..." :
+                       page.view == LOCAL_STOP ? "Turning wireless off..." :
                        review ? "Tap for shutdown options" :
                        pending() ? "Save to keep wireless on" :
                        radio && !device_settings_get().radio ? "Save to turn wireless on" :
@@ -440,10 +459,9 @@ lv_obj_t *power_page_draw(lv_obj_t *screen)
 {
     page.screen = screen;
     page.shown = device_power_status();
-    // Only a standalone or private shutdown skips the delivery result.
-    if (page.view == DELIVERY && page.shown.phase == POWER_COMPLETE && !page.shown.incoming && !page.shown.sender)
-        page.view = EDIT;
+    page.view = current_view(page.shown);
     switch (page.view) {
+    case LOCAL_STOP:
     case EDIT: return editor();
     case ASK: question(); break;
     case DELIVERY: delivery(); break;

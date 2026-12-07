@@ -10,6 +10,7 @@ Track tokens, counters, power, toughness and abilities on a standalone Waveshare
 
 * **Watch startup progress.** Five mana symbols fill as the tracker verifies the installed firmware. The screen uses your saved theme and font and shows the version and battery level when available. Hold **KEY3** (the Settings button) while turning the tracker on to keep the completed screen visible. Release it to continue. Leave **BOOT** released. Normal startup has no extra delay, and unfinished transfers still take priority. Development builds display **DEV** in place of the release number.
 * **Check your typing.** Tap **Show** in a Wi-Fi password editor to see what you typed. Drag a long password sideways to review it. Tap **Hide** to conceal it again. Each new entry starts hidden.
+* **Turn off wireless without a flashing dialog.** Power stays open when this tracker can stop its radio quickly. Longer waits, errors and group decisions still get their own screen.
 
 ## Previously in v16
 
