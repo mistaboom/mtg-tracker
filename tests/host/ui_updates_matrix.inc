@@ -32,7 +32,13 @@ static void test_startup_hold(void)
     assert(update_ui_starting() && !device_update_block_input());
     assert_label_shown(lv_layer_top(), "Ready", true);
     assert_label_shown(lv_layer_top(), "DEV", true);
-    assert(framebuffer[220 * 480 + 434] != last_dim);
+    // Sample the solid left rim of every symbol in the actual flushed frame.
+    for (unsigned i = 0; i < 5; ++i) {
+        mtg_theme_id_t id = mtg_theme_family_at(MTG_FAMILY_MANA_MONO, i);
+        uint16_t color = lv_color_to_u16(lv_color_hex(mtg_theme_colors(id).accent));
+        assert(color != last_dim);
+        assert(framebuffer[220 * MTG_SCREEN_SIZE + 42 + i * 84] == color);
+    }
     simulated_percent = 83;
     step(100);
     assert_label_shown(lv_layer_top(), "83%", true);

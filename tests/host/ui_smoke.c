@@ -318,7 +318,7 @@ lv_display_t *board_display_start(void)
     lv_display_set_color_format(display, compare_swapped ? LV_COLOR_FORMAT_RGB565_SWAPPED : LV_COLOR_FORMAT_RGB565);
     lv_display_set_buffers(display, compare_swapped ? wire_frame : framebuffer, NULL, sizeof(framebuffer),
                            LV_DISPLAY_RENDER_MODE_FULL);
-    if (audit_graphics) {
+    if (audit_graphics || simulate_boot_check) {
         lv_display_set_buffers(display, wire_frame, NULL, MTG_SCREEN_SIZE * 128 * sizeof(uint16_t),
                                LV_DISPLAY_RENDER_MODE_PARTIAL);
         lv_display_add_event_cb(display, round_dice_test_area, LV_EVENT_INVALIDATE_AREA, NULL);
