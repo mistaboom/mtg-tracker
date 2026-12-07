@@ -211,13 +211,13 @@ static void service(lv_timer_t *timer)
     settings_ui_refresh();
     bool covered = transfer_ui_overlay_active() || update_ui_active();
     transfer_ui_refresh();
-    update_ui_service(lv_tick_get());
+    bool down = side_key_ready && gpio_get_level(SIDE_KEY_GPIO) == 0;
+    update_ui_service(lv_tick_get(), down || side_button.stable_pressed);
     bool modal = transfer_ui_overlay_active() || update_ui_active();
     if (!modal && lv_screen_active() == quick_screen && quick_origin == play_screen)
         tracker_quick_refresh(false);
     bool shutting_down = shutdown_key_active();
     dice_screen_set_covered(modal || shutting_down);
-    bool down = side_key_ready && gpio_get_level(SIDE_KEY_GPIO) == 0;
     bool playing = !modal && !shutting_down && device_pair_status()->state != PAIR_REQUEST &&
                    tracker_ui_playing() && page_slide_target() == play_screen;
     // Leave open editors, active gestures and higher-priority decisions alone.
@@ -292,6 +292,12 @@ void app_main(void)
     esp_err_t err = gpio_config(&side_config);
     side_key_ready = err == ESP_OK;
     if (!side_key_ready) ESP_LOGE(TAG, "KEY3 unavailable: %s", esp_err_to_name(err));
+    // Consume the entire power-on press, even if a pending transfer skips
+    // the startup screen. The next distinct press works as usual.
+    bool held_at_boot = side_key_ready && gpio_get_level(SIDE_KEY_GPIO) == 0;
+    side_button = (side_button_t){
+        .raw_pressed = held_at_boot, .stable_pressed = held_at_boot, .fired = held_at_boot,
+    };
 
     gpio_config_t power_config = {
         .pin_bit_mask = 1ULL << POWER_KEY_GPIO,
@@ -321,7 +327,7 @@ void app_main(void)
     board_display_optimize(display);
     device_update_init();
     create_screens();
-    update_ui_refresh();
+    update_ui_begin(held_at_boot);
     ESP_ERROR_CHECK(lv_timer_create(service, TRACKER_SERVICE_PERIOD_MS, NULL) ? ESP_OK : ESP_FAIL);
 #ifdef ESP_PLATFORM
     board_display_reveal(display);

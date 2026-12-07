@@ -32,10 +32,14 @@ static struct {
     unsigned choices, checks, leaves, requests, downloads;
 } update;
 
+static bool simulate_boot_check;
+
 void device_update_init(void)
 {
     memset(&update, 0, sizeof(update));
-    update.view = (update_snapshot_t){.state = UPDATE_IDLE, .running = "42", .radio = true,
+    update.block = simulate_boot_check;
+    update.view = (update_snapshot_t){.development = simulate_boot_check,
+                                      .state = UPDATE_IDLE, .running = "42", .radio = true,
                                       .verified = true, .progress = -1};
 }
 
@@ -507,16 +511,21 @@ static void assert_unavailable(const char *name)
     press("Cancel");
 }
 
-static void reboot(void)
+static void reboot_with_side(bool pressed)
 {
     lv_deinit();
     side_button = (side_button_t){0};
     touching = false;
-    key_level = 1;
+    key_level = !pressed;
     lv_init();
     app_main();
     assert(!adapter_locked);
     step(100);
+}
+
+static void reboot(void)
+{
+    reboot_with_side(false);
 }
 
 static void press_side(unsigned ms)

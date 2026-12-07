@@ -10,6 +10,7 @@
 #include "quick_history.h"
 #include "theme_catalog.h"
 #include "ui_theme.h"
+#include "update_label.h"
 #include "update_page.h"
 #include <string.h>
 #include <stdio.h>
@@ -199,7 +200,7 @@ static void home(void)
     update_snapshot_t v = device_update_snapshot();
     snprintf(ui.running, sizeof(ui.running), "%s", v.running);
     char version[sizeof(v.running) + 8];
-    snprintf(version, sizeof(version), "Version %s", *v.running ? v.running : "unavailable");
+    update_build_label(version, sizeof(version), &v, LABEL_SETTINGS);
     refresh_progress(&v);
     // Compact rows leave the start of the fifth item visible as a scroll cue.
     lv_obj_t *list = scrolling_list(MTG_LIST_TOP);

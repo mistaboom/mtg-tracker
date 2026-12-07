@@ -78,6 +78,10 @@ update_snapshot_t device_update_snapshot(void)
 {
     report_t r = read_report();
     update_snapshot_t v = r.view;
+#ifndef MTG_RELEASE_BUILD
+    // A signed bench image can verify successfully and still be a development build.
+    v.development = true;
+#endif
     v.radio = device_wireless_enabled();
     if (r.acknowledged != command.serial) {
         v.busy = true;

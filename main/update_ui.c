@@ -13,6 +13,7 @@ static lv_obj_t *panel;
 static uint32_t shown;
 static uint8_t shown_font;
 static bool painted, blocking, failed, revisiting, tried_restart;
+static bool hold_startup;
 
 static bool handoff_busy(void)
 {
@@ -73,6 +74,12 @@ bool update_ui_revisit(void)
     return revisiting;
 }
 
+void update_ui_begin(bool side_held)
+{
+    hold_startup = side_held && device_update_block_input();
+    update_ui_refresh();
+}
+
 void update_ui_refresh(void)
 {
     bool block = device_update_block_input();
@@ -82,6 +89,16 @@ void update_ui_refresh(void)
     if (block && !device_update_block_input()) {
         block = false;
         v = device_update_snapshot();
+    }
+    // Hold only the view. Verification, trial confirmation, transfers and
+    // battery sampling keep running. Yield to a handoff as soon as it can act.
+    if (hold_startup && !block) {
+        if (handoff_busy()) hold_startup = false;
+        else {
+            block = true;
+            v.startup = v.verified ? UPDATE_BOOT_READY : UPDATE_BOOT_UNAVAILABLE;
+            v.startup_percent = v.verified ? 100 : 0;
+        }
     }
     // Suspend an unanswered choice during a handoff. Redraws alone must
     // never reopen the dialog after a successful defer.
@@ -118,8 +135,9 @@ void update_ui_refresh(void)
     lv_obj_update_layout(panel);
 }
 
-void update_ui_service(uint32_t now)
+void update_ui_service(uint32_t now, bool side_held)
 {
+    if (!side_held) hold_startup = false;
     device_update_tick(now, handoff_busy());
     update_ui_refresh();
 }

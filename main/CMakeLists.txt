@@ -10,3 +10,7 @@ idf_component_register(
     EMBED_TXTFILES fw_public.pem
     PRIV_REQUIRES esp-tls http_parser app_update mbedtls esp_wifi esp_event esp_netif esp_driver_gpio esp_hw_support bootloader_support esp_timer nvs_flash esp_partition esp_app_format
                   espressif__esp_lcd_co5300 waveshare__esp_lcd_touch_cst9217)
+
+if(MTG_RELEASE_BUILD)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE MTG_RELEASE_BUILD=1)
+endif()

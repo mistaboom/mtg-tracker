@@ -189,6 +189,12 @@ int main(int argc, char **argv)
 {
     assert(argc == 2 && (image = fopen(argv[1], "rb")));
     device_update_init();
+#ifdef MTG_RELEASE_BUILD
+    const bool development = false;
+#else
+    const bool development = true;
+#endif
+    assert(device_update_snapshot().development == development);
     device_update_inputs_ready(true);
 
     // Startup is provisionally usable for ordinary service, but must not
@@ -210,6 +216,7 @@ int main(int argc, char **argv)
     device_update_tick(++now, false);
     worker(NULL); // unsigned startup returns without entering the service loop
     update_snapshot_t v = device_update_snapshot();
+    assert(v.development == development);
     assert(v.state == UPDATE_DISABLED && v.missing_seal && !v.verified && !strcmp(v.running, "1"));
     assert(!device_update_block_input() && v.startup == UPDATE_BOOT_WAIT && !v.startup_percent);
     assert(!device_update_check() && !device_update_version() && device_update_prepare_radio_off());
@@ -231,6 +238,8 @@ int main(int argc, char **argv)
     assert(!device_update_check());
     radio = true;
     assert(step().state == UPDATE_IDLE && !checks && !downloads);
+    v = device_update_snapshot();
+    assert(v.development == development && v.verified && !strcmp(v.running, "1"));
     assert(device_update_snapshot().failed_trial == 3);
     uint64_t first = device_update_check();
     assert(first && device_update_snapshot().state == UPDATE_CHECKING);

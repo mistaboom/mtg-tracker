@@ -2,6 +2,7 @@
 #include "battery_ui.h"
 #include "board_battery.h"
 #include "ui_theme.h"
+#include "update_label.h"
 #include <stdio.h>
 #include "src/misc/lv_area_private.h"
 #include "mana.inc"
@@ -95,6 +96,8 @@ void startup_ui_refresh(const update_snapshot_t *v)
         [UPDATE_BOOT_RUNNING] = "Verifying firmware",
         [UPDATE_BOOT_STAGED] = "Verifying update",
         [UPDATE_BOOT_RESTART] = "Preparing restart",
+        [UPDATE_BOOT_READY] = "Ready",
+        [UPDATE_BOOT_UNAVAILABLE] = "Updates unavailable",
     };
     if (phase != (int)v->startup) {
         phase = v->startup;
@@ -147,7 +150,7 @@ void startup_ui_create(lv_obj_t *parent, const update_snapshot_t *v)
     lv_obj_add_event_cb(gauge, draw_gauge, LV_EVENT_DRAW_MAIN, NULL);
     charge = mtg_label_box(page, w / 2 - 16, y - 25, 108, 50, MTG_VALUE, true);
     char version[UPDATE_RUNNING_SIZE + 1];
-    snprintf(version, sizeof(version), "%s%s", v->running[0] ? "v" : "", v->running);
+    update_build_label(version, sizeof(version), v, LABEL_STARTUP);
     mtg_role_box(page, version, margin, h * 86 / 100, w - 2 * margin, MTG_CAPTION_HEIGHT, MTG_CAPTION, false);
     lv_obj_update_layout(page);
     progress = 0;

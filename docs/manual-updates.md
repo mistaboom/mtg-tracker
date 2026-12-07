@@ -1,6 +1,6 @@
 # Manual firmware updates
 
-Hold **KEY3** for about a second, scroll down in **Settings** and tap **Update**. The subtitle is the running application version, including on an unsigned development build. An empty descriptor shows **Version unavailable**. A download or saved restart leaves that subtitle unchanged.
+Hold **KEY3** for about a second, scroll down in **Settings** and tap **Update**. Official builds show the running version, or **Version unavailable** if the descriptor is empty. Local builds show **DEV** here and at startup, including privately signed test builds. A download or saved restart leaves that subtitle unchanged.
 
 If wireless is off, use **Open Power**, turn the radio on and **Save**, then return to Update. If the build is unsigned, see the [signed USB options](firmware-releases.md#return-a-disposable-development-board-to-signed-firmware).
 
@@ -24,13 +24,13 @@ There are no idle firmware advertisements, scheduled checks or scheduled retries
 * Download carries the displayed check ticket, version and full SHA-256. The worker retains the complete signed manifest and chosen source. GitHub rechecks that exact tag and signature before requesting the binary. A moving Latest pointer cannot replace it. Nearby requests bind to the chosen member and signed identity. There is no source switch after approval. A failed attempt requires a new deliberate check.
 * Leaving after approval preserves the background operation. The installer serializes access, checks board, project, version floor, capacity, signature, native descriptor, length and flash digest, then seals the inactive slot. Gameplay pauses worker batches. Handoffs outrank update traffic. A lost network permit interrupts HTTPS even across a rapid reconnect. A changed group invalidates nearby work.
 * Staging alone never selects the new boot slot. Restart now rechecks the sealed image, saves the trial and selects the slot while new transfers are interlocked. Next power-on persists through software resets and waits for the existing safe power-on test. A deferred image can also be explicitly restarted locally. Both choices work without wireless. The bootloader trial, 45-second watchdog, startup self-test, confirmation, rollback and failed-version floor remain in force. A previously sealed image can be recovered at boot, including a deliberate USB seed.
-* An unsigned development slot has no trusted running pair. It can show the application descriptor. Wireless checking, installation and forwarding are disabled. No development exception bypasses verification.
+* An unsigned development slot has no trusted running pair. Wireless checking, installation and forwarding are disabled. No development exception bypasses verification.
 
 ## Service contract
 
 Use [device_update.h](../main/device_update.h) on the LVGL owner. The existing service timer supplies handoff and radio state. [fw_manual.c](../main/fw_manual.c) runs on the installer worker. Network I/O stays on the HTTPS task. Nothing in this service is a shared preference.
 
-1. Read `device_update_snapshot()` on refresh. Use `running` for the installed subtitle and an unavailable fallback for an empty string. `device_update_version()` is only the existing ready prompt. Check `verified`, `missing_seal` and `radio` separately. Always preserve access to local staged choices.
+1. Read `device_update_snapshot()` on refresh. Use `update_build_label()` for the installed subtitle so local builds show **DEV** while keeping `running` numeric. `device_update_version()` is only the existing ready prompt. Check `verified`, `missing_seal` and `radio` separately. Always preserve access to local staged choices.
 2. On intentional entry or Check again, call `device_update_check()` once. Keep the nonzero ticket. Zero means no new check was accepted. Reopening during checking, downloading, ready or deferred displays the existing snapshot. Wait for `draining` to clear before enabling another deliberate check. Never retry from a redraw.
 3. Show the two source results independently. Only `UPDATE_OFFER` enables Download. Capture the entire displayed `candidate` by value. Pass that copy to `device_update_download()`. True means queued. Follow the snapshot for progress or failure. On departure or decline call `device_update_leave(ticket)`, even before the first reply. It cannot cancel an approved transfer.
 4. Keep the guarded ready dialog above play and below handoff decisions. `device_update_choose(false)` defers. A later explicit `device_update_choose(true)` can restart a deferred release. Do not raise the automatic prompt again for deferred state.

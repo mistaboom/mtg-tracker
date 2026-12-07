@@ -12,9 +12,11 @@ typedef enum {
     UPDATE_READY, UPDATE_DEFERRED
 } update_state_t;
 typedef enum { UPDATE_NONE, UPDATE_INTERNET, UPDATE_NEARBY } update_source_t;
-// While input is blocked, each authenticated image gets its own progress.
+// Each authenticated image gets its own progress. The final two states are
+// presentation only, while KEY3 holds the completed startup screen.
 typedef enum {
-    UPDATE_BOOT_WAIT, UPDATE_BOOT_RUNNING, UPDATE_BOOT_STAGED, UPDATE_BOOT_RESTART
+    UPDATE_BOOT_WAIT, UPDATE_BOOT_RUNNING, UPDATE_BOOT_STAGED, UPDATE_BOOT_RESTART,
+    UPDATE_BOOT_READY, UPDATE_BOOT_UNAVAILABLE
 } update_boot_t;
 typedef enum {
     SOURCE_IDLE, SOURCE_CHECKING, SOURCE_OFFLINE, SOURCE_NO_GROUP, SOURCE_NO_PEERS,
@@ -38,5 +40,6 @@ typedef struct {
     int progress; // -1 idle, 0..99 approved, 100 sealed
     update_boot_t startup;
     uint8_t startup_percent; // 0..99 read, 100 only after digest and native inspection pass
+    bool development; // Display only. Signing and update eligibility are independent.
     bool verified, missing_seal, radio, busy, draining, choice_failed;
 } update_snapshot_t;

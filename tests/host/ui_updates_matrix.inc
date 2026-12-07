@@ -15,8 +15,87 @@ static void check_restart_prompt(void)
     assert_footer_edges(now, later);
 }
 
+static void test_startup_hold(void)
+{
+    simulate_boot_check = true;
+    reboot_with_side(true);
+    assert(update_ui_starting());
+    update.view.startup = UPDATE_BOOT_RUNNING;
+    update.view.startup_percent = 45;
+    step(100);
+    assert_label_shown(lv_layer_top(), "Verifying firmware", true);
+    uint16_t last_dim = framebuffer[220 * 480 + 434];
+
+    // The worker is free, even while KEY3 keeps the result visible.
+    update.block = false;
+    step(2000);
+    assert(update_ui_starting() && !device_update_block_input());
+    assert_label_shown(lv_layer_top(), "Ready", true);
+    assert_label_shown(lv_layer_top(), "DEV", true);
+    assert(framebuffer[220 * 480 + 434] != last_dim);
+    simulated_percent = 83;
+    step(100);
+    assert_label_shown(lv_layer_top(), "83%", true);
+    screenshot_pixels("startup-ready-dev.ppm", framebuffer);
+    key_level = 1;
+    step(20); // A single bounced sample cannot dismiss the hold.
+    key_level = 0;
+    step(120);
+    assert(update_ui_starting());
+    key_level = 1;
+    step(120);
+    assert(!update_ui_active() && lv_screen_active() == play_screen);
+    press_side(1150);
+    assert(lv_screen_active() == settings_screen);
+    press("Done");
+
+    // Releasing early cancels the hold. Pressing again during startup
+    // neither re-arms it nor opens Settings on release.
+    reboot_with_side(true);
+    key_level = 1;
+    step(100);
+    key_level = 0;
+    step(120);
+    update.block = false;
+    step(120);
+    assert(!update_ui_active());
+    key_level = 1;
+    step(100);
+    assert(lv_screen_active() == play_screen);
+
+    // A failed check must never imply that the firmware was verified.
+    reboot_with_side(true);
+    update.view.verified = false;
+    update.view.state = UPDATE_DISABLED;
+    update.block = false;
+    step(100);
+    assert_label_shown(lv_layer_top(), "Updates unavailable", true);
+    assert_label_shown(lv_layer_top(), "Ready", false);
+    key_level = 1;
+    step(100);
+    assert(!update_ui_active());
+
+    // A pending choice still appears immediately after the held screen.
+    reboot_with_side(true);
+    stage_update(43);
+    update.block = false;
+    step(100);
+    assert_label_shown(lv_layer_top(), "Ready", true);
+    key_level = 1;
+    step(150);
+    assert_label_shown(lv_layer_top(), "Firmware ready", true);
+    tap_offer("Next power-on");
+    step(100);
+    assert(!update_ui_active());
+
+    simulated_percent = -1;
+    simulate_boot_check = false;
+    reboot();
+}
+
 static void test_updates_matrix(void)
 {
+    test_startup_hold();
     // No minimum time or dependency on the battery worker. Use a partial
     // first read to exercise both sides of a single symbol on a real frame.
     update.block = true;
