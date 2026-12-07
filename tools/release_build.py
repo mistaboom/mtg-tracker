@@ -182,7 +182,8 @@ def build(version, out, test_only=False):
         with tarfile.open(archive) as snapshot:
             snapshot.extractall(src, filter="data")
         log(evidence / "target.log", "idf.py", "-B", target, "-D", "IDF_TARGET=esp32s3",
-            "-D", f"PROJECT_VER={version}", "-D", f"SDKCONFIG={out / 'sdkconfig'}",
+            "-D", f"PROJECT_VER={version}", "-D", f"MTG_RELEASE_BUILD={'OFF' if test_only else 'ON'}",
+            "-D", f"SDKCONFIG={out / 'sdkconfig'}",
             "build", "size", cwd=src)
         components(src)
         check_image(version, target)

@@ -18,20 +18,37 @@ typedef struct {
     uint16_t mv;
 } reading_t;
 
+typedef struct {
+    battery_icon_t icon;
+    int percent;
+} battery_snapshot_t;
+
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
-static battery_icon_t latest;
+static battery_snapshot_t latest = {.percent = -1};
 static int64_t sampled_ms;
 
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 
-battery_icon_t board_battery_icon(void)
+static battery_snapshot_t snapshot(void)
 {
     portENTER_CRITICAL(&lock);
-    battery_icon_t icon = latest;
+    battery_snapshot_t value = latest;
     int64_t at = sampled_ms;
     portEXIT_CRITICAL(&lock);
-    if (now_ms() - at >= STALE_MS) return (battery_icon_t){0};
-    return icon;
+    if (now_ms() - at >= STALE_MS) return (battery_snapshot_t){.percent = -1};
+    return value;
+}
+
+battery_icon_t board_battery_icon(void)
+{
+    return snapshot().icon;
+}
+
+int board_battery_percent(bool *charging)
+{
+    battery_snapshot_t value = snapshot();
+    if (charging) *charging = value.icon.kind == BATTERY_CHARGING;
+    return value.percent;
 }
 
 // Bracket telemetry with live status. Discard a torn hot-plug or phase
@@ -110,8 +127,9 @@ static void monitor(void *unused)
         if (valid && !r.percent && at - last_valid_ms >= STALE_MS) source = BATTERY_UNKNOWN;
         last_valid_ms = valid ? at : -STALE_MS;
         battery_icon_t icon = battery_indicator(&low, source, r.percent);
+        int percent = valid && source != BATTERY_UNKNOWN ? r.percent : -1;
         portENTER_CRITICAL(&lock);
-        latest = icon;
+        latest = (battery_snapshot_t){.icon = icon, .percent = percent};
         sampled_ms = at;
         portEXIT_CRITICAL(&lock);
 
@@ -119,7 +137,6 @@ static void monitor(void *unused)
         // Ignore fluctuating current-limit and thermal flags for log throttling.
         int status = ok ? ((r.status[0] & (USB_GOOD | CELL_PRESENT)) << 8) |
                           (r.status[1] & (DIRECTION_MASK | PHASE_MASK)) : -2;
-        int percent = valid && source != BATTERY_UNKNOWN ? r.percent : -1;
         if (status != last_status || percent != last_percent) {
             if (ok) {
                 bool cell = (r.detect & 1) && (r.status[0] & CELL_PRESENT);

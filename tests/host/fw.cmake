@@ -50,11 +50,16 @@ target_include_directories(mtg_fw_online PRIVATE online_stubs stubs ${MAIN})
 target_compile_options(mtg_fw_online PRIVATE -UNDEBUG)
 add_test(NAME mtg_fw_online COMMAND mtg_fw_online)
 
-add_executable(mtg_device_update test_device_update.c ${MAIN}/fw_manual.c ${MAIN}/fw_peer.c
-    ${MAIN}/fw_install.c ${MAIN}/fw_crypto.c)
-add_dependencies(mtg_device_update mtg_fw_fixtures)
-target_include_directories(mtg_device_update PRIVATE update_stubs online_stubs stubs ${MAIN}
-    "${CMAKE_CURRENT_BINARY_DIR}")
-target_compile_options(mtg_device_update PRIVATE -UNDEBUG)
-target_link_libraries(mtg_device_update PRIVATE mbedtls)
-add_test(NAME mtg_device_update COMMAND mtg_device_update "${http_assets}/v2.bin")
+# The same numeric descriptor and signed image must obey identical update
+# rules in local and release builds. Only the installed label differs.
+foreach(suite mtg_device_update mtg_device_update_release)
+    add_executable(${suite} test_device_update.c ${MAIN}/fw_manual.c ${MAIN}/fw_peer.c
+        ${MAIN}/fw_install.c ${MAIN}/fw_crypto.c)
+    add_dependencies(${suite} mtg_fw_fixtures)
+    target_include_directories(${suite} PRIVATE update_stubs online_stubs stubs ${MAIN}
+        "${CMAKE_CURRENT_BINARY_DIR}")
+    target_compile_options(${suite} PRIVATE -UNDEBUG)
+    target_link_libraries(${suite} PRIVATE mbedtls)
+    add_test(NAME ${suite} COMMAND ${suite} "${http_assets}/v2.bin")
+endforeach()
+target_compile_definitions(mtg_device_update_release PRIVATE MTG_RELEASE_BUILD=1)

@@ -11,6 +11,13 @@ static void expect(battery_icon_t actual, battery_kind_t kind, unsigned bars)
     assert(actual.kind == kind && actual.bars == bars);
 }
 
+static void expect_percent(int percent, bool charging)
+{
+    bool active = !charging;
+    assert(board_battery_percent(&active) == percent && active == charging);
+    assert(board_battery_percent(NULL) == percent);
+}
+
 static void policy(void)
 {
     for (int p = -1; p <= 101; ++p) {
@@ -50,6 +57,7 @@ typedef struct {
     battery_kind_t kind;
     unsigned bars;
     int fault;
+    bool valid_hidden;
 } poll_t;
 enum { NO_BUS = 10, WRONG_ID, NO_GAUGE, NO_CHARGER, NO_DETECT, TORN_USB, TORN_PHASE,
        ZERO_MV, ADC_OFF, EXPIRE };
@@ -60,7 +68,8 @@ static const poll_t polls[] = {
     {0x28,0x30,0,H}, {0x28,0x30,0,BATTERY_CHARGING,1},
     {0x28,0x31,9,BATTERY_CHARGING,1}, {0x08,0x55,9,BATTERY_LOW,1},
     {0x08,0x55,5,BATTERY_CRITICAL,0}, {0x08,0x55,17,H,4},
-    {0x08,0x55,19,BATTERY_LOW,1}, {0x00,0x15,19,H}, {0x08,0x55,19,H},
+    {0x08,0x55,19,BATTERY_LOW,1}, {0x00,0x15,19,H}, {0x08,0x55,19,H,0,true},
+    {0x08,0x55,83,H,0,true}, // Normal play hides a healthy unplugged battery.
     {0x28,0x32,48,BATTERY_CHARGING,3}, {0x28,0x33,100,BATTERY_CHARGING,5},
     {0x28,0x14,98,BATTERY_FULL,5,EXPIRE}, {0x28,0x15,0,H},
     {0x28,0x15,0,BATTERY_PAUSED,0}, {0x28,0x15,54,BATTERY_PAUSED,3},
@@ -156,11 +165,15 @@ void vTaskDelay(TickType_t ticks)
     assert(ticks == pdMS_TO_TICKS(2000));
     poll_t p = polls[index_now];
     expect(board_battery_icon(), p.kind, p.bars);
+    expect_percent(p.kind != BATTERY_HIDDEN || p.valid_hidden ? p.percent : -1,
+                   p.kind == BATTERY_CHARGING);
     if (p.fault == EXPIRE) {
         ms += 5999;
         expect(board_battery_icon(), p.kind, p.bars);
+        expect_percent(p.percent, p.kind == BATTERY_CHARGING);
         ++ms;
         expect(board_battery_icon(), BATTERY_HIDDEN, 0);
+        expect_percent(-1, false);
     }
     ms += ticks;
     reads = status_reads = 0;
@@ -171,6 +184,7 @@ int main(void)
 {
     policy();
     expect(board_battery_icon(), BATTERY_HIDDEN, 0);
+    expect_percent(-1, false);
     board_battery_start();
     assert(worker);
     if (!setjmp(finished)) worker(NULL);

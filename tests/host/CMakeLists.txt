@@ -21,7 +21,7 @@ set(TRANSFER ${MAIN}/counter_inventory.c ${MAIN}/counter_transfer.c ${MAIN}/tran
     ${MAIN}/keyboard.c ${MAIN}/tracker_state.c)
 add_executable(mtg_ui_smoke ui_smoke.c settings_backend.c ${MAIN}/battery.c ${MAIN}/battery_ui.c ${TRANSFER} ${MAIN}/device_transfers.c ${MAIN}/transfer_ui.c ${MAIN}/quick_history.c ${MAIN}/tracker_quick.c
     ${MAIN}/power_page.c ${MAIN}/device_power.c ${MAIN}/screen_timeout.c ${MAIN}/shutdown_key.c ${MAIN}/shutdown_ui.c
-    ${MAIN}/update_ui.c ${MAIN}/update_page.c
+    ${MAIN}/update_ui.c ${MAIN}/startup_ui.c ${MAIN}/update_page.c
     ${MAIN}/preference.c ${MAIN}/tracker_group.c ${MAIN}/group_shutdown.c ${MAIN}/dice_entropy.c
     ${MAIN}/device_settings.c ${MAIN}/settings_ui.c ${MAIN}/theme_catalog.c
     ${MAIN}/keyboard_ui.c ${MAIN}/tracker_ui.c ${MAIN}/section_stack.c ${MAIN}/section_flags.c ${MAIN}/play_gesture.c ${MAIN}/page_slide.c ${MAIN}/play_markers.c
@@ -113,10 +113,12 @@ set_tests_properties(mtg_ui_smoke PROPERTIES FIXTURES_SETUP mtg_reference_frames
 add_test(NAME mtg_ui_swapped COMMAND mtg_ui_smoke --compare-swapped)
 set_tests_properties(mtg_ui_swapped PROPERTIES FIXTURES_REQUIRED mtg_reference_frames TIMEOUT 180)
 
-foreach(matrix radio power timeout battery quick play settings groups wifi transfers updates manual dice dice-swapped rapid graphics graphics-swapped)
+foreach(matrix radio power timeout battery quick play settings groups wifi transfers updates updates-swapped manual dice dice-swapped rapid graphics graphics-swapped)
     add_test(NAME mtg_ui_matrix_${matrix} COMMAND mtg_ui_smoke --matrix-${matrix})
     set_tests_properties(mtg_ui_matrix_${matrix} PROPERTIES TIMEOUT 900)
 endforeach()
+set_tests_properties(mtg_ui_matrix_updates PROPERTIES FIXTURES_SETUP mtg_update_frames)
+set_tests_properties(mtg_ui_matrix_updates-swapped PROPERTIES FIXTURES_REQUIRED mtg_update_frames)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME mtg_ui_matrix_theme COMMAND mtg_ui_smoke --matrix-theme)
     add_test(NAME mtg_ui_matrix_alloc COMMAND mtg_ui_smoke --matrix-alloc)

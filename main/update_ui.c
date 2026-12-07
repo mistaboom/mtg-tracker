@@ -1,4 +1,5 @@
 #include "update_ui.h"
+#include "startup_ui.h"
 #include "device_transfers.h"
 #include "device_update.h"
 #include "page_slide.h"
@@ -12,6 +13,7 @@ static lv_obj_t *panel;
 static uint32_t shown;
 static uint8_t shown_font;
 static bool painted, blocking, failed, revisiting, tried_restart;
+static bool hold_startup;
 
 static bool handoff_busy(void)
 {
@@ -56,6 +58,11 @@ bool update_ui_active(void)
     return panel != NULL;
 }
 
+bool update_ui_starting(void)
+{
+    return panel && blocking;
+}
+
 bool update_ui_revisit(void)
 {
     if (handoff_busy() || device_update_block_input() ||
@@ -67,10 +74,32 @@ bool update_ui_revisit(void)
     return revisiting;
 }
 
+void update_ui_begin(bool side_held)
+{
+    hold_startup = side_held && device_update_block_input();
+    update_ui_refresh();
+}
+
 void update_ui_refresh(void)
 {
     bool block = device_update_block_input();
     update_snapshot_t v = device_update_snapshot();
+    // Only this UI task can latch a restart, but the worker can finish
+    // between the two reads. Never repaint a completed check at zero.
+    if (block && !device_update_block_input()) {
+        block = false;
+        v = device_update_snapshot();
+    }
+    // Hold only the view. Verification, trial confirmation, transfers and
+    // battery sampling keep running. Yield to a handoff as soon as it can act.
+    if (hold_startup && !block) {
+        if (handoff_busy()) hold_startup = false;
+        else {
+            block = true;
+            v.startup = v.verified ? UPDATE_BOOT_READY : UPDATE_BOOT_UNAVAILABLE;
+            v.startup_percent = v.verified ? 100 : 0;
+        }
+    }
     // Suspend an unanswered choice during a handoff. Redraws alone must
     // never reopen the dialog after a successful defer.
     if (v.state != UPDATE_DEFERRED) revisiting = false;
@@ -85,6 +114,7 @@ void update_ui_refresh(void)
     if (panel && blocking == block && (block || (shown == version && failed == error)) &&
         (shown_font == mtg_font_current() || mtg_input_pressed())) {
         // A newly arrived transfer may be drawn while activation is latched.
+        if (block) startup_ui_refresh(&v);
         if (block && lv_obj_get_child(lv_layer_top(), -1) != panel)
             lv_obj_move_to_index(panel, -1);
         return;
@@ -100,14 +130,14 @@ void update_ui_refresh(void)
     shown_font = mtg_font_current();
     if (block) {
         lv_obj_move_to_index(panel, -1);
-        int top = (lv_obj_get_content_height(panel) - MTG_TITLE_HEIGHT) / 2;
-        mtg_page_caption(panel, top, MTG_TITLE_HEIGHT, MTG_SECTION_TITLE, "Checking firmware...");
+        startup_ui_create(panel, &v);
     } else prompt();
     lv_obj_update_layout(panel);
 }
 
-void update_ui_service(uint32_t now)
+void update_ui_service(uint32_t now, bool side_held)
 {
+    if (!side_held) hold_startup = false;
     device_update_tick(now, handoff_busy());
     update_ui_refresh();
 }

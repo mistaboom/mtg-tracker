@@ -28,6 +28,7 @@ static void check_keys(bool seen[128])
 static void wifi_keyboard(void)
 {
     assert(private_touch && button("Connect"));
+    assert_inside_display(button("Show"));
     screenshot_pixels("wifi-keyboard.ppm", framebuffer);
     bool seen[128] = {0};
     check_keys(seen);
@@ -172,6 +173,17 @@ static void wifi_standalone(void)
     tap_private('\\');
     const char *draft = "xQ 7#\"~\\";
     assert(!label_on(settings_screen, draft) && label_on(settings_screen, "8 characters entered"));
+    press("Show");
+    lv_obj_t *revealed = label_on(settings_screen, draft);
+    assert(button("Hide") && private_touch && revealed && lv_obj_is_visible(revealed));
+    press("Erase");
+    assert(strlen(lv_label_get_text(revealed)) == strlen(draft) - 1);
+    tap_private('\\');
+    assert(device_settings_save_brightness(72));
+    step(120);
+    assert(button("Hide") && label_on(settings_screen, draft));
+    press("Hide");
+    assert(button("Show") && !label_on(settings_screen, draft));
     test_settings_write_error = ESP_FAIL;
     press("Connect");
     assert(private_touch && label_on(settings_screen, "Could not save network"));
@@ -185,10 +197,12 @@ static void wifi_standalone(void)
     step(120);
     assert(label_on(settings_screen, "Check password"));
     press("Change password");
+    press("Show");
     tap_private('x');
     press("Cancel");
     assert(!private_touch && button("Change password") && test_wifi_matches(draft));
     press("Change password");
+    assert(button("Show") && !button("Hide"));
     assert(label_on(settings_screen, "8-63 characters or 64 hex digits"));
     char hex[65];
     memset(hex, 'a', 64);
@@ -198,6 +212,17 @@ static void wifi_standalone(void)
     press("Connect");
     assert(private_touch && label_on(settings_screen, "64 characters must be hexadecimal"));
     press("Erase");
+    press("Show");
+    tap_private('a');
+    lv_obj_t *preview = label_on(settings_screen, hex);
+    assert(preview);
+    lv_obj_t *viewport = lv_obj_get_parent(preview);
+    assert(lv_obj_get_scroll_x(viewport) > 0 && !lv_obj_get_scroll_right(viewport));
+    lv_point_t mid = center(viewport);
+    swipe(mid.x - 100, mid.y, mid.x + 100, mid.y);
+    assert(lv_obj_get_scroll_right(viewport) > 0);
+    press("Erase");
+    assert(!lv_obj_get_scroll_right(viewport));
     tap_private('a');
     press("Connect");
     step(120);
@@ -238,6 +263,7 @@ static void wifi_hidden(void)
     screenshot_pixels("wifi-choices.ppm", framebuffer);
     press("Hidden network");
     assert(private_touch && label_on(settings_screen, "2.4 GHz   WPA2 Personal"));
+    assert(!button("Show") && !button("Hide"));
     assert_footer_button("Cancel");
     assert_footer_button("Next");
     assert_keyboard_grid(lv_obj_get_parent(button("Erase")), false);
@@ -291,12 +317,15 @@ static void wifi_hidden(void)
     press("Cancel");
     press("Next");
     assert(label_on(settings_screen, "8-63 characters or 64 hex digits"));
-    const char *draft = "testonly";
+    const char *draft = " testonly ";
     for (const char *p = draft; *p; ++p) tap_private(*p);
     assert(!label_on(settings_screen, draft));
+    press("Show");
+    assert(label_on(settings_screen, draft));
     test_settings_write_error = ESP_FAIL;
     press("Connect");
     assert(private_touch && !device_wifi_saved() && label_on(settings_screen, "Could not save network"));
+    assert(label_on(settings_screen, draft));
     test_settings_write_error = ESP_OK;
     press("Connect");
     step(120);
@@ -373,6 +402,7 @@ static void wifi_member(bool approve_request)
     } else {
         press("Enter code");
         assert(private_touch && strlen(test_pair_code()) == 8);
+        assert(!button("Show") && !button("Hide"));
         tap_private('1');
         press("Cancel");
         assert(!private_touch && button("Enter code") && button("Deny"));

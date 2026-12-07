@@ -152,7 +152,7 @@ static void rollback(void *ctx)
     esp_restart();
 }
 
-bool fw_esp_start(fw_install_t *f, bool self_test_ok, bool safe)
+bool fw_esp_start(fw_install_t *f, bool self_test_ok, bool safe, fw_read_progress_fn progress)
 {
     slot[true] = esp_ota_get_running_partition();
     slot[false] = esp_ota_get_next_update_partition(slot[true]);
@@ -172,6 +172,7 @@ bool fw_esp_start(fw_install_t *f, bool self_test_ok, bool safe)
         .capacity = slot[false]->size, .manifest = manifest, .read = read_slot, .inspect = inspect,
         .begin = begin, .write = write_block, .finish = finish, .abort = cancel, .seal = seal,
         .save = save, .select = select_slot, .confirm = confirm, .rollback = rollback,
+        .read_progress = progress,
     };
     bool ok = fw_boot(f, io, r, trial, self_test_ok, board_restart_power_on(), safe);
     // A newly discovered seal normally comes from the offline USB seed tool.

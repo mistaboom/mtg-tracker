@@ -19,6 +19,9 @@ typedef struct {
     uint8_t digest[32];
 } fw_record_t;
 
+typedef enum { FW_READ_RUNNING, FW_READ_STAGED, FW_READ_RESTART, FW_READ_DOWNLOAD } fw_read_t;
+typedef void (*fw_read_progress_fn)(void *ctx, fw_read_t image, uint8_t percent);
+
 // Adapter addresses slots relative to the currently running application.
 // inspect validates the native image format, exact length and embedded
 // project/version. finish closes the writer even on error.
@@ -37,6 +40,7 @@ typedef struct {
     bool (*select)(void *); // select inactive and request immediate restart
     bool (*confirm)(void *);
     void (*rollback)(void *);
+    fw_read_progress_fn read_progress; // optional, synchronous, at most once per whole percent
 } fw_io_t;
 
 typedef struct {

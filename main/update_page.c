@@ -3,6 +3,7 @@
 #include "play_gesture.h"
 #include "transfer_ui.h"
 #include "ui_theme.h"
+#include "update_label.h"
 #include "update_ui.h"
 #include <inttypes.h>
 #include <stdio.h>
@@ -227,7 +228,7 @@ static void draw(update_snapshot_t v)
     lv_obj_clean(page.screen);
     mtg_page_heading(page.screen, "Update");
     char text[80];
-    snprintf(text, sizeof(text), "Running version %s", *v.running ? v.running : "unavailable");
+    update_build_label(text, sizeof(text), &v, LABEL_UPDATE);
     mtg_page_caption(page.screen, MTG_PAGE_TITLE_BOTTOM, MTG_CAPTION_HEIGHT, MTG_HINT, text);
 
     // Local activation always outranks radio availability.

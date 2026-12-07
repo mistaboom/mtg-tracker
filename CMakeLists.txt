@@ -4,6 +4,7 @@ cmake_minimum_required(VERSION 3.5)
 
 # The signed release number must match esp_app_desc_t.version.
 set(PROJECT_VER "1" CACHE STRING "Monotonically increasing unsigned firmware release")
+option(MTG_RELEASE_BUILD "Show the numbered release in the tracker UI" OFF)
 if(NOT PROJECT_VER MATCHES "^[1-9][0-9]*$" OR PROJECT_VER GREATER 4294967295)
     message(FATAL_ERROR "PROJECT_VER must be a decimal release number from 1 to 4294967295")
 endif()

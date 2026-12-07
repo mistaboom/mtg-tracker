@@ -32,10 +32,14 @@ static struct {
     unsigned choices, checks, leaves, requests, downloads;
 } update;
 
+static bool simulate_boot_check;
+
 void device_update_init(void)
 {
     memset(&update, 0, sizeof(update));
-    update.view = (update_snapshot_t){.state = UPDATE_IDLE, .running = "42", .radio = true,
+    update.block = simulate_boot_check;
+    update.view = (update_snapshot_t){.development = simulate_boot_check,
+                                      .state = UPDATE_IDLE, .running = "42", .radio = true,
                                       .verified = true, .progress = -1};
 }
 
@@ -113,6 +117,7 @@ bool device_update_choose(bool restart)
     if (update.fail) return true; // Queued, then failed in the worker.
     ++update.choices;
     update.restart = update.block = restart;
+    if (restart) update.view.startup = UPDATE_BOOT_RESTART;
     if (!restart) update.view.state = UPDATE_DEFERRED;
     return true;
 }
@@ -122,6 +127,12 @@ static bool private_touch;
 void board_touch_private(bool active) { private_touch = active; }
 
 static battery_icon_t simulated_battery;
+static int simulated_percent = -1;
+int board_battery_percent(bool *charging)
+{
+    if (charging) *charging = simulated_battery.kind == BATTERY_CHARGING;
+    return simulated_percent;
+}
 battery_icon_t board_battery_icon(void) { return simulated_battery; }
 
 bool host_entropy_active;
@@ -307,7 +318,7 @@ lv_display_t *board_display_start(void)
     lv_display_set_color_format(display, compare_swapped ? LV_COLOR_FORMAT_RGB565_SWAPPED : LV_COLOR_FORMAT_RGB565);
     lv_display_set_buffers(display, compare_swapped ? wire_frame : framebuffer, NULL, sizeof(framebuffer),
                            LV_DISPLAY_RENDER_MODE_FULL);
-    if (audit_graphics) {
+    if (audit_graphics || simulate_boot_check) {
         lv_display_set_buffers(display, wire_frame, NULL, MTG_SCREEN_SIZE * 128 * sizeof(uint16_t),
                                LV_DISPLAY_RENDER_MODE_PARTIAL);
         lv_display_add_event_cb(display, round_dice_test_area, LV_EVENT_INVALIDATE_AREA, NULL);
@@ -500,16 +511,21 @@ static void assert_unavailable(const char *name)
     press("Cancel");
 }
 
-static void reboot(void)
+static void reboot_with_side(bool pressed)
 {
     lv_deinit();
     side_button = (side_button_t){0};
     touching = false;
-    key_level = 1;
+    key_level = !pressed;
     lv_init();
     app_main();
     assert(!adapter_locked);
     step(100);
+}
+
+static void reboot(void)
+{
+    reboot_with_side(false);
 }
 
 static void press_side(unsigned ms)
@@ -4412,7 +4428,8 @@ int main(int argc, char **argv)
     if (argc == 2 && (!strncmp(argv[1], "--matrix-", 9) || !strcmp(argv[1], "--emit-device-tour"))) {
         matrix_run = true;
         audit_graphics = !strcmp(argv[1], "--matrix-graphics") || !strcmp(argv[1], "--matrix-graphics-swapped");
-        compare_swapped = !strcmp(argv[1], "--matrix-graphics-swapped") || !strcmp(argv[1], "--matrix-dice-swapped");
+        compare_swapped = !strcmp(argv[1], "--matrix-graphics-swapped") ||
+                          !strcmp(argv[1], "--matrix-dice-swapped") || !strcmp(argv[1], "--matrix-updates-swapped");
         app_main();
         step(100);
         if (audit_graphics) test_graphics_matrix();
@@ -4431,7 +4448,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[1], "--matrix-transfers")) test_transfers_matrix();
         else if (!strcmp(argv[1], "--matrix-radio")) test_radio_matrix();
         else if (!strcmp(argv[1], "--matrix-battery")) test_battery_matrix();
-        else if (!strcmp(argv[1], "--matrix-updates")) test_updates_matrix();
+        else if (!strcmp(argv[1], "--matrix-updates") || !strcmp(argv[1], "--matrix-updates-swapped"))
+            test_updates_matrix();
         else if (!strcmp(argv[1], "--matrix-power")) test_power_matrix();
         else if (!strcmp(argv[1], "--matrix-manual")) test_manual_matrix();
         else if (!strcmp(argv[1], "--matrix-dice") || !strcmp(argv[1], "--matrix-dice-swapped")) test_dice_matrix();

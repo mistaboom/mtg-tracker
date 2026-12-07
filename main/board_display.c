@@ -7,8 +7,23 @@
 #include "esp_lcd_panel_io.h"
 #include "esp_log.h"
 #include "esp_lv_adapter.h"
+#include "esp_lcd_co5300.h"
 
 static esp_lcd_panel_io_handle_t display_io;
+static esp_lcd_panel_handle_t display_panel;
+static bool visible;
+static uint8_t initial_brightness = 100;
+
+esp_err_t board_display_set_brightness(uint8_t percent)
+{
+    // Settings are applied before the first screen is constructed. Keep the
+    // latest request until that screen is on the panel, including on retries.
+    if (!visible) {
+        initial_brightness = percent;
+        return ESP_OK;
+    }
+    return esp_lcd_panel_co5300_set_brightness(display_panel, percent);
+}
 
 // CO5300 accepts even origins and even extents. LVGL passes inclusive bounds.
 static void round_panel_area(lv_area_t *area, void *ctx)
@@ -24,15 +39,52 @@ static void round_panel_area(lv_area_t *area, void *ctx)
 #include "bsp/esp-bsp.h"
 #include "esp_check.h"
 #include "driver/spi_common.h"
-#include "esp_lcd_co5300.h"
+#include "driver/spi_master.h"
+#include "esp_lcd_io_spi.h"
 
-static esp_lcd_panel_handle_t display_panel;
+// Waveshare ESP32-S3-Touch-AMOLED-2.16 BSP 2.0.1, with brightness (51h)
+// held at zero through display-on. The BSP hard-codes full brightness and
+// turns on the panel before returning its handles, too late to hide a flash.
+// Keep the board-specific settings and both settling intervals intact.
+static const co5300_lcd_init_cmd_t panel_init[] = {
+    {0x11, NULL, 0, 600},
+    {0xfe, (const uint8_t[]){0x20}, 1, 0},
+    {0x19, (const uint8_t[]){0x10}, 1, 0},
+    {0x1c, (const uint8_t[]){0xa0}, 1, 0},
+    {0xfe, (const uint8_t[]){0x00}, 1, 0},
+    {0xc4, (const uint8_t[]){0x80}, 1, 0},
+    {0x3a, (const uint8_t[]){0x55}, 1, 0},
+    {0x35, (const uint8_t[]){0x00}, 1, 0},
+    {0x53, (const uint8_t[]){0x20}, 1, 0},
+    {0x51, (const uint8_t[]){0x00}, 1, 0},
+    {0x63, (const uint8_t[]){0xff}, 1, 0},
+    {0x2a, (const uint8_t[]){0x00, 0x00, 0x01, 0xdf}, 4, 0},
+    {0x2b, (const uint8_t[]){0x00, 0x00, 0x01, 0xdf}, 4, 0},
+    {0x36, (const uint8_t[]){0xa0}, 1, 0},
+    {0x29, NULL, 0, 600},
+};
 
-esp_err_t board_display_set_brightness(uint8_t percent)
+static esp_err_t start_dark_panel(void)
 {
-    // BSP 2.0.1 discards failed QSPI brightness writes. The CO5300 driver
-    // reports the transfer result so the slider can roll back or retry.
-    return esp_lcd_panel_co5300_set_brightness(display_panel, percent);
+    // Three DMA descriptors let Wi-Fi and a full repaint coexist in internal RAM.
+    const spi_bus_config_t bus = CO5300_PANEL_BUS_QSPI_CONFIG(
+        BSP_LCD_PCLK, BSP_LCD_DATA0, BSP_LCD_DATA1, BSP_LCD_DATA2, BSP_LCD_DATA3, SPI_MAX_DMA_LEN);
+    esp_lcd_panel_io_spi_config_t io = CO5300_PANEL_IO_QSPI_CONFIG(BSP_LCD_CS, NULL, NULL);
+    io.trans_queue_depth = 3;
+    co5300_vendor_config_t vendor = {
+        .init_cmds = panel_init, .init_cmds_size = sizeof(panel_init) / sizeof(*panel_init),
+        .flags.use_qspi_interface = 1,
+    };
+    const esp_lcd_panel_dev_config_t panel = {
+        .reset_gpio_num = BSP_LCD_RST, .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB,
+        .bits_per_pixel = BSP_LCD_BITS_PER_PIXEL, .vendor_config = &vendor,
+    };
+    ESP_RETURN_ON_ERROR(spi_bus_initialize(BSP_LCD_SPI_NUM, &bus, SPI_DMA_CH_AUTO), "display", "SPI bus");
+    ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)BSP_LCD_SPI_NUM, &io, &display_io),
+                        "display", "panel I/O");
+    ESP_RETURN_ON_ERROR(esp_lcd_new_panel_co5300(display_io, &panel, &display_panel), "display", "panel");
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_reset(display_panel), "display", "panel reset");
+    return esp_lcd_panel_init(display_panel);
 }
 
 lv_display_t *board_display_start(void)
@@ -42,11 +94,7 @@ lv_display_t *board_display_start(void)
     // render and RAMWR. LCD_TE on J4 pin 3 has no MCU GPIO on this board.
     esp_lv_adapter_config_t adapter = ESP_LV_ADAPTER_DEFAULT_CONFIG();
     ESP_RETURN_ON_FALSE(esp_lv_adapter_init(&adapter) == ESP_OK, NULL, "display", "adapter init failed");
-    // The BSP queues three chunks per panel window. Limit each to one DMA
-    // descriptor (4,092 bytes) so Wi-Fi and a full repaint can coexist in
-    // internal RAM. The panel still signals completion only on the last chunk.
-    const bsp_display_config_t bus = {.max_transfer_sz = SPI_MAX_DMA_LEN};
-    ESP_RETURN_ON_FALSE(bsp_display_new(&bus, &display_panel, &display_io) == ESP_OK, NULL, "display", "panel init failed");
+    ESP_RETURN_ON_FALSE(start_dark_panel() == ESP_OK, NULL, "display", "panel init failed");
     esp_lv_adapter_display_config_t config = {
         .panel = display_panel, .panel_io = display_io,
         .profile = {
@@ -65,8 +113,7 @@ lv_display_t *board_display_start(void)
     ESP_RETURN_ON_FALSE(display, NULL, "display", "draw buffers unavailable");
     ESP_RETURN_ON_FALSE(esp_lv_adapter_set_area_rounder_cb(display, round_panel_area, NULL) == ESP_OK,
                         NULL, "display", "panel area alignment unavailable");
-    // Panel initialization sets full brightness. app_main applies the saved level.
-    ESP_RETURN_ON_FALSE(esp_lv_adapter_start() == ESP_OK, NULL, "display", "adapter start failed");
+    // Start the worker only after the tracker has replaced LVGL's light default screen.
     return display;
 }
 #endif
@@ -397,4 +444,52 @@ void board_display_optimize(lv_display_t *display)
     heap_caps_free(transfer);
     if (retry_timer) lv_timer_delete(retry_timer);
     ESP_LOGW("display", "Using standard panel transfers");
+}
+
+// Until the first complete image arrives, observe the same transfers used in
+// normal play. Count consecutive strips even when an unchanged one skips DMA.
+static int first_rows;
+static lv_timer_t *first_retry;
+
+static void retry_first_frame(lv_timer_t *timer)
+{
+    first_rows = 0;
+    lv_obj_invalidate(lv_display_get_layer_top(lv_timer_get_user_data(timer)));
+}
+
+static esp_err_t first_draw(lv_display_t *display, esp_lcd_panel_handle_t panel,
+                            int x1, int y1, int x2, int y2, const void *pixels, void *ctx)
+{
+    bool optimized = display == optimized_display;
+    esp_err_t err = optimized ? draw_changed(display, panel, x1, y1, x2, y2, pixels, ctx)
+                              : esp_lcd_panel_draw_bitmap(panel, x1, y1, x2, y2, pixels);
+    if (!optimized && err != ESP_OK) esp_lcd_panel_io_tx_param(display_io, -1, NULL, 0);
+    if (!y1) first_rows = 0;
+    bool sent = err == ESP_OK || (optimized && err == ESP_ERR_NOT_ALLOWED);
+    first_rows = sent && !x1 && x2 == BSP_LCD_H_RES && y1 == first_rows ? y2 : 0;
+    if (!lv_display_flush_is_last(display) || first_rows != BSP_LCD_V_RES) return err;
+    if (optimized) {
+        // An interrupted grouped transfer may have accepted but withheld strips.
+        for (int y = 0; y < BSP_LCD_V_RES; ++y)
+            if (!row_known[y]) return err;
+    }
+
+    // The last flush only queues DMA. Drain before revealing, and retry even
+    // on a static screen if the barrier or the brightness write fails.
+    if (esp_lcd_panel_io_tx_param(display_io, -1, NULL, 0) != ESP_OK ||
+        esp_lcd_panel_co5300_set_brightness(panel, initial_brightness) != ESP_OK) return err;
+    visible = true;
+    lv_timer_delete(first_retry);
+    const esp_lv_adapter_draw_bitmap_callbacks_t normal = {.custom_draw_bitmap = draw_changed};
+    ESP_ERROR_CHECK(esp_lv_adapter_set_draw_bitmap_callbacks(display, optimized ? &normal : NULL, NULL));
+    return err;
+}
+
+void board_display_reveal(lv_display_t *display)
+{
+    first_retry = lv_timer_create(retry_first_frame, 100, display);
+    ESP_ERROR_CHECK(first_retry ? ESP_OK : ESP_FAIL);
+    const esp_lv_adapter_draw_bitmap_callbacks_t callbacks = {.custom_draw_bitmap = first_draw};
+    ESP_ERROR_CHECK(esp_lv_adapter_set_draw_bitmap_callbacks(display, &callbacks, NULL));
+    lv_obj_invalidate(lv_display_get_layer_top(display));
 }
