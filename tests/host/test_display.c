@@ -2,6 +2,7 @@
 #include "bsp/display.h"
 #include "esp_heap_caps.h"
 #include "esp_lcd_panel_io.h"
+#include "esp_lcd_co5300.h"
 #include "esp_lv_adapter.h"
 #include <assert.h>
 #include <stdio.h>
@@ -54,10 +55,10 @@ esp_err_t esp_lv_adapter_set_draw_bitmap_callbacks(lv_display_t *display,
                                                    const esp_lv_adapter_draw_bitmap_callbacks_t *callbacks,
                                                    void *ctx)
 {
-    assert(display && callbacks->custom_draw_bitmap);
+    assert(display);
     ++registrations;
     if (setup_fault == FAIL_REGISTER) { ++injected; return ESP_FAIL; }
-    registered = *callbacks;
+    registered = callbacks ? *callbacks : (esp_lv_adapter_draw_bitmap_callbacks_t){0};
     callback_ctx = ctx;
     return ESP_OK;
 }
@@ -518,6 +519,69 @@ static void test_strip_switch(lv_display_t *display)
     check_inflight = false;
 }
 
+static bool fail_brightness;
+static unsigned brightness_writes;
+static uint8_t brightness;
+
+esp_err_t esp_lcd_panel_co5300_set_brightness(esp_lcd_panel_handle_t panel, uint8_t percent)
+{
+    (void)panel;
+    assert(!pending); // Even the last asynchronous strip reached the glass.
+    ++brightness_writes;
+    if (fail_brightness) return ESP_FAIL;
+    brightness = percent;
+    return ESP_OK;
+}
+
+static void test_first_frame(lv_display_t *display)
+{
+    lv_obj_t *screen = lv_display_get_screen_active(display);
+    lv_obj_clean(screen);
+    lv_obj_remove_style_all(screen);
+    lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
+    unsigned timers = timer_count();
+    esp_lv_adapter_draw_bitmap_callbacks_t normal = registered;
+    assert(board_display_set_brightness(65) == ESP_OK && !brightness_writes);
+    board_display_reveal(display);
+    assert(registered.custom_draw_bitmap != normal.custom_draw_bitmap);
+
+    // A missing strip, a rejected transfer, a failed DMA barrier and a failed
+    // brightness command must all recover without another user interaction.
+    lv_flushes = 0;
+    omit_flush = 2;
+    refresh(display);
+    assert(lv_flushes > 2 && !brightness_writes);
+    omit_flush = 0;
+    lv_obj_set_style_bg_color(screen, lv_color_hex(0x113344), 0);
+    starve_middle = true;
+    refresh(display);
+    assert(!brightness_writes);
+    starve_middle = false;
+    fail_drain = true;
+    lv_tick_inc(110);
+    lv_timer_handler();
+    refresh(display);
+    assert(!fail_drain && !brightness_writes);
+    fail_brightness = true;
+    lv_tick_inc(110);
+    lv_timer_handler();
+    refresh(display);
+    assert(brightness_writes && !brightness);
+    fail_brightness = false;
+    assert(board_display_set_brightness(37) == ESP_OK && !brightness);
+    lv_tick_inc(110);
+    lv_timer_handler();
+    refresh(display);
+    assert(brightness == 37 && timer_count() == timers);
+    assert(registered.custom_draw_bitmap == normal.custom_draw_bitmap);
+    uint16_t color = lv_color_to_u16(lv_color_hex(0x113344));
+    if (lv_display_get_color_format(display) == LV_COLOR_FORMAT_RGB565_SWAPPED)
+        color = (uint16_t)(color << 8 | color >> 8);
+    for (int i = 0; i < W * H; ++i) assert(physical[i] == color);
+    assert(board_display_set_brightness(84) == ESP_OK && brightness == 84);
+}
+
 int main(int argc, char **argv)
 {
     bool fallback = argc == 2 && !strcmp(argv[1], "--fallback");
@@ -532,6 +596,7 @@ int main(int argc, char **argv)
     lv_display_add_event_cb(display, invalidated, LV_EVENT_INVALIDATE_AREA, NULL);
     if (fallback) {
         test_setup_fallback(display);
+        test_first_frame(display);
         lv_deinit();
         puts("Six default redraws matched the panel's byte order after shadow, packing and callback setup failures.");
         return 0;
@@ -625,6 +690,7 @@ int main(int argc, char **argv)
         }
     }
     test_strip_switch(display);
+    test_first_frame(display);
     puts("4,000 overlapping panel writes matched unfiltered pixels, including sparse edits, skipped frames and retries.");
     return 0;
 }

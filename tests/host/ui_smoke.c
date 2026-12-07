@@ -113,6 +113,7 @@ bool device_update_choose(bool restart)
     if (update.fail) return true; // Queued, then failed in the worker.
     ++update.choices;
     update.restart = update.block = restart;
+    if (restart) update.view.startup = UPDATE_BOOT_RESTART;
     if (!restart) update.view.state = UPDATE_DEFERRED;
     return true;
 }
@@ -122,6 +123,12 @@ static bool private_touch;
 void board_touch_private(bool active) { private_touch = active; }
 
 static battery_icon_t simulated_battery;
+static int simulated_percent = -1;
+int board_battery_percent(bool *charging)
+{
+    if (charging) *charging = simulated_battery.kind == BATTERY_CHARGING;
+    return simulated_percent;
+}
 battery_icon_t board_battery_icon(void) { return simulated_battery; }
 
 bool host_entropy_active;
@@ -4412,7 +4419,8 @@ int main(int argc, char **argv)
     if (argc == 2 && (!strncmp(argv[1], "--matrix-", 9) || !strcmp(argv[1], "--emit-device-tour"))) {
         matrix_run = true;
         audit_graphics = !strcmp(argv[1], "--matrix-graphics") || !strcmp(argv[1], "--matrix-graphics-swapped");
-        compare_swapped = !strcmp(argv[1], "--matrix-graphics-swapped") || !strcmp(argv[1], "--matrix-dice-swapped");
+        compare_swapped = !strcmp(argv[1], "--matrix-graphics-swapped") ||
+                          !strcmp(argv[1], "--matrix-dice-swapped") || !strcmp(argv[1], "--matrix-updates-swapped");
         app_main();
         step(100);
         if (audit_graphics) test_graphics_matrix();
@@ -4431,7 +4439,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[1], "--matrix-transfers")) test_transfers_matrix();
         else if (!strcmp(argv[1], "--matrix-radio")) test_radio_matrix();
         else if (!strcmp(argv[1], "--matrix-battery")) test_battery_matrix();
-        else if (!strcmp(argv[1], "--matrix-updates")) test_updates_matrix();
+        else if (!strcmp(argv[1], "--matrix-updates") || !strcmp(argv[1], "--matrix-updates-swapped"))
+            test_updates_matrix();
         else if (!strcmp(argv[1], "--matrix-power")) test_power_matrix();
         else if (!strcmp(argv[1], "--matrix-manual")) test_manual_matrix();
         else if (!strcmp(argv[1], "--matrix-dice") || !strcmp(argv[1], "--matrix-dice-swapped")) test_dice_matrix();

@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="72" viewBox="0 0 360 72">
+  <rect width="360" height="72" fill="black"/>
+  <g id="sun" transform="translate(36 36)">
+    <circle r="35" fill="white"/>
+    <g fill="black">
+    <circle r="12"/>
+    <path transform="rotate(0)" d="M-5 -15L0 -27 5 -15Z"/>
+    <path transform="rotate(45)" d="M-5 -15L0 -27 5 -15Z"/>
+    <path transform="rotate(90)" d="M-5 -15L0 -27 5 -15Z"/>
+    <path transform="rotate(135)" d="M-5 -15L0 -27 5 -15Z"/>
+    <path transform="rotate(180)" d="M-5 -15L0 -27 5 -15Z"/>
+    <path transform="rotate(225)" d="M-5 -15L0 -27 5 -15Z"/>
+    <path transform="rotate(270)" d="M-5 -15L0 -27 5 -15Z"/>
+    <path transform="rotate(315)" d="M-5 -15L0 -27 5 -15Z"/></g>
+  </g>
+  <g id="water" transform="translate(108 36)">
+    <circle r="35" fill="white"/>
+    <g fill="black">
+    <path d="M4 -26 C4 -11 -17 -7 -17 8 A17 17 0 0 0 17 8 C17 -4 6 -9 4 -26Z"/>
+    <path d="M-10 7 Q-11 15 -4 17" fill="none" stroke="white" stroke-width="3" stroke-linecap="round"/></g>
+  </g>
+  <g id="skull" transform="translate(180 36)">
+    <circle r="35" fill="white"/>
+    <g fill="black">
+    <path fill-rule="evenodd" d="M-19 0 A19 19 0 1 1 19 0 Q19 10 10 10 L10 20 H5 V14 H2 V20 H-2 V14 H-5 V20 H-10 V10 Q-19 10 -19 0 M-13 -3 a5 6 0 1 0 10 0 a5 6 0 1 0 -10 0 M3 -3 a5 6 0 1 0 10 0 a5 6 0 1 0 -10 0 M0 3 L-3 9 H3Z"/></g>
+  </g>
+  <g id="flame" transform="translate(252 36)">
+    <circle r="35" fill="white"/>
+    <g fill="black">
+    <path d="M-2 -26 Q17 -13 9 0 Q16 -2 17 -9 C27 11 13 22 3 23 Q11 11 0 4 Q0 11 -5 12 Q-10 17 -5 23 C-23 18 -25 1 -12 -11 Q-13 -3 -8 -2 Q1 -12 -2 -26Z"/></g>
+  </g>
+  <g id="tree" transform="translate(324 36)">
+    <circle r="35" fill="white"/>
+    <g fill="black">
+    <path d="M-5 9 L-5 2 -14 -8 -3 -2 0 -16 3 -2 15 -9 5 3 5 10 Q6 19 16 22 H-16 Q-6 18 -5 9Z"/>
+    <path d="M-12 7 A10 10 0 0 1 -17 -12 A10 10 0 0 1 -7 -18 A10 10 0 0 1 10 -17 A10 10 0 0 1 19 -7 A9 9 0 0 1 12 8 L9 4 19 -12 6 -6 0 -20 -6 -6 -18 -11 -9 4Z"/></g>
+  </g>
+</svg>

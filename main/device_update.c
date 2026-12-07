@@ -94,7 +94,12 @@ update_snapshot_t device_update_snapshot(void)
         } else if (command.action == DOWNLOAD) {
             v.state = UPDATE_DOWNLOADING;
             v.progress = 0;
-        } else v.choice_failed = false;
+        } else {
+            v.choice_failed = false;
+            // Show activation immediately, even before the worker starts
+            // reading the selected image. Keep its live percentage intact.
+            if (command.action == RESTART) v.startup = UPDATE_BOOT_RESTART;
+        }
     }
     return v;
 }
@@ -238,6 +243,20 @@ static void verifying(void)
     portEXIT_CRITICAL(&lock);
 }
 
+static void read_progress(void *ctx, fw_read_t image, uint8_t percent)
+{
+    (void)ctx;
+    // Downloads already have a separate verification indicator. Never
+    // acquire LVGL here or wait for a frame before continuing the read.
+    if (image == FW_READ_DOWNLOAD) return;
+    update_boot_t stage = image == FW_READ_RUNNING ? UPDATE_BOOT_RUNNING :
+                          image == FW_READ_STAGED ? UPDATE_BOOT_STAGED : UPDATE_BOOT_RESTART;
+    portENTER_CRITICAL(&lock);
+    report.view.startup = stage;
+    report.view.startup_percent = percent;
+    portEXIT_CRITICAL(&lock);
+}
+
 static void publish(uint64_t ack, uint32_t held, bool release_input)
 {
     if (install.restarting) esp_restart();
@@ -319,7 +338,8 @@ static void worker(void *unused)
             break;
         }
     } while (true);
-    bool ok = fw_esp_start(&install, t.healthy && atomic_load(&inputs) == 1, started_safe && t.safe);
+    bool ok = fw_esp_start(&install, t.healthy && atomic_load(&inputs) == 1,
+                           started_safe && t.safe, read_progress);
     install.on_verify = verifying;
     fw_peer_init(&peer, &install, t.self, send_packet, NULL);
     fw_peer_seed(&peer, peer_seed);

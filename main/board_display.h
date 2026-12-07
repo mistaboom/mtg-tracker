@@ -9,6 +9,10 @@ esp_err_t board_display_set_brightness(uint8_t percent);
 // Install while holding the LVGL adapter lock, before creating the app screens.
 void board_display_optimize(lv_display_t *display);
 
+// Arm the first-frame brightness change after building the initial UI and
+// before starting the LVGL worker.
+void board_display_reveal(lv_display_t *display);
+
 // Present the next full-page redraw as one continuous panel window.
 void board_display_present_frame(lv_display_t *display);
 

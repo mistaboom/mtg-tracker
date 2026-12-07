@@ -231,7 +231,9 @@ static void service(lv_timer_t *timer)
         playing = false;
     }
     bool power_down = power_key_ready && gpio_get_level(POWER_KEY_GPIO) != 0;
-    bool wake_key = screen_timeout_service(power.timeout_minutes, playing, down || power_down, board_battery_icon());
+    // The startup overlay already displays the same battery sample at full size.
+    battery_icon_t icon = update_ui_starting() ? (battery_icon_t){0} : board_battery_icon();
+    bool wake_key = screen_timeout_service(power.timeout_minutes, playing, down || power_down, icon);
     shutdown_key_service(power_down, down || side_button.stable_pressed, lv_tick_get());
     if (!side_key_ready) return;
     side_button_event_t action = side_button_update(&side_button, down, lv_tick_get());
@@ -321,6 +323,10 @@ void app_main(void)
     create_screens();
     update_ui_refresh();
     ESP_ERROR_CHECK(lv_timer_create(service, TRACKER_SERVICE_PERIOD_MS, NULL) ? ESP_OK : ESP_FAIL);
+#ifdef ESP_PLATFORM
+    board_display_reveal(display);
+    ESP_ERROR_CHECK(esp_lv_adapter_start());
+#endif
     esp_lv_adapter_unlock();
     ESP_LOGI(TAG, "%s screen ready", transfer_locked(device_transfers()) ? "Transfer" : "Play");
     // Returns only after touch registration. Pending firmware also needs

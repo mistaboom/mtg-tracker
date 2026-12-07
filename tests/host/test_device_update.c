@@ -33,7 +33,14 @@ const esp_app_desc_t *esp_app_get_description(void)
     static const esp_app_desc_t app = {.version = "1"};
     return &app;
 }
-bool fw_esp_start(fw_install_t *f, bool ok, bool can_leave) { assert(ok && can_leave); return false; }
+static fw_read_progress_fn progress;
+bool fw_esp_start(fw_install_t *f, bool ok, bool can_leave, fw_read_progress_fn notify)
+{
+    assert(ok && can_leave && notify);
+    assert(device_update_block_input() && device_update_snapshot().startup == UPDATE_BOOT_WAIT);
+    progress = notify;
+    return false;
+}
 bool fw_esp_missing_seal(void) { return true; }
 
 // Only the one-slot overwrite queue carries traffic in this ungrouped test.
@@ -129,7 +136,11 @@ static bool read_slot(void *ctx, bool running, uint32_t pos, uint8_t *dst, size_
     if (install.writing) {
         assert(v.state == UPDATE_DOWNLOADING && v.verifying && !v.verification_failed);
         assert(v.progress < 100 && v.candidate.version == 2 && !device_update_ready());
-    } else assert(!v.verifying); // local restart rechecks under its own input barrier
+        assert(v.startup == UPDATE_BOOT_WAIT && !v.startup_percent);
+    } else {
+        assert(!v.verifying && device_update_block_input());
+        assert(v.startup == UPDATE_BOOT_RESTART && v.startup_percent == 100 * pos / fw_length(&v2));
+    }
     if (running || fseek(image, pos, SEEK_SET) || fread(dst, 1, n, image) != n) return false;
     if (corrupt && !pos) dst[0] ^= 1;
     return true;
@@ -140,10 +151,16 @@ static void cancel(void *ctx) { assert(corrupt); }
 static bool seal(void *ctx, const fw_manifest_t *m) { return device_update_snapshot().verifying; }
 static bool inspect(void *ctx, bool running, uint32_t v, uint32_t n)
 {
+    assert(device_update_snapshot().startup_percent < 100);
     return !running && v == 2 && n == fw_length(&v2);
 }
 static bool save(void *ctx, const fw_record_t *r) { return true; }
-static bool select_slot(void *ctx) { ++selections; return true; }
+static bool select_slot(void *ctx)
+{
+    assert(device_update_snapshot().startup_percent == 100);
+    ++selections;
+    return true;
+}
 
 static update_snapshot_t step(void)
 {
@@ -194,6 +211,7 @@ int main(int argc, char **argv)
     worker(NULL); // unsigned startup returns without entering the service loop
     update_snapshot_t v = device_update_snapshot();
     assert(v.state == UPDATE_DISABLED && v.missing_seal && !v.verified && !strcmp(v.running, "1"));
+    assert(!device_update_block_input() && v.startup == UPDATE_BOOT_WAIT && !v.startup_percent);
     assert(!device_update_check() && !device_update_version() && device_update_prepare_radio_off());
 
     // Start a new signed simulation with the shared ephemeral fixture key.
@@ -201,7 +219,7 @@ int main(int argc, char **argv)
         .on_verify = install.on_verify, .failed_trial = 3,
         .io = {.capacity = 16384, .manifest = manifest, .read = read_slot, .inspect = inspect,
                .begin = ok, .write = write_slot, .finish = ok, .abort = cancel, .seal = seal,
-               .save = save, .select = select_slot}};
+               .save = save, .select = select_slot, .read_progress = progress}};
     fw_manual_init(&service, &install, &peer, "1");
     assert(step().state == UPDATE_IDLE);
     assert(!device_update_prepare_radio_off() && !device_update_check());
@@ -270,8 +288,10 @@ int main(int argc, char **argv)
     assert(step().state == UPDATE_DEFERRED && !device_update_version() && !selections && !resets);
     assert(!device_update_check() && !device_update_choose(false));
     assert(device_update_choose(true) && device_update_block_input());
+    assert(device_update_snapshot().startup == UPDATE_BOOT_RESTART && !device_update_snapshot().startup_percent);
     safe = false; // handoff wins even after the tap
     assert(step().state == UPDATE_DEFERRED && !device_update_block_input());
+    assert(device_update_snapshot().startup == UPDATE_BOOT_WAIT);
     assert(device_update_choice_failed() && !selections && !device_update_choose(true));
     safe = true;
     assert(device_update_choose(true) && !device_update_choice_failed());

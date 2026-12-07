@@ -17,6 +17,53 @@ static void check_restart_prompt(void)
 
 static void test_updates_matrix(void)
 {
+    // No minimum time or dependency on the battery worker. Use a partial
+    // first read to exercise both sides of a single symbol on a real frame.
+    update.block = true;
+    step(100);
+    assert_label_shown(lv_layer_top(), "Starting up", true);
+    assert_label_shown(lv_layer_top(), "v42", true);
+    uint16_t dim = framebuffer[220 * 480 + 42];
+    assert(dim && framebuffer[0] == 0);
+    update.view.startup = UPDATE_BOOT_RUNNING;
+    update.view.startup_percent = 50;
+    simulated_percent = 83;
+    step(100);
+    assert_label_shown(lv_layer_top(), "Verifying firmware", true);
+    assert_label_shown(lv_layer_top(), "83%", true);
+    assert_current_family(label_on(lv_layer_top(), "MTG Tracker"));
+    screenshot_pixels("startup.ppm", framebuffer);
+    assert(framebuffer[220 * 480 + 42] != dim);
+    assert(framebuffer[220 * 480 + 214] != dim);
+    assert(framebuffer[220 * 480 + 266] == dim);
+    mtg_theme_id_t saved_theme = mtg_theme_current();
+    uint8_t saved_font = mtg_font_current();
+    assert(device_settings_save_theme(MTG_THEME_BLACKOUT_LOTUS));
+    assert(device_settings_save_font((saved_font + 1) % MTG_FONT_COUNT));
+    step(120);
+    lv_obj_t *heading = label_on(lv_layer_top(), "MTG Tracker");
+    assert_current_family(heading);
+    assert(lv_color_eq(lv_obj_get_style_text_color(heading, 0), mtg_palette().title));
+    assert_label_shown(lv_layer_top(), "83%", true);
+    screenshot_pixels("startup-lotus.ppm", framebuffer);
+    assert(device_settings_save_theme(saved_theme));
+    assert(device_settings_save_font(saved_font));
+    update.view.startup_percent = 100;
+    simulated_battery = (battery_icon_t){BATTERY_CHARGING, 5};
+    step(100);
+    assert(framebuffer[220 * 480 + 434] != dim);
+    update.view.startup = UPDATE_BOOT_STAGED;
+    update.view.startup_percent = 0;
+    simulated_battery = (battery_icon_t){0};
+    simulated_percent = -1;
+    step(100);
+    assert_label_shown(lv_layer_top(), "Verifying update", true);
+    assert_label_shown(lv_layer_top(), "83%", false);
+    assert(framebuffer[220 * 480 + 42] == dim);
+    update.block = false;
+    update_ui_refresh();
+    assert(!update_ui_active());
+
     assert(update.inputs && device_group_create());
     connect_transfer_peer(&peer, 0x123456);
     assert(tracker_add_counters(&peer.model.active, "Shield", 8));
@@ -108,7 +155,7 @@ static void test_updates_matrix(void)
     tap_offer("Restart now");
     step(120);
     assert(update.choices == 2 && update.restart && update.block);
-    assert_label_shown(lv_layer_top(), "Checking firmware...", true);
+    assert_label_shown(lv_layer_top(), "Preparing restart", true);
     lv_point_t done = center(button("Done"));
     tap(done.x, done.y);
     press_side(1150);

@@ -25,6 +25,9 @@ typedef struct {
     slot_t slots[2];
     unsigned active, begins, aborts, selections, confirms, rollbacks;
     unsigned running_reads, bytes_written;
+    unsigned started[FW_READ_DOWNLOAD + 1], completed[FW_READ_DOWNLOAD + 1];
+    fw_read_t reading;
+    uint8_t percent;
     bool open, fail_save, fail_select, fail_confirm;
     fw_record_t saved;
     fw_install_t f;
@@ -146,6 +149,20 @@ static void rollback(void *ctx)
     ++((device_t *)ctx)->rollbacks;
 }
 
+static void read_progress(void *ctx, fw_read_t image, uint8_t percent)
+{
+    device_t *d = ctx;
+    assert(image <= FW_READ_DOWNLOAD && percent <= 100);
+    if (!percent) {
+        d->reading = image;
+        ++d->started[image];
+    } else {
+        assert(d->reading == image && percent > d->percent);
+        if (percent == 100) ++d->completed[image];
+    }
+    d->percent = percent;
+}
+
 static bool boot(device_t *d, bool trial, bool good, bool power, bool safe)
 {
     d->open = false; // volatile writer lost on power failure
@@ -153,6 +170,7 @@ static bool boot(device_t *d, bool trial, bool good, bool power, bool safe)
         .ctx = d, .capacity = CAP, .manifest = manifest, .read = read_slot, .inspect = inspect,
         .begin = begin, .write = append, .finish = finish, .abort = cancel, .seal = seal,
         .save = save, .select = select_next, .confirm = confirm, .rollback = rollback,
+        .read_progress = read_progress,
     };
     return fw_boot(&d->f, io, d->saved, trial, good, power, safe);
 }
@@ -163,6 +181,7 @@ static void fresh(device_t *d, const slot_t *s)
     d->slots[0] = *s;
     assert(boot(d, false, true, true, true));
     assert(d->f.healthy && d->saved.phase == FW_IDLE);
+    assert(d->completed[FW_READ_RUNNING] == 1 && !d->started[FW_READ_STAGED]);
 }
 
 // A bounded, independent memory source, with different chunk boundaries
@@ -211,6 +230,8 @@ static void memory_source(void)
     assert(boot(d, false, true, true, false)); // power but unresolved
     assert(!d->selections && d->saved.phase == FW_DEFERRED);
     assert(boot(d, false, true, true, true));
+    assert(d->completed[FW_READ_RUNNING] == 4 && d->completed[FW_READ_STAGED] == 3);
+    assert(d->completed[FW_READ_RESTART] == 3); // also read before the failed save and failed selection
     verify_trial(d);
     assert(!fw_offer(&d->f, &base.m) && !fw_offer(&d->f, &update.m));
     printf("Memory source: %u bytes, durable deferral, safe activation and confirmation passed.\n",
@@ -265,6 +286,8 @@ static void reject(void)
     assert(!fw_choose(&d->f, true, true) && !d->selections);
     slot(d, true)->image[4] ^= 1;
     assert(!boot(d, false, true, true, true));
+    assert(d->reading == FW_READ_RUNNING && d->percent > 0 && d->percent < 100);
+    assert(d->started[FW_READ_RUNNING] == d->completed[FW_READ_RUNNING] + 1);
     uint8_t byte;
     assert(!fw_serve(&d->f, 0, &byte, 1));
     puts("Rejected wrong key, signature, board, project, version, descriptor, digest and length. "

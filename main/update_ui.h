@@ -12,3 +12,4 @@ void update_ui_service(uint32_t now);
 // activation needs no radio. Returns false while a handoff has priority.
 bool update_ui_revisit(void);
 bool update_ui_active(void);
+bool update_ui_starting(void);

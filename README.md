@@ -8,6 +8,8 @@ Track tokens, counters, power, toughness and abilities on a standalone Waveshare
 
 ## What's new since v15
 
+* **Watch startup progress.** Five mana symbols fill as the tracker verifies the installed firmware. The screen uses your saved theme and font and shows the version and battery level when available. Play opens as soon as startup finishes. An unfinished transfer still takes priority.
+* **Check your typing.** Tap **Show** in a Wi-Fi password editor to see what you typed. Drag a long password sideways to review it. Tap **Hide** to conceal it again. Each new entry starts hidden.
 * **More room on a paper card.** Hide an empty Name section with a swipe. Once you choose a name, the swipe and drag shortcuts turn off. Power and toughness grow to fit the available space, and collapsed rows keep their text centered.
 * **See where a bonus comes from.** In an expanded section, hold the pencil to preview the base or the stack to preview counters. The labels slide over the display and disappear without moving the controls. A quick tap still opens the editor.
 * **Larger touch areas.** In full-screen number editors, tap or hold anywhere above or below the midpoint, including the title. Buttons keep their own actions. On the tracker, gestures stay inside their section.

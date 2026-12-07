@@ -19,27 +19,41 @@ static bool newer(const fw_install_t *f, const fw_manifest_t *m)
 
 // Hash what actually landed in flash, including the ESP checksum, padding
 // and appended image hash. Never infer the stream length from erased bytes.
-static bool matches(fw_install_t *f, bool running, const fw_manifest_t *m)
+static bool matches(fw_install_t *f, fw_read_t image, const fw_manifest_t *m)
 {
     uint8_t block[1024], hash[32];
+    bool running = image == FW_READ_RUNNING;
+    uint32_t length = fw_length(m);
+    fw_read_progress_fn progress = f->io.read_progress;
+    uint32_t next = 0;
     mbedtls_sha256_context sha;
     mbedtls_sha256_init(&sha);
     bool ok = !mbedtls_sha256_starts(&sha, 0);
-    for (uint32_t pos = 0; ok && pos < fw_length(m); ) {
-        size_t n = fw_length(m) - pos;
+    for (uint32_t pos = 0; ok && pos < length; ) {
+        // Skip division and publication between whole percentages. Hold
+        // the last step until both the hash and native image checks pass.
+        if (progress && pos >= next) {
+            unsigned percent = (uint64_t)pos * 100 / length;
+            progress(f->io.ctx, image, percent);
+            next = ((uint64_t)length * (percent + 1) + 99) / 100;
+        }
+        size_t n = length - pos;
         if (n > sizeof block) n = sizeof block;
         ok = f->io.read(f->io.ctx, running, pos, block, n) && !mbedtls_sha256_update(&sha, block, n);
         pos += n;
     }
     ok = ok && !mbedtls_sha256_finish(&sha, hash) && !memcmp(hash, digest(m), sizeof hash);
     mbedtls_sha256_free(&sha);
-    return ok && f->io.inspect(f->io.ctx, running, fw_version(m), fw_length(m));
+    ok = ok && f->io.inspect(f->io.ctx, running, fw_version(m), length);
+    if (ok && progress) progress(f->io.ctx, image, 100);
+    return ok;
 }
 
-static bool load_verified(fw_install_t *f, bool running, fw_manifest_t *m)
+static bool load_verified(fw_install_t *f, fw_read_t image, fw_manifest_t *m)
 {
+    bool running = image == FW_READ_RUNNING;
     return f->io.manifest(f->io.ctx, running, m) && (running || newer(f, m)) &&
-           fw_authentic(m, f->io.capacity) && matches(f, running, m);
+           fw_authentic(m, f->io.capacity) && matches(f, image, m);
 }
 
 static bool persist(fw_install_t *f, fw_record_t r)
@@ -69,7 +83,7 @@ static bool activate(fw_install_t *f)
 {
     fw_record_t prior = f->record, trial = prior;
     fw_manifest_t m;
-    if (!load_verified(f, false, &m) || !same_candidate(&prior, &m)) return false;
+    if (!load_verified(f, FW_READ_RESTART, &m) || !same_candidate(&prior, &m)) return false;
     trial.phase = FW_TRIAL;
     if (!persist(f, trial)) return false;
     if (!f->io.select(f->io.ctx)) {
@@ -84,7 +98,7 @@ bool fw_boot(fw_install_t *f, fw_io_t io, fw_record_t r, bool trial_boot,
              bool self_test_ok, bool power_on, bool safe)
 {
     *f = (fw_install_t){.io = io, .record = r};
-    if (!self_test_ok || r.phase > FW_TRIAL || !load_verified(f, true, &f->running) ||
+    if (!self_test_ok || r.phase > FW_TRIAL || !load_verified(f, FW_READ_RUNNING, &f->running) ||
         fw_version(&f->running) < r.accepted) goto bad;
     uint32_t version = fw_version(&f->running);
     bool expected = r.phase == FW_TRIAL && same_candidate(&r, &f->running);
@@ -102,7 +116,7 @@ bool fw_boot(fw_install_t *f, fw_io_t io, fw_record_t r, bool trial_boot,
     r.accepted = version;
     if (!persist(f, r)) return false;
     fw_manifest_t m;
-    if (load_verified(f, false, &m)) {
+    if (load_verified(f, FW_READ_STAGED, &m)) {
         if (!ready(f, &m)) return false;
         if (f->record.phase == FW_DEFERRED && power_on && safe) activate(f);
     } else if (r.phase != FW_IDLE &&
@@ -175,7 +189,7 @@ bool fw_feed(fw_install_t *f, uint32_t offset, const uint8_t *bytes, size_t n)
     f->offset += n;
     if (f->offset != fw_length(m)) return true;
     if (f->on_verify) f->on_verify();
-    if (!matches(f, false, m)) {
+    if (!matches(f, FW_READ_DOWNLOAD, m)) {
         f->verification_failed = true;
         fw_cancel(f);
         return false;
